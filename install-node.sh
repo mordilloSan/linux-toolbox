@@ -57,8 +57,9 @@ if [[ ! -s $NVM_DIR/nvm.sh ]]; then
 	}
 	# nvm's installer rejects a missing NVM_DIR unless it is nvm's own default, which XDG_CONFIG_HOME changes.
 	mkdir -p "$NVM_DIR"
+	# PROFILE=/dev/null: no lines that load nvm at every shell start; the shell setup step loads it on first use.
 	curl -fsSL --speed-limit 1 --speed-time 60 "https://raw.githubusercontent.com/nvm-sh/nvm/$nvm_version/install.sh" |
-		METHOD=script bash >/dev/null
+		PROFILE=/dev/null METHOD=script bash >/dev/null
 fi
 
 install_node() (
@@ -66,7 +67,7 @@ install_node() (
 	set +e
 	# shellcheck source=/dev/null
 	. "$NVM_DIR/nvm.sh" || return
-	local output current previous default latest set_default=1
+	local output current target previous default latest set_default=1
 	if [[ -s $NVM_DIR/alias/default && $(<"$NVM_DIR/alias/default") != 'lts/*' ]]; then
 		default=$(<"$NVM_DIR/alias/default")
 		latest=$(nvm version-remote --lts 2>/dev/null)
@@ -86,16 +87,26 @@ install_node() (
 	fi
 	[[ -z $set_default ]] || nvm alias default 'lts/*' >/dev/null || return
 	current=$(nvm version 'lts/*') || return
+	# The current link is the Node.js every shell uses, and it follows nvm's default (as the shell setup's
+	# nvm does), so a default that was kept stays the one in use.
+	target=$current
+	if [[ -z $set_default ]]; then
+		target=$(nvm version default 2>/dev/null) || target=
+		[[ $target == v* && -d $NVM_DIR/versions/node/$target ]] || target=$current
+	fi
 	previous=$(readlink "$NVM_DIR/versions/node/current")
-	ln -snf "$NVM_DIR/versions/node/$current" "$NVM_DIR/versions/node/current"
+	ln -snf "$NVM_DIR/versions/node/$target" "$NVM_DIR/versions/node/current"
 	previous=${previous##*/}
-	# Work in the new version: nvm refuses to copy packages out of the active one, and npm -g below must land here.
-	nvm use "$current" >/dev/null || return
+	# Work in the version shells use: nvm refuses to copy packages out of the active one, and npm -g below must land here.
+	nvm use "$target" >/dev/null || return
 	# Global npm packages live inside each version: bring them to the new one. Old versions stay for .nvmrc pins.
-	if [[ $previous == v* && $previous != "$current" ]]; then
+	if [[ $target == "$current" && $previous == v* && $previous != "$current" ]]; then
 		nvm reinstall-packages "$previous" >/dev/null 2>&1 || notice "Could not copy global npm packages from Node.js $previous"
 	fi
-	if [[ $previous == "$current" ]]; then
+	if [[ $target != "$current" ]]; then
+		ok "Node.js $current is installed"
+		notice "New shells keep Node.js $target, the nvm default"
+	elif [[ $previous == "$current" ]]; then
 		ok "Node.js $current is already up to date"
 	elif [[ $previous == v* ]]; then
 		ok "Node.js updated from $previous to $current"

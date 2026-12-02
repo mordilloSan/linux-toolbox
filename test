@@ -15,7 +15,8 @@ trap 'rm -rf "$test_dir"' EXIT
 trap 'printf " %s %s, line %s: %s\n" "$fail_tag" "${FUNCNAME[0]:-main}" "$LINENO" "$BASH_COMMAND" >&2' ERR
 # Keep the developer's own settings out of the checks. Under make test, the make variables would
 # turn the tests' own make runs into sub-makes that print "Entering directory".
-unset SHELLCHECK_OPTS CLAUDE_CONFIG_DIR CODEX_HOME XDG_STATE_HOME MAKELEVEL MAKEFLAGS MFLAGS "${!LINUX_TOOLBOX_@}"
+unset SHELLCHECK_OPTS CLAUDE_CONFIG_DIR CODEX_HOME XDG_STATE_HOME MAKELEVEL MAKEFLAGS MFLAGS ZDOTDIR GOBIN GOPATH \
+	"${!LINUX_TOOLBOX_@}"
 : >"$test_dir/.shellcheckrc"
 
 pass() {
@@ -35,6 +36,7 @@ curl)
 	printf '%s\n' '#!/usr/bin/env bash' 'exit 0'
 	;;
 sudo) [[ ${1:-} == -v ]] || exec env -i PATH="$PATH" "$@" ;;
+go) [[ " $* " != *" ${MOCK_GO_FAIL:-none}@latest "* ]] || exit 1 ;;
 esac
 EOF
 	chmod +x "$root/bin/mock"
@@ -43,11 +45,11 @@ EOF
 	done
 	# The AI script comes first: the menu asks it for the setup state, and its two steps reuse that copy.
 	printf '%s\n' install-ai-tools.sh install-dependencies.sh install-go.sh install-node.sh \
-		install-shell-tools.sh install-release-flow.sh >"$root/expected"
+		install-shell-tools.sh install-release-flow.sh install-shell-env.sh shell-env.sh >"$root/expected"
 
 	mkdir -p "$root/home/.local/bin"
-	output=$(MOCK_CURL_LOG="$root/remote" PATH="$root/bin:$PATH" HOME="$root/home" \
-		LINUX_TOOLBOX_NONINTERACTIVE=1 bash <install.sh)
+	output=$(MOCK_CURL_LOG="$root/remote" MOCK_GO_FAIL=github.com/josharian/impl PATH="$root/bin:$PATH" \
+		HOME="$root/home" LINUX_TOOLBOX_NONINTERACTIVE=1 bash <install.sh 2>&1)
 	grep -Fq 'Setup complete' <<<"$output"
 	# Without a terminal the Git item starts unchecked, since its setup asks questions.
 	grep -Eq '\[ \]  9\) Git identity and GitHub sign-in .*no identity, signed in to GitHub' <<<"$output"
@@ -55,8 +57,12 @@ EOF
 	grep -Eq '\[x\]  8\) AI setup: skills, plugins, guidance, guardrails .*unknown' <<<"$output"
 	grep -Fq 'AI skills, plugins, guidance and guardrails set up' <<<"$output"
 	grep -Fq 'Git and GitHub setup skipped' <<<"$output"
-	grep -Fq 'Open a new terminal' <<<"$output"
-	grep -Fq 'gopls installed' <<<"$output"
+	# A Go tool that fails to build is reported, and the others still install.
+	for tool in gopls dlv goplay golangci-lint deadcode modernize govulncheck; do
+		grep -Fq " $tool installed" <<<"$output"
+	done
+	[[ $output != *' impl installed'* ]]
+	grep -Fq 'Could not install impl; run: go install github.com/josharian/impl@latest' <<<"$output"
 	diff -u "$root/expected" "$root/remote"
 
 	# On a terminal, Enter accepts the menu as shown. With no Git identity the Git item starts
@@ -85,19 +91,18 @@ EOF
 	done <"$root/expected"
 	MOCK_CURL_LOG="$root/unexpected-curl" PATH="$root/bin:$PATH" HOME="$root/home" \
 		LINUX_TOOLBOX_NONINTERACTIVE=1 bash "$root/local/install.sh" >/dev/null
-	# The AI script runs three times: for the menu's state, for the agents and for their setup.
-	diff -u <(sed 's/$/ 1/' "$root/expected" && printf 'install-ai-tools.sh 1\n%.0s' 1 2) "$root/local.log"
+	# The AI script runs three times: for the menu's state, for the agents and for their setup. The shell
+	# setup runs last; shell-env.sh is the text it writes, not a script that runs.
+	diff -u <(grep -vx -e install-shell-env.sh -e shell-env.sh "$root/expected" | sed 's/$/ 1/' &&
+		printf 'install-ai-tools.sh 1\n%.0s' 1 2 && echo 'install-shell-env.sh 1') "$root/local.log"
 	[[ ! -e $root/unexpected-curl ]]
-	# shellcheck disable=SC2016
-	path_line='export PATH="$HOME/.local/bin:$PATH"'
-	[[ $(grep -Fxc -- "$path_line" "$root/home/.bashrc") == 1 ]]
 
 	# A release copy (base_url pinned by release.yml) ignores same-named files next to it.
 	sed 's#^base_url=.*#base_url=https://example.invalid/releases/download/v9.9.9#' install.sh >"$root/local/install.sh"
 	MOCK_CURL_LOG="$root/pinned" PATH="$root/bin:$PATH" HOME="$root/home" \
 		LINUX_TOOLBOX_NONINTERACTIVE=1 bash "$root/local/install.sh" >/dev/null
 	diff -u "$root/expected" "$root/pinned"
-	pass 'installer: script sources and Git setup selection'
+	pass 'installer: script sources, Go tools and Git setup selection'
 }
 
 test_node_installer() {
@@ -132,7 +137,7 @@ EOF
 	grep -Fqx 'use v24.20.0' "$home/.nvm/calls"
 	grep -Fqx 'install -g --no-fund --no-audit typescript typescript-language-server' "$home/.nvm/npm-calls"
 
-	mkdir -p "$home/.nvm/alias"
+	mkdir -p "$home/.nvm/alias" "$home/.nvm/versions/node/v22.1.0"
 	echo 22 >"$home/.nvm/alias/default"
 	echo v22.1.0 >"$home/.nvm/default-version"
 	rm "$home/.nvm/calls"
@@ -142,6 +147,10 @@ EOF
 	if grep -Fq 'alias default' "$home/.nvm/calls"; then
 		return 1
 	fi
+	# The link every shell uses follows the kept default, not the LTS just installed.
+	[[ $(readlink "$home/.nvm/versions/node/current") == "$home/.nvm/versions/node/v22.1.0" ]]
+	grep -Fq 'New shells keep Node.js v22.1.0, the nvm default' <<<"$output"
+	grep -Fqx 'use v22.1.0' "$home/.nvm/calls"
 
 	# A default already on the latest LTS line is left alone without asking.
 	echo 24 >"$home/.nvm/alias/default"
@@ -172,6 +181,79 @@ EOF
 		fi
 	done
 	pass 'Node: LTS install, nvm default, unusable Node replaced'
+}
+
+test_shell_env() {
+	local home="$test_dir/shell-env" nvm_dir output sh
+	nvm_dir="$home/.nvm"
+	mkdir -p "$home/fake" "$nvm_dir/versions/node/v24.1.0" "$nvm_dir/versions/node/v26.1.0"
+	# A zsh on PATH is what makes the setup add its line to ~/.zshenv.
+	printf '#!/bin/sh\n' >"$home/fake/zsh"
+	chmod +x "$home/fake/zsh"
+	# The lines nvm's installer writes, after one of the user's own.
+	# shellcheck disable=SC2016
+	printf '%s\n' 'alias ll="ls -l"' '' 'export NVM_DIR="$HOME/.nvm"' \
+		'[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm' \
+		'[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"  # This loads nvm bash_completion' \
+		>"$home/.bashrc"
+	# shellcheck disable=SC2016
+	printf '%s\n' 'setopt autocd' 'export NVM_DIR="$HOME/.nvm"' \
+		'[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm' >"$home/.zshrc"
+
+	# Without a terminal nvm's lines are kept. The file is written as shell-env.sh holds it, and each
+	# shell's line is added once however often the setup runs.
+	output=$(HOME="$home" PATH="$home/fake:$PATH" LINUX_TOOLBOX_NONINTERACTIVE=1 \
+		bash install-shell-env.sh "$(<shell-env.sh)")
+	grep -Fq "Kept nvm's start-up lines in $home/.bashrc" <<<"$output"
+	grep -Fq "Kept nvm's start-up lines in $home/.zshrc" <<<"$output"
+	grep -Fq 'Open a new terminal' <<<"$output"
+	output=$(HOME="$home" PATH="$home/fake:$PATH" LINUX_TOOLBOX_NONINTERACTIVE=1 \
+		bash install-shell-env.sh "$(<shell-env.sh)")
+	[[ $output != *'Open a new terminal'* ]]
+	diff -u shell-env.sh "$home/.config/linux-toolbox/env.sh"
+	[[ $(grep -Fc 'linux-toolbox/env.sh' "$home/.bashrc") == 1 ]]
+	[[ $(grep -Fc 'linux-toolbox/env.sh' "$home/.zshenv") == 1 ]]
+
+	# Answered yes, only nvm's lines go; the user's own stay.
+	# shellcheck disable=SC2016
+	output=$(printf 'y\ny\n' | HOME="$home" PATH="$home/fake:$PATH" SHELL=/bin/bash \
+		SHELL_ENV_TEXT="$(<shell-env.sh)" timeout 20 script -qfec 'bash install-shell-env.sh "$SHELL_ENV_TEXT"' /dev/null)
+	grep -Fq "Removed nvm's start-up lines from $home/.bashrc" <<<"$output"
+	grep -Fq "Removed nvm's start-up lines from $home/.zshrc" <<<"$output"
+	[[ $(<"$home/.bashrc") != *NVM_DIR* && $(<"$home/.zshrc") != *NVM_DIR* ]]
+	grep -Fqx 'alias ll="ls -l"' "$home/.bashrc"
+	grep -Fqx 'setopt autocd' "$home/.zshrc"
+	grep -Fq 'linux-toolbox/env.sh' "$home/.bashrc"
+
+	# Read twice, the file puts each folder on PATH once. nvm loads on first use, and every nvm command
+	# moves the link to nvm's default; the second one shows the wrapper is back after nvm replaced it.
+	cat >"$nvm_dir/nvm.sh" <<'EOF'
+nvm() {
+	case $1 in
+	alias) printf '%s\n' "$3" >"$NVM_DIR/alias-default" ;;
+	version) printf 'v%s\n' "$(cat "$NVM_DIR/alias-default")" ;;
+	esac
+}
+EOF
+	ln -sfn "$nvm_dir/versions/node/v24.1.0" "$nvm_dir/versions/node/current"
+	for sh in bash zsh; do
+		# zsh is optional on the test machine; the fake one above only marks it as installed.
+		command -v "$sh" >/dev/null || continue
+		# zsh also reads the file from the ~/.zshenv line, a third time.
+		# shellcheck disable=SC2016
+		output=$(env -i HOME="$home" PATH=/usr/bin:/bin "$sh" -c '
+			. "$HOME/.config/linux-toolbox/env.sh"
+			. "$HOME/.config/linux-toolbox/env.sh"
+			printf "%s\n" "$PATH"
+			nvm alias default 26.1.0
+			readlink "$NVM_DIR/versions/node/current"
+			nvm alias default 24.1.0
+			readlink "$NVM_DIR/versions/node/current"')
+		diff -u <(printf '%s\n' \
+			"$home/.local/bin:$nvm_dir/versions/node/current/bin:$home/go/bin:/usr/local/go/bin:/usr/bin:/bin" \
+			"$nvm_dir/versions/node/v26.1.0" "$nvm_dir/versions/node/v24.1.0") <(printf '%s\n' "$output")
+	done
+	pass 'shell setup: one file for bash and zsh, nvm lines asked, nvm on first use'
 }
 
 test_dependency_output() (
@@ -760,8 +842,8 @@ EOF
 	pass 'Git setup: identity and GitHub auth independent'
 }
 
-tests=(test_installer_orchestration test_node_installer test_dependency_output test_go_installer test_shell_tools
-	test_ubuntu_cleanup test_release_flow test_ai_tools test_git_setup_modes)
+tests=(test_installer_orchestration test_node_installer test_shell_env test_dependency_output test_go_installer
+	test_shell_tools test_ubuntu_cleanup test_release_flow test_ai_tools test_git_setup_modes)
 for run in "${tests[@]}"; do
 	"$run"
 done

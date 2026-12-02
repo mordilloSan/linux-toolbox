@@ -105,9 +105,9 @@ download() {
 			'[.assets[] | select(.name | test($pattern))] |
 			if length == 1 then .[0] | [.browser_download_url, .digest] | @tsv
 			else error("expected one matching release asset") end') || {
-		echo "Could not resolve the latest $repo release. Without a login, GitHub allows 60 API requests an hour per IP; run 'gh auth login' or set GH_TOKEN, then try again." >&2
-		exit 1
-	}
+			echo "Could not resolve the latest $repo release. Without a login, GitHub allows 60 API requests an hour per IP; run 'gh auth login' or set GH_TOKEN, then try again." >&2
+			exit 1
+		}
 	IFS=$'\t' read -r url digest <<<"$asset"
 	[[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || {
 		echo "GitHub did not provide a SHA-256 digest for $repo." >&2

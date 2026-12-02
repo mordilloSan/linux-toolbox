@@ -246,7 +246,6 @@ fi
 sudo -v || fail "Unable to authenticate with sudo."
 ok "Linux $(uname -m) is supported"
 
-user_path=$PATH
 # Detect tools from earlier runs that are not on the default PATH yet.
 export PATH="${NVM_DIR:-$HOME/.nvm}/versions/node/current/bin:$HOME/.local/bin:$PATH"
 choose_components
@@ -282,13 +281,26 @@ if selected go; then
 	# The root step cannot see a Go on the user's PATH.
 	[[ -z $go_path || $(readlink -f "$go_path") == /usr/local/go/* ]] ||
 		notice "go on your PATH is $go_path, not /usr/local/bin/go."
-	# Claude Code's gopls-lsp plugin runs gopls; as the user it lands in GOBIN (~/go/bin by default).
-	if output=$(cd "$HOME" && go install golang.org/x/tools/gopls@latest 2>&1 </dev/null); then
-		ok "gopls installed"
-	else
-		printf '%s\n' "$output" >&2
-		notice "Could not install gopls; run: go install golang.org/x/tools/gopls@latest"
-	fi
+	# Built as the user into Go's tools folder (~/go/bin unless GOBIN or GOPATH says otherwise), where VS Code's Go extension looks for and updates
+	# them too. gopls also serves Claude Code's gopls-lsp plugin; dlv, impl and goplay are the extension's own.
+	go_tools=(
+		golang.org/x/tools/gopls
+		github.com/go-delve/delve/cmd/dlv
+		github.com/josharian/impl
+		github.com/haya14busa/goplay/cmd/goplay
+		github.com/golangci/golangci-lint/v2/cmd/golangci-lint
+		golang.org/x/tools/cmd/deadcode
+		golang.org/x/tools/go/analysis/passes/modernize/cmd/modernize
+		golang.org/x/vuln/cmd/govulncheck
+	)
+	for module in "${go_tools[@]}"; do
+		if output=$(cd "$HOME" && go install "$module@latest" 2>&1 </dev/null); then
+			ok "${module##*/} installed"
+		else
+			printf '%s\n' "$output" >&2
+			notice "Could not install ${module##*/}; run: go install $module@latest"
+		fi
+	done
 	commands+=(go)
 fi
 
@@ -363,6 +375,12 @@ if selected release; then
 fi
 ok "All installed commands are available"
 
+# Every run: one file gives bash and zsh the folders of the tools above, and nvm on first use.
+step "Shell setup"
+shell_env_script=$(load_script install-shell-env.sh)
+shell_env=$(load_script shell-env.sh)
+bash -c "$shell_env_script" -- "$shell_env" </dev/null || fail "Unable to set up the shell environment."
+
 if selected git; then
 	git_setup=$(load_script setup-git.sh)
 	step "Git identity"
@@ -379,14 +397,6 @@ if selected git; then
 	fi
 else
 	notice "Git and GitHub setup skipped"
-fi
-
-# ~/.profile adds ~/.local/bin only when it existed at login, so new terminals would miss these tools.
-if [[ -d $HOME/.local/bin && :$user_path: != *":$HOME/.local/bin:"* ]]; then
-	# shellcheck disable=SC2016
-	path_line='export PATH="$HOME/.local/bin:$PATH"'
-	grep -Fqxs -- "$path_line" "$HOME/.bashrc" || printf '\n%s\n' "$path_line" >>"$HOME/.bashrc"
-	notice "Open a new terminal so your shell finds the tools in ~/.local/bin."
 fi
 
 banner "Setup complete"
