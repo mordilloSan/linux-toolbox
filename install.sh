@@ -108,9 +108,10 @@ read_git_state() {
 # Show every component with its detected state, then read the selection.
 choose_components() {
 	local keys labels states i agent release='' ai_state='no agent installed' ai_agents=() git_state='' git_ready=0 interactive=1
-	keys=(packages go node shell release claude codex aisetup git)
-	labels=('System packages: git, gh, make, tar' Go 'Node.js LTS through nvm'
-		'Shell tools: jq, ShellCheck, rg, shfmt' 'GitHub release flow' 'Claude Code' 'Codex CLI'
+	keys=(packages go node shell zsh release claude codex aisetup git)
+	labels=('System packages: git, gh, make, tar, zsh' Go 'Node.js LTS through nvm'
+		'Shell tools: jq, ShellCheck, rg, shfmt' 'zsh: Starship prompt, plugins, history' 'GitHub release flow'
+		'Claude Code' 'Codex CLI'
 		'AI setup: skills, plugins, guidance, guardrails' 'Git identity and GitHub sign-in')
 	# 'gh extension list' needs a login; the extension's own help does not.
 	if command -v gh >/dev/null && gh release-flow --help >/dev/null 2>&1 </dev/null; then
@@ -129,10 +130,11 @@ choose_components() {
 	# GOTOOLCHAIN=local: show the installed Go, not a toolchain that a project in this folder asks for.
 	# The agents print their name around the version; the label already says it.
 	states=(
-		"$(installed_state git gh make tar)"
+		"$(installed_state git gh make tar zsh)"
 		"$(GOTOOLCHAIN=local version_state go env GOVERSION)"
 		"$(version_state node --version)"
 		"$(installed_state jq shellcheck shfmt rg actionlint)"
+		"$(installed_state zsh starship)"
 		"${release:-not installed}"
 		"$(version_state claude --version | sed 's/ (Claude Code)$//')"
 		"$(version_state codex --version | sed 's/^codex-cli //')"
@@ -153,7 +155,7 @@ choose_components() {
 		interactive=0
 	fi
 	# Git setup asks on the terminal, so it starts checked only when something is missing and someone can answer.
-	((interactive && ! git_ready)) || picked[8]=0
+	((interactive && ! git_ready)) || picked[9]=0
 
 	if ((! interactive)); then
 		printf '\n %s[?]%s Components to install or update:\n' "$YELLOW" "$RESET"
@@ -254,7 +256,7 @@ for agent in claude codex; do
 	! selected "$agent" || agents+=("$agent")
 done
 step_total=0
-for component in packages go node shell release; do
+for component in packages go node shell zsh release; do
 	! selected "$component" || ((++step_total))
 done
 ((${#agents[@]} == 0)) || ((++step_total))
@@ -315,6 +317,14 @@ if selected shell; then
 	load_script install-shell-tools.sh | bash
 	ok "Shell tools installed"
 	commands+=(jq shellcheck shfmt rg actionlint)
+fi
+
+# Before the release flow: gh release-flow adds its lines to ~/.zshrc only when the file exists.
+if selected zsh; then
+	run_step "zsh and Starship"
+	load_script install-zsh.sh | bash
+	ok "zsh and Starship set up"
+	commands+=(zsh starship)
 fi
 
 if selected release; then
