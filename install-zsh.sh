@@ -253,6 +253,16 @@ elif ! grep -Fqx -- "$zsh_hook" "$zshrc"; then
 	fi
 fi
 
+# Ubuntu's /etc/zsh/zshrc runs a full compinit before ~/.zshrc, and the toolbox's zshrc runs its own, so skipping
+# Ubuntu's nearly halves the time zsh takes to start. Only with the line above in ~/.zshrc: a zsh that skips it
+# and runs no compinit of its own has no Tab completion. Other systems ignore the setting.
+zshenv=$zdotdir/.zshenv
+if grep -Fqxs -- "$zsh_hook" "$zshrc" && ! grep -Fqxs 'skip_global_compinit=1' "$zshenv"; then
+	printf '\n%s\n%s\n' "# linux-toolbox: the toolbox's zshrc runs compinit; remove this line if ~/.zshrc stops reading it" \
+		'skip_global_compinit=1' >>"$zshenv"
+	added=1
+fi
+
 if ! grep -Fqxs -- "$bash_hook" "$HOME/.bashrc"; then
 	printf '\n%s\n%s\n' "$hook_comment" "$bash_hook" >>"$HOME/.bashrc"
 	added=1

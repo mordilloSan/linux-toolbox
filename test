@@ -612,6 +612,8 @@ EOF
 	done
 	# shellcheck disable=SC2016
 	[[ $(tail -n 1 "$home/.zshrc") == *'. "$HOME/.config/linux-toolbox/zshrc"; fi' ]]
+	# That ~/.zshrc runs compinit, so ~/.zshenv skips the one Ubuntu's /etc/zsh/zshrc runs before it.
+	grep -Fqx 'skip_global_compinit=1' "$home/.zshenv"
 	grep -Fq 'Kept /bin/bash as your login shell' <<<"$output"
 	grep -Fq 'Open a new terminal' <<<"$output"
 	if grep -q '^sudo' "$root/log"; then
@@ -628,6 +630,7 @@ EOF
 	output=$("${run[@]}" LINUX_TOOLBOX_NONINTERACTIVE=1 bash install-zsh.sh)
 	[[ $output != *'Open a new terminal'* ]]
 	[[ $(grep -Fc 'linux-toolbox/zshrc' "$home/.zshrc") == 1 && $(grep -Fc 'linux-toolbox/bashrc' "$home/.bashrc") == 1 ]]
+	[[ $(grep -Fxc 'skip_global_compinit=1' "$home/.zshenv") == 1 ]]
 	grep -Fqx 'alias own=1' "$home/.bashrc"
 	[[ $(date -r "$config/zsh_plugins.txt" +%s) == 946684800 ]]
 
@@ -637,7 +640,13 @@ EOF
 	printf '%s\n' 'setopt autocd' '[ ! -f "$HOME/.config/make/release-flow.sh" ] || . "$HOME/.config/make/release-flow.sh"' \
 		>"$home/.zshrc"
 	cp "$home/.zshrc" "$root/own-zshrc"
+	# Kept without a terminal, it runs no toolbox compinit, so Ubuntu's is not skipped.
+	: >"$home/.zshenv"
+	"${run[@]}" LINUX_TOOLBOX_NONINTERACTIVE=1 bash install-zsh.sh >/dev/null
+	diff -u "$root/own-zshrc" "$home/.zshrc"
+	[[ ! -s $home/.zshenv ]]
 	output=$(printf 'y\ny\n' | "${run[@]}" timeout 20 script -qfec 'bash install-zsh.sh' /dev/null)
+	grep -Fqx 'skip_global_compinit=1' "$home/.zshenv"
 	diff -u "$root/own-zshrc" "$home/.zshrc.bak"
 	grep -Fq 'linux-toolbox/zshrc' "$home/.zshrc"
 	# shellcheck disable=SC2016
