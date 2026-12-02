@@ -35,6 +35,7 @@ curl)
 	printf '%s\n' '#!/usr/bin/env bash' 'exit 0'
 	;;
 sudo) [[ ${1:-} == -v ]] || exec env -i PATH="$PATH" "$@" ;;
+go) [[ " $* " != *" ${MOCK_GO_FAIL:-none}@latest "* ]] || exit 1 ;;
 esac
 EOF
 	chmod +x "$root/bin/mock"
@@ -46,8 +47,8 @@ EOF
 		install-shell-tools.sh install-release-flow.sh >"$root/expected"
 
 	mkdir -p "$root/home/.local/bin"
-	output=$(MOCK_CURL_LOG="$root/remote" PATH="$root/bin:$PATH" HOME="$root/home" \
-		LINUX_TOOLBOX_NONINTERACTIVE=1 bash <install.sh)
+	output=$(MOCK_CURL_LOG="$root/remote" MOCK_GO_FAIL=github.com/josharian/impl PATH="$root/bin:$PATH" \
+		HOME="$root/home" LINUX_TOOLBOX_NONINTERACTIVE=1 bash <install.sh 2>&1)
 	grep -Fq 'Setup complete' <<<"$output"
 	# Without a terminal the Git item starts unchecked, since its setup asks questions.
 	grep -Eq '\[ \]  9\) Git identity and GitHub sign-in .*no identity, signed in to GitHub' <<<"$output"
@@ -56,7 +57,12 @@ EOF
 	grep -Fq 'AI skills, plugins, guidance and guardrails set up' <<<"$output"
 	grep -Fq 'Git and GitHub setup skipped' <<<"$output"
 	grep -Fq 'Open a new terminal' <<<"$output"
-	grep -Fq 'gopls installed' <<<"$output"
+	# A Go tool that fails to build is reported, and the others still install.
+	for tool in gopls dlv goplay golangci-lint deadcode modernize govulncheck; do
+		grep -Fq " $tool installed" <<<"$output"
+	done
+	[[ $output != *' impl installed'* ]]
+	grep -Fq 'Could not install impl; run: go install github.com/josharian/impl@latest' <<<"$output"
 	diff -u "$root/expected" "$root/remote"
 
 	# On a terminal, Enter accepts the menu as shown. With no Git identity the Git item starts
@@ -97,7 +103,7 @@ EOF
 	MOCK_CURL_LOG="$root/pinned" PATH="$root/bin:$PATH" HOME="$root/home" \
 		LINUX_TOOLBOX_NONINTERACTIVE=1 bash "$root/local/install.sh" >/dev/null
 	diff -u "$root/expected" "$root/pinned"
-	pass 'installer: script sources and Git setup selection'
+	pass 'installer: script sources, Go tools and Git setup selection'
 }
 
 test_node_installer() {

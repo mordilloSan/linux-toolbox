@@ -282,13 +282,26 @@ if selected go; then
 	# The root step cannot see a Go on the user's PATH.
 	[[ -z $go_path || $(readlink -f "$go_path") == /usr/local/go/* ]] ||
 		notice "go on your PATH is $go_path, not /usr/local/bin/go."
-	# Claude Code's gopls-lsp plugin runs gopls; as the user it lands in GOBIN (~/go/bin by default).
-	if output=$(cd "$HOME" && go install golang.org/x/tools/gopls@latest 2>&1 </dev/null); then
-		ok "gopls installed"
-	else
-		printf '%s\n' "$output" >&2
-		notice "Could not install gopls; run: go install golang.org/x/tools/gopls@latest"
-	fi
+	# Built as the user into Go's tools folder (~/go/bin unless GOBIN or GOPATH says otherwise), where VS Code's Go extension looks for and updates
+	# them too. gopls also serves Claude Code's gopls-lsp plugin; dlv, impl and goplay are the extension's own.
+	go_tools=(
+		golang.org/x/tools/gopls
+		github.com/go-delve/delve/cmd/dlv
+		github.com/josharian/impl
+		github.com/haya14busa/goplay/cmd/goplay
+		github.com/golangci/golangci-lint/v2/cmd/golangci-lint
+		golang.org/x/tools/cmd/deadcode
+		golang.org/x/tools/go/analysis/passes/modernize/cmd/modernize
+		golang.org/x/vuln/cmd/govulncheck
+	)
+	for module in "${go_tools[@]}"; do
+		if output=$(cd "$HOME" && go install "$module@latest" 2>&1 </dev/null); then
+			ok "${module##*/} installed"
+		else
+			printf '%s\n' "$output" >&2
+			notice "Could not install ${module##*/}; run: go install $module@latest"
+		fi
+	done
 	commands+=(go)
 fi
 

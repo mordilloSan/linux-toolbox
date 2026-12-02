@@ -10,7 +10,7 @@ An opinionated installer for turning a fresh Linux environment into a ready-to-u
 | Area | Tools |
 | --- | --- |
 | System | Git, GitHub CLI, Make, archive utilities, and `awk` when missing |
-| Runtimes | Latest Go with `gopls`, and latest Node.js LTS through NVM with `typescript-language-server` |
+| Runtimes | Latest Go with its editor and lint tools (gopls, Delve, impl, goplay, golangci-lint, deadcode, modernize, govulncheck), and latest Node.js LTS through NVM with `typescript-language-server` |
 | Shell | ShellCheck, shfmt, jq, ripgrep, and actionlint |
 | AI (optional) | Claude Code and/or Codex CLI, with Bubblewrap and socat for the agent sandbox (on Ubuntu 24.04 it also needs [an AppArmor profile](https://code.claude.com/docs/en/sandboxing#add-an-apparmor-profile-for-bubblewrap); the installer says so when it does), interface skills, `find-skills`, and selected Go skills for each selected agent. On apt and dnf systems Claude Code comes from Anthropic's signed package repository (the `latest` channel, or `stable` when `autoUpdatesChannel` is `stable` in `~/.claude/settings.json`), so system upgrades update it; a copy from the native installer is replaced. Other systems get the native installer. `context-handoff` is installed only with Codex. Claude Code also gets Anthropic's official `gopls-lsp` and `typescript-lsp` plugins (not pinned), which give it Go and TypeScript code intelligence, and the `superpowers`, `frontend-design` and `claude-code-setup` plugins from the same marketplace (not pinned either). The skills are pinned to reviewed commits. Claude Code also gets git guardrails (deny rules for the usual `git push`, `git tag` and `gh release create` commands, approval before `git commit` and `gh pr merge`, no Co-Authored-By trailers and no Claude Code footer on pull requests; other spellings such as `git -C dir push` are not matched) and a hook that lints shell scripts and workflows after each edit. |
 | Releases | `gh-release-flow` and user-wide `make` targets |
@@ -70,7 +70,7 @@ less install.sh
 bash install.sh
 ```
 
-After installing Go, log out and back in, or run `. /etc/profile.d/go.sh`, so programs from `go install` (in `~/go/bin`) are on PATH.
+The Go step builds its tools from source with `go install`, as you, into Go's tools folder (`~/go/bin` unless you set `GOBIN` or `GOPATH`), the folder VS Code's Go extension uses too; the first run takes a few minutes. A tool that fails to build is reported with the command to retry, and the others still install. After installing Go, log out and back in, or run `. /etc/profile.d/go.sh`, so these tools are on PATH.
 
 ## Options
 
