@@ -667,6 +667,10 @@ EOF
 	if [[ -L $root/bin/zsh ]]; then
 		printf '%s\n' 'zsh-users/zsh-autosuggestions    kind:defer' 'someone/extra' >"$home/.zsh_plugins.txt"
 		touch -d @946684800 "$config/zsh_plugins.txt" "$home/.zsh_plugins.txt"
+		# A fresh completion cache takes the daily-cached compinit -C, as most starts do. A full compinit would run
+		# compaudit, which on a machine with a completion folder it finds insecure (as GitHub's runners have) asks on
+		# the terminal whether to continue and waits until the test times out.
+		: >"$home/.zcompdump"
 		: >"$root/log"
 		# shellcheck disable=SC2016
 		output=$(env -i HOME="$home" PATH="$root/bin" ZSH_TEST_LOG="$root/log" zsh -fc '
