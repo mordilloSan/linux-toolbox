@@ -172,15 +172,17 @@ guidance_content() {
 # Print the Claude Code settings as they should be. Fails when the file is not valid JSON.
 # Adds missing rules without reordering yours, and replaces older linux-toolbox hooks instead of stacking them.
 # attribution.commit "" stops Claude Code adding Co-Authored-By and attribution.pr "" its pull request footer;
-# the removal keeps dropping the older guard hook.
+# the removal keeps dropping the older guard hook. env.CLAUDE_CODE_TMPDIR, unless already set, keeps Claude Code's
+# temporary files on disk rather than in /tmp, which many systems keep in memory; Claude Code creates the folder.
 # jq reads the file from a pipe, which a sandboxed Snap jq can do even though it cannot open home files.
 settings_content() {
-	jq --arg lint "bash $(printf %q "$lint_hook")" '
+	jq --arg lint "bash $(printf %q "$lint_hook")" --arg tmpdir "$HOME/.cache/claude-tmp" '
 		def merge_rules($key; $rules): .permissions[$key] = ((.permissions[$key] // []) as $old | $old + ($rules - $old));
 		def without_ours: [(. // [])[] | del(.hooks[]? | select((.command // "") | test("/hooks/linux-toolbox-lint\\.sh|linux-toolbox: commits"))) | select(.hooks != [])];
 		merge_rules("deny"; ["Bash(git push:*)", "Bash(git tag:*)", "Bash(gh release create:*)"])
 		| merge_rules("ask"; ["Bash(git commit:*)", "Bash(gh pr merge:*)"])
 		| if .attribution == false then . else .attribution.commit //= "" | .attribution.pr //= "" end
+		| .env.CLAUDE_CODE_TMPDIR //= $tmpdir
 		| .hooks.PreToolUse = (.hooks.PreToolUse | without_ours)
 		| .hooks.PostToolUse = (.hooks.PostToolUse | without_ours) + [{matcher: "Edit|Write|MultiEdit", hooks: [{type: "command", command: $lint}]}]
 	' < <(cat -- "$settings" 2>/dev/null) 2>/dev/null
