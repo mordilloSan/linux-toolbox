@@ -246,7 +246,6 @@ fi
 sudo -v || fail "Unable to authenticate with sudo."
 ok "Linux $(uname -m) is supported"
 
-user_path=$PATH
 # Detect tools from earlier runs that are not on the default PATH yet.
 export PATH="${NVM_DIR:-$HOME/.nvm}/versions/node/current/bin:$HOME/.local/bin:$PATH"
 choose_components
@@ -376,6 +375,12 @@ if selected release; then
 fi
 ok "All installed commands are available"
 
+# Every run: one file gives bash and zsh the folders of the tools above, and nvm on first use.
+step "Shell setup"
+shell_env_script=$(load_script install-shell-env.sh)
+shell_env=$(load_script shell-env.sh)
+bash -c "$shell_env_script" -- "$shell_env" </dev/null || fail "Unable to set up the shell environment."
+
 if selected git; then
 	git_setup=$(load_script setup-git.sh)
 	step "Git identity"
@@ -392,14 +397,6 @@ if selected git; then
 	fi
 else
 	notice "Git and GitHub setup skipped"
-fi
-
-# ~/.profile adds ~/.local/bin only when it existed at login, so new terminals would miss these tools.
-if [[ -d $HOME/.local/bin && :$user_path: != *":$HOME/.local/bin:"* ]]; then
-	# shellcheck disable=SC2016
-	path_line='export PATH="$HOME/.local/bin:$PATH"'
-	grep -Fqxs -- "$path_line" "$HOME/.bashrc" || printf '\n%s\n' "$path_line" >>"$HOME/.bashrc"
-	notice "Open a new terminal so your shell finds the tools in ~/.local/bin."
 fi
 
 banner "Setup complete"

@@ -61,6 +61,7 @@ Installed components are updated in place. Before a step replaces something you 
 | Node.js | Installing next to a Node.js that nvm does not manage (one without `npx`, or older than 22.20, is not kept), or changing a custom nvm default |
 | Shell tools | Adding a copy in `~/.local/bin` when the tool already exists elsewhere (a Snap copy does not count) |
 | Release flow | Replacing a `~/.config/make/release-flow.mk` that has different content |
+| Shell setup | Removing the lines nvm's installer added to `~/.bashrc` or `~/.zshrc`, which load nvm at every shell start |
 
 To review the entrypoint first:
 
@@ -70,7 +71,24 @@ less install.sh
 bash install.sh
 ```
 
-The Go step builds its tools from source with `go install`, as you, into Go's tools folder (`~/go/bin` unless you set `GOBIN` or `GOPATH`), the folder VS Code's Go extension uses too; the first run takes a few minutes. A tool that fails to build is reported with the command to retry, and the others still install. After installing Go, log out and back in, or run `. /etc/profile.d/go.sh`, so these tools are on PATH.
+The Go step builds its tools from source with `go install`, as you, into Go's tools folder (`~/go/bin` unless you set `GOBIN` or `GOPATH`), the folder VS Code's Go extension uses too; the first run takes a few minutes. A tool that fails to build is reported with the command to retry, and the others still install.
+
+## Shell setup
+
+Every run ends by writing one file, `~/.config/linux-toolbox/env.sh`, that bash and zsh both read: one line in `~/.bashrc` loads it, and one in `~/.zshenv` when zsh is installed (`~/.zshenv` rather than `~/.zshrc`, so the zsh an editor starts to read PATH gets it too). It puts the installed tools on PATH: `~/.local/bin`, Go and the programs `go install` builds, and Node.js. It runs nothing else at start, so a new terminal opens as fast as without it. Open a new terminal after the first run.
+
+The file is the installer's and is replaced on every run: keep your own settings in your shell's own files.
+
+Node.js comes from `~/.nvm/versions/node/current`, a link to the version nvm's default names. nvm itself loads the first time you type `nvm` in a shell, not at every start, and after a command that can change the default (`nvm alias`, `nvm unalias`, `nvm install`, `nvm uninstall`) it moves the link, so the default applies at once to every shell and editor:
+
+```bash
+nvm alias default 24   # every shell, including those already open
+nvm use 24             # this shell only
+```
+
+nvm's installer adds lines to `~/.bashrc` or `~/.zshrc` that load nvm in full at every start, which delays each new terminal; the installer no longer lets it add them, and asks before removing ones that are there.
+
+Known limits: nvm's tab completion is not loaded in bash. A `GOBIN` set only with `go env -w` is not on PATH. If zsh is installed after a run, run the installer again to add its line.
 
 ## Options
 
