@@ -26,9 +26,6 @@ jobs:
         run: |
           LINUX_TOOLBOX_BIN_DIR="$RUNNER_TEMP" bash install-shell-tools.sh
           printf '%s\n' "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      # The shell setup test runs its zsh half only where zsh is installed.
-      - name: Install zsh
-        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends zsh
       - name: Check syntax and style
         run: make check
       # A pseudo-terminal whose input never ends: a prompt that ignores non-interactive mode hangs and fails the step.

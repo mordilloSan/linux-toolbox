@@ -9,10 +9,10 @@ An opinionated installer for turning a fresh Linux environment into a ready-to-u
 
 | Area | Tools |
 | --- | --- |
-| System | Git, GitHub CLI, Make, zsh, archive utilities, and `awk` when missing |
+| System | Git, GitHub CLI, Make, archive utilities, and `awk` when missing |
 | Runtimes | Latest Go with its editor and lint tools (gopls, Delve, impl, goplay, golangci-lint, deadcode, modernize, govulncheck), and latest Node.js LTS through NVM with `typescript-language-server` |
 | Shell | ShellCheck, shfmt, jq, ripgrep, and actionlint |
-| Prompt | zsh with antidote plugins (autosuggestions, syntax highlighting), cached completion and a long shared history, and the Starship prompt in zsh and bash; see [zsh and prompt](#zsh-and-prompt) |
+| Prompt | The Starship prompt in bash; see [Prompt](#prompt), and [Shell setup](#shell-setup) for history |
 | AI (optional) | Claude Code and/or Codex CLI, with Bubblewrap and socat for the agent sandbox (on Ubuntu 24.04 it also needs [an AppArmor profile](https://code.claude.com/docs/en/sandboxing#add-an-apparmor-profile-for-bubblewrap); the installer says so when it does), interface skills, `find-skills`, and selected Go skills for each selected agent. On apt and dnf systems Claude Code comes from Anthropic's signed package repository (the `latest` channel, or `stable` when `autoUpdatesChannel` is `stable` in `~/.claude/settings.json`), so system upgrades update it; a copy from the native installer is replaced. Other systems get the native installer. `context-handoff` is installed only with Codex. Claude Code also gets Anthropic's official `gopls-lsp` and `typescript-lsp` plugins (not pinned), which give it Go and TypeScript code intelligence, and the `superpowers`, `frontend-design` and `claude-code-setup` plugins from the same marketplace (not pinned either). The skills are pinned to reviewed commits. Claude Code also gets git guardrails (deny rules for the usual `git push`, `git tag` and `gh release create` commands, approval before `git commit` and `gh pr merge`, no Co-Authored-By trailers and no Claude Code footer on pull requests; other spellings such as `git -C dir push` are not matched), a hook that lints shell scripts and workflows after each edit, and `CLAUDE_CODE_TMPDIR` set to `~/.cache/claude-tmp` (unless you set it already), so its temporary files go to disk rather than to `/tmp`, which many systems keep in memory. |
 | Releases | `gh-release-flow` and user-wide `make` targets |
 
@@ -37,11 +37,11 @@ The installer asks for `sudo` before making system changes. It starts with a men
 ```text
  [?] Components to install or update
      Up/Down move, Space or number toggles, Enter installs
-   > [x]  1) System packages: git, gh, make, tar, zsh        installed
+   > [x]  1) System packages: git, gh, make, tar             installed
      [x]  2) Go                                              go1.27.2
      [x]  3) Node.js LTS through nvm                         v24.21.0
      [x]  4) Shell tools: jq, ShellCheck, rg, shfmt          installed
-     [x]  5) zsh: Starship prompt, plugins, history          missing: starship
+     [x]  5) Prompt: Starship and history in bash            missing: starship
      [x]  6) GitHub release flow                             not installed
      [x]  7) Claude Code                                     2.1.296
      [x]  8) Codex CLI                                       not installed
@@ -62,9 +62,9 @@ Installed components are updated in place. Before a step replaces something you 
 | Go | Replacing another Go installation or a different `/etc/profile.d/go.sh` |
 | Node.js | Installing next to a Node.js that nvm does not manage (one without `npx`, or older than 22.20, is not kept), or changing a custom nvm default |
 | Shell tools | Adding a copy in `~/.local/bin` when the tool already exists elsewhere (a Snap copy does not count) |
-| zsh and prompt | Adding a Starship in `~/.local/bin` when one exists elsewhere, replacing a `~/.zshrc` of your own (it keeps a backup), or making zsh your login shell |
+| Prompt | Adding a Starship in `~/.local/bin` when one exists elsewhere |
 | Release flow | Replacing a `~/.config/make/release-flow.mk` that has different content |
-| Shell setup | Removing the lines nvm's installer added to `~/.bashrc` or `~/.zshrc`, which load nvm at every shell start |
+| Shell setup | Removing the lines nvm's installer added to `~/.bashrc`, which load nvm at every shell start |
 
 To review the entrypoint first:
 
@@ -78,9 +78,11 @@ The Go step builds its tools from source with `go install`, as you, into Go's to
 
 ## Shell setup
 
-Every run ends by writing one file, `~/.config/linux-toolbox/env.sh`, that bash and zsh both read: one line in `~/.bashrc` loads it, and one in `~/.zshenv` when zsh is installed (`~/.zshenv` rather than `~/.zshrc`, so the zsh an editor starts to read PATH gets it too). It puts the installed tools on PATH: `~/.local/bin`, Go and the programs `go install` builds, and Node.js. It runs nothing else at start, so a new terminal opens as fast as without it. Open a new terminal after the first run.
+Every run ends by writing one file, `~/.config/linux-toolbox/bashrc`, that one line in `~/.bashrc` loads; put your own settings below that line, so they win. The file is the installer's and is replaced on every run. Open a new terminal after the first run. It holds:
 
-The file is the installer's and is replaced on every run: keep your own settings in your shell's own files.
+- **PATH**, for every shell that reads `~/.bashrc`: `~/.local/bin`, Go and the programs `go install` builds, and Node.js.
+- **History**, in shells you type in: 50,000 lines in memory and 10,000 on disk, with their times. Each command is saved as it ends, and an open shell reads other shells' commands at its next start.
+- **The Starship prompt**, once [item 5](#prompt) has installed it.
 
 Node.js comes from `~/.nvm/versions/node/current`, a link to the version nvm's default names. nvm itself loads the first time you type `nvm` in a shell, not at every start, and after a command that can change the default (`nvm alias`, `nvm unalias`, `nvm install`, `nvm uninstall`) it moves the link, so the default applies at once to every shell and editor:
 
@@ -89,26 +91,13 @@ nvm alias default 24   # every shell, including those already open
 nvm use 24             # this shell only
 ```
 
-nvm's installer adds lines to `~/.bashrc` or `~/.zshrc` that load nvm in full at every start, which delays each new terminal; the installer no longer lets it add them, and asks before removing ones that are there.
+nvm's installer adds lines to `~/.bashrc` that load nvm in full at every start, which delays each new terminal; the installer no longer lets it add them, and asks before removing ones that are there.
 
-Known limits: nvm's tab completion is not loaded in bash. A `GOBIN` set only with `go env -w` is not on PATH. If zsh is installed after a run, run the installer again to add its line.
+Known limits: nvm's tab completion is not loaded in bash. A `GOBIN` set only with `go env -w` is not on PATH.
 
-## zsh and prompt
+## Prompt
 
-Item 5 installs [Starship](https://starship.rs) in `~/.local/bin` from its latest release, checked against the checksum published with it, and [antidote](https://github.com/mattmc3/antidote) in `~/.antidote`, which fetches the zsh plugins. Then it writes four files to `~/.config/linux-toolbox`, replaced on every run like `env.sh`:
-
-| File | What it holds |
-| --- | --- |
-| `zshrc` | History (50,000 lines in memory, 10,000 on disk, shared by every open shell), the plugins, completion from a cache checked in full once a day, the aliases Ubuntu's `~/.bashrc` has, and the Starship prompt |
-| `zsh_plugins.txt` | zsh-autosuggestions and zsh-syntax-highlighting, loaded just after the first prompt so a new terminal opens without waiting for them |
-| `bashrc` | For bash: the same prompt, and the same history sizes; each command is saved as it ends, and an open shell reads other shells' commands at its next start |
-| `starship.toml` | The prompt shows your user name everywhere, not only over SSH, and the path from your home folder |
-
-One line in `~/.zshrc` and one in `~/.bashrc` read them; put your own settings below that line, so they win. A `~/.zshrc` that has its own setup is replaced only after you agree: the old one is kept as `~/.zshrc.bak`, and the lines gh release-flow added to it are carried over. When `~/.zshrc` reads the toolbox's file, the step also adds `skip_global_compinit=1` to `~/.zshenv`: on Ubuntu, `/etc/zsh/zshrc` would otherwise run its own, slower completion setup before yours, and skipping it nearly halves the time zsh takes to start. Remove that line too if you remove the toolbox's line from `~/.zshrc`, or Tab completion stops working. Your own `~/.zsh_plugins.txt` adds plugins to the toolbox's list, and your own `~/.config/starship.toml` replaces the toolbox's prompt settings.
-
-Suggestions appear in grey as you type, taken from your history: Right arrow or End accepts one, and Tab still completes. Tab after `make` asks `make` for the targets, as bash does, so it also offers the [release flow's](#releases) `start-dev` and the others that `MAKEFILES` adds.
-
-When your login shell is not zsh, the step asks whether to make it zsh (with `sudo chsh`); it applies from your next login.
+Item 5 installs [Starship](https://starship.rs) in `~/.local/bin` from its latest release, checked against the checksum published with it, and writes `~/.config/linux-toolbox/starship.toml`, replaced on every run of the item: the prompt shows your user name everywhere, not only over SSH, and the path from your home folder. The toolbox's `bashrc` starts Starship once that file is there. Your own `~/.config/starship.toml` replaces the toolbox's prompt settings.
 
 ## Options
 
