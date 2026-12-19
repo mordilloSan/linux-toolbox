@@ -1,0 +1,585 @@
+#!/usr/bin/env bash
+# Desktop setup for GNOME on apt systems (made on Ubuntu 26.10): apps from their makers' signed apt repositories,
+# the upstream GNOME Shell session and extensions, the Adwaita look, and a cleanup of what a desktop does not use.
+# Usage: install-desktop.sh [--status] [STEP...]   (no step means all, in this order)
+#   upgrade         apt upgrade, then autoremove and autoclean
+#   firefox         Firefox .deb from Mozilla, updated by unattended-upgrades; copies the Snap profile
+#   vscode          VS Code .deb from Microsoft, updated by unattended-upgrades
+#   claude-desktop  Claude Desktop from Anthropic's apt repository
+#   gnome           Dash to Dock and AppIndicator from extensions.gnome.org, Extension Manager, and the GNOME
+#                   session in place of the Ubuntu session and Ubuntu's extensions
+#   look            Adwaita in every app (following light/dark), Yaru icons, orange accent, Ubuntu wallpaper,
+#                   minimize/maximize buttons, and Firefox, Claude and VS Code pinned to the dock
+#   debloat         Remove telemetry, crash reporters, server and VM packages, and the Help app
+#   --status        print one "step<TAB>state" line per step; changes nothing
+# Runs as your regular user, since GNOME settings belong to the user; it uses sudo for system changes.
+set -euo pipefail
+
+if ((EUID == 0)); then
+	echo "Run as your regular user, not with sudo." >&2
+	exit 1
+fi
+
+info() {
+	printf ' \033[90m[\033[1m INFO \033[90m]\033[0m %s\n' "$1"
+}
+
+ok() {
+	printf ' \033[90m[\033[38;5;154m  OK  \033[90m]\033[0m %s\n' "$1"
+}
+
+notice() {
+	printf ' \033[90m[\033[33mNOTICE\033[90m]\033[0m %s\n' "$1"
+}
+
+fail() {
+	printf ' \033[90m[\033[91mFAILED\033[90m]\033[0m %s\n' "$1" >&2
+	exit 1
+}
+
+# Ask on the terminal. No terminal or LINUX_TOOLBOX_NONINTERACTIVE=1 answers No.
+confirm() {
+	local answer
+	[[ ${LINUX_TOOLBOX_NONINTERACTIVE:-0} != 1 ]] || return 1
+	{ exec 3<>/dev/tty; } 2>/dev/null || return 1
+	printf '\n \033[33m[?]\033[0m %s [y/N] ' "$1" >&3
+	IFS= read -r answer <&3 || answer=
+	exec 3>&-
+	[[ $answer == [yY] ]]
+}
+
+all_steps=(upgrade firefox vscode claude-desktop gnome look debloat)
+status=0
+if [[ ${1:-} == --status ]]; then
+	status=1
+	shift
+fi
+(($#)) || set -- "${all_steps[@]}"
+for step; do
+	[[ " ${all_steps[*]} " == *" $step "* ]] || {
+		echo "Unknown step: $step (steps: ${all_steps[*]})" >&2
+		exit 2
+	}
+done
+if ! command -v apt-get >/dev/null || ! command -v dpkg-query >/dev/null; then
+	echo "The desktop setup needs apt (Debian, Ubuntu and their derivatives)." >&2
+	exit 1
+fi
+
+# What the steps remove. The status reads these lists too, so they come before any step.
+telemetry_packages=(
+	whoopsie ubuntu-insights                   # Ubuntu's telemetry
+	apport apport-gtk apport-core-dump-handler # crash reports
+	kdump-tools kexec-tools makedumpfile crash # kernel crash dumps, for servers
+)
+# whoopsie-preferences and libinsights1 stay: GNOME Settings depends on them, and they send nothing on their own.
+unused_apps=(yelp gnome-user-docs ubuntu-docs) # the Help app and the manuals it opens
+yaru_packages=(yaru-theme-gtk yaru-theme-sound)
+gnome_extensions=(dash-to-dock@micxgx.gmail.com appindicatorsupport@rgcjonas.gmail.com)
+snap_profile=$HOME/snap/firefox/common/.mozilla/firefox
+theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
+
+# ---------- Package helpers ----------
+pkg_installed() {
+	[[ $(dpkg-query -W -f='${Status}' "$1" 2>/dev/null) == 'install ok installed' ]]
+}
+
+# A package apt could install: Ubuntu's own packages are missing on Debian.
+pkg_available() {
+	local candidate
+	candidate=$(apt-cache policy -- "$1" 2>/dev/null | awk '$1 == "Candidate:" {print $2}')
+	[[ -n $candidate && $candidate != '(none)' ]]
+}
+
+# Keep each package's own conffile choices: an upgrade never stops to ask about a changed /etc file.
+apt_get() {
+	sudo env DEBIAN_FRONTEND=noninteractive apt-get -q -o DPkg::Lock::Timeout=300 \
+		-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@"
+}
+
+apt_install() {
+	local missing=() package
+	for package; do
+		pkg_installed "$package" || missing+=("$package")
+	done
+	((${#missing[@]})) || return 0
+	info "Installing ${missing[*]}..."
+	apt_get install -y "${missing[@]}"
+	ok "${missing[*]} installed"
+}
+
+# Purging a package that Ubuntu's desktop metapackage depends on removes the metapackage too, and a later
+# apt autoremove would then remove the whole desktop. Mark what it installed as installed by hand first.
+keep_desktop_packages() {
+	local meta deps
+	for meta in ubuntu-desktop ubuntu-desktop-minimal; do
+		pkg_installed "$meta" || continue
+		mapfile -t deps < <(apt-cache depends --installed "$meta" |
+			awk '/^ *(PreDepends|Depends|Recommends):/ && $2 !~ /^</ {print $2}' |
+			grep -vxE 'gnome-shell-ubuntu-extensions|ubuntu-session' | sort -u)
+		((${#deps[@]} == 0)) || sudo apt-mark manual "${deps[@]}" >/dev/null
+	done
+}
+
+# Purge the given packages that are installed, and pin all of them below zero so that no Recommends brings
+# them back. The pin goes in /etc/apt/preferences.d/<name>.
+purge_and_block() {
+	local pin=$1 present=() package changed=0
+	shift
+	for package; do
+		! pkg_installed "$package" || present+=("$package")
+	done
+	if ((${#present[@]})); then
+		keep_desktop_packages
+		info "Removing ${present[*]}..."
+		apt_get purge -y "${present[@]}"
+		ok "${present[*]} removed"
+	fi
+	write_root_file "/etc/apt/preferences.d/$pin" "# Written by linux-toolbox (install-desktop.sh). Delete this file to allow these packages again.
+Package: $*
+Pin: release *
+Pin-Priority: -10"
+}
+
+# Write a system file when its content differs, and set the caller's changed=1 when it did.
+write_root_file() {
+	local file=$1 content=$2
+	if [[ -f $file && $(<"$file") == "$content" ]]; then
+		return 0
+	fi
+	sudo install -d -m 755 "$(dirname -- "$file")"
+	printf '%s\n' "$content" | sudo tee "$file" >/dev/null
+	changed=1
+}
+
+# Install an apt signing key when it is missing, checked against its fingerprint when one is given. Sets the
+# caller's changed=1 when it installed one.
+install_key() {
+	local url=$1 key=$2 fingerprint=${3:-} file=$tmp_dir/key host
+	[[ ! -s $key ]] || return 0
+	command -v gpg >/dev/null || apt_install gnupg
+	host=${url#https://}
+	info "Downloading the signing key from ${host%%/*}..."
+	curl -fsSL --proto '=https' --tlsv1.2 --speed-limit 1 --speed-time 60 "$url" -o "$file"
+	if [[ -n $fingerprint ]] && ! gpg --with-colons --show-keys "$file" 2>/dev/null |
+		awk -F: -v want="$fingerprint" '$1 == "fpr" && $10 == want {found = 1} END {exit !found}'; then
+		fail "The key from $url does not have the expected fingerprint $fingerprint."
+	fi
+	sudo install -D -m 644 "$file" "$key"
+	ok "Signing key installed${fingerprint:+, fingerprint $fingerprint}"
+	changed=1
+}
+
+# Have unattended-upgrades update packages from this origin in the background, as it does for the distribution.
+auto_update() {
+	write_root_file "/etc/apt/apt.conf.d/51unattended-upgrades-$1" "Unattended-Upgrade::Origins-Pattern {
+  \"$2\";
+};"
+}
+
+# ---------- GNOME helpers ----------
+have_gnome() {
+	command -v gnome-shell >/dev/null && command -v gsettings >/dev/null
+}
+
+# Set a GNOME setting when this GNOME has it (accent-color, for one, is GNOME 47 and newer).
+gnome_set() {
+	if gsettings writable "$1" "$2" >/dev/null 2>&1; then
+		gsettings set "$@"
+	else
+		notice "This GNOME has no $1 $2 setting; left as it is"
+	fi
+}
+
+# Add a launcher to the dock, after the ones already there. Each argument is a name to try, the first that
+# is installed wins: VS Code is com.microsoft.VSCode.desktop or code.desktop depending on its version.
+pin_to_dock() {
+	local current name
+	current=$(gsettings get org.gnome.shell favorite-apps)
+	for name; do
+		[[ -e /usr/share/applications/$name || -e $HOME/.local/share/applications/$name ]] || continue
+		if [[ $current == *"'$name'"* ]]; then
+			return 0
+		elif [[ $current == '@as []' || $current == '[]' ]]; then
+			current="['$name']"
+		else
+			current="${current%]}, '$name']"
+		fi
+		gsettings set org.gnome.shell favorite-apps "$current"
+		ok "Pinned to the dock: $name"
+		return 0
+	done
+	notice "${1%.desktop} is not installed, so it is not pinned to the dock"
+}
+
+unpin_from_dock() {
+	local current name
+	have_gnome || return 0
+	current=$(gsettings get org.gnome.shell favorite-apps)
+	for name; do
+		current=${current//"'$name', "/}
+		current=${current//", '$name'"/}
+		current=${current//"'$name'"/}
+	done
+	gsettings set org.gnome.shell favorite-apps "$current"
+}
+
+# ---------- Status ----------
+deb_version() {
+	local version
+	pkg_installed "$1" || {
+		echo 'not installed'
+		return
+	}
+	version=$(dpkg-query -W -f='${Version}' "$1")
+	# Drop the epoch and the build suffix: 1:1.107.0-1765 reads 1.107.0.
+	version=${version#*:}
+	echo "${version%%[-~+]*}"
+}
+
+state_upgrade() {
+	local count
+	# From the package lists as last refreshed; simulating needs no root.
+	count=$(apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | grep -c '^Inst ' || true)
+	if ((count)); then echo "$count to upgrade"; else echo 'up to date'; fi
+}
+
+state_firefox() {
+	if pkg_installed firefox && [[ $(dpkg-query -W -f='${Version}' firefox) != *snap* ]]; then
+		if [[ -e /etc/apt/sources.list.d/mozilla.sources ]]; then
+			echo "Mozilla $(deb_version firefox)"
+		else
+			echo "distribution $(deb_version firefox)"
+		fi
+	elif command -v snap >/dev/null && snap list firefox >/dev/null 2>&1; then
+		echo Snap
+	else
+		echo 'not installed'
+	fi
+}
+
+state_vscode() {
+	deb_version code
+}
+
+state_claude_desktop() {
+	deb_version claude-desktop
+}
+
+state_gnome() {
+	local extension
+	have_gnome || {
+		echo 'GNOME not found'
+		return
+	}
+	if pkg_installed ubuntu-session || pkg_installed gnome-shell-ubuntu-extensions; then
+		echo 'Ubuntu session'
+		return
+	fi
+	for extension in "${gnome_extensions[@]}"; do
+		[[ -d $HOME/.local/share/gnome-shell/extensions/$extension ]] || {
+			echo 'extensions missing'
+			return
+		}
+	done
+	echo upstream
+}
+
+state_look() {
+	have_gnome || {
+		echo 'GNOME not found'
+		return
+	}
+	# gtk3-tema-auto is the same service, as pos-instalacao.sh named it; the look step renames it.
+	if [[ -e $theme_service || -e ${theme_service%/*}/gtk3-tema-auto.service ]] &&
+		[[ $(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null) == "'Adwaita"* ]]; then
+		echo applied
+	else
+		echo 'not applied'
+	fi
+}
+
+state_debloat() {
+	local count=0 package
+	for package in "${telemetry_packages[@]}" "${unused_apps[@]}" spice-vdagent; do
+		! pkg_installed "$package" || ((++count))
+	done
+	if ((count)); then echo "$count packages to remove"; else echo clean; fi
+}
+
+if ((status)); then
+	for step; do
+		printf '%s\t%s\n' "$step" "$("state_${step//-/_}")"
+	done
+	exit 0
+fi
+
+# ---------- Steps ----------
+step_upgrade() {
+	info "Updating package lists..."
+	apt_get update
+	info "Upgrading packages..."
+	# --allow-downgrades: Ubuntu's firefox package (1:1snap1, an installer for the Snap) sorts above
+	# Mozilla's real version, so moving to Mozilla's package is a downgrade to apt.
+	apt_get upgrade -y --allow-downgrades
+	# OpenSSL 3, for programs built against it, where the release's own OpenSSL is newer (Ubuntu 26.10 has libssl4).
+	if ! pkg_installed libssl3t64 && pkg_available libssl3t64; then
+		apt_install libssl3t64
+	fi
+	apt_get autoremove --purge -y
+	apt_get autoclean
+	ok "Packages upgraded"
+}
+
+# The same as Mozilla's script on linux.firefox.com, plus background updates and a copy of the Snap profile.
+step_firefox() {
+	local key=/etc/apt/keyrings/packages.mozilla.org.asc changed=0
+	if [[ -d $snap_profile && ! -d $HOME/.mozilla/firefox ]] && pgrep -f /snap/firefox/ >/dev/null; then
+		fail "Close Firefox first, so that its Snap profile can be copied whole."
+	fi
+	install_key https://packages.mozilla.org/apt/repo-signing-key.gpg "$key" 35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3
+	write_root_file /etc/apt/sources.list.d/mozilla.sources "Types: deb
+URIs: https://packages.mozilla.org/apt
+Suites: mozilla
+Components: main
+Signed-By: $key"
+	# Ubuntu's firefox package only installs the Snap; Mozilla's repository wins over it.
+	write_root_file /etc/apt/preferences.d/mozilla "Package: *
+Pin: origin packages.mozilla.org
+Pin-Priority: 1000"
+	auto_update mozilla site=packages.mozilla.org
+	if ((changed)) || ! pkg_installed firefox || [[ $(dpkg-query -W -f='${Version}' firefox) == *snap* ]]; then
+		apt_get update
+		# --allow-downgrades: see step_upgrade.
+		apt_get install -y --allow-downgrades firefox
+	fi
+	ok "Firefox $(deb_version firefox) from Mozilla"
+	# Bookmarks, passwords and add-ons come along from the Snap, which the Ubuntu cleanup deletes.
+	if [[ -d $snap_profile && ! -d $HOME/.mozilla/firefox ]]; then
+		mkdir -p "$HOME/.mozilla"
+		cp -a "$snap_profile" "$HOME/.mozilla/firefox"
+		ok "Firefox's Snap profile copied to ~/.mozilla/firefox"
+	fi
+}
+
+step_vscode() {
+	local key=/etc/apt/keyrings/packages.microsoft.asc changed=0
+	install_key https://packages.microsoft.com/keys/microsoft.asc "$key" BC528686B50D79E339D3721CEB3E94ADBE1229CF
+	write_root_file /etc/apt/sources.list.d/vscode.sources "Types: deb
+URIs: https://packages.microsoft.com/repos/code
+Suites: stable
+Components: main
+Architectures: $(dpkg --print-architecture)
+Signed-By: $key"
+	# Otherwise the package adds a vscode.list of its own, the same source twice.
+	echo 'code code/add-microsoft-repo boolean false' | sudo debconf-set-selections
+	auto_update vscode 'origin=code stable'
+	if ((changed)) || ! pkg_installed code; then
+		apt_get update
+	fi
+	apt_install code
+	ok "VS Code $(deb_version code) from Microsoft"
+}
+
+step_claude_desktop() {
+	local key=/usr/share/keyrings/claude-desktop-archive-keyring.asc changed=0
+	# No fingerprint to pin: the key is trusted as served over HTTPS from downloads.claude.ai.
+	install_key https://downloads.claude.ai/claude-desktop/key.asc "$key"
+	write_root_file /etc/apt/sources.list.d/claude-desktop.list \
+		"deb [arch=amd64,arm64 signed-by=$key] https://downloads.claude.ai/claude-desktop/apt/stable stable main"
+	if ((changed)) || ! pkg_installed claude-desktop; then
+		apt_get update
+	fi
+	apt_install claude-desktop
+	ok "Claude Desktop $(deb_version claude-desktop)"
+}
+
+# Ubuntu's additions to GNOME Shell give way to GNOME's own: Dash to Dock and AppIndicator from
+# extensions.gnome.org (updated by Extension Manager) replace the Ubuntu Dock and Ubuntu AppIndicators, and
+# the GNOME session replaces the Ubuntu session. gnome-shell-ubuntu-extensions cannot go alone: the Ubuntu
+# session and the ubuntu-desktop metapackages depend on it, so they go with it.
+step_gnome() {
+	local shell_version extension enabled
+	have_gnome || {
+		notice "GNOME Shell not found; nothing to change"
+		return 0
+	}
+	# Without the GNOME session, removing the Ubuntu one would leave none to log in to.
+	apt_install gnome-session
+	if pkg_available gnome-shell-extension-manager; then
+		apt_install gnome-shell-extension-manager
+	else
+		notice "Extension Manager is not packaged here; extensions update from extensions.gnome.org instead"
+	fi
+
+	[[ $(gnome-shell --version) =~ ([0-9]+) ]] || fail "Could not read the GNOME Shell version."
+	shell_version=${BASH_REMATCH[1]}
+	for extension in "${gnome_extensions[@]}"; do
+		[[ ! -d $HOME/.local/share/gnome-shell/extensions/$extension ]] || continue
+		info "Installing the $extension extension..."
+		curl -fsSL --proto '=https' --tlsv1.2 --speed-limit 1 --speed-time 60 -o "$tmp_dir/extension.zip" \
+			"https://extensions.gnome.org/download-extension/$extension.shell-extension.zip?shell_version=$shell_version"
+		gnome-extensions install --force "$tmp_dir/extension.zip"
+		ok "$extension installed"
+	done
+	# They start at the next login.
+	enabled=$(gsettings get org.gnome.shell enabled-extensions)
+	for extension in "${gnome_extensions[@]}"; do
+		[[ $enabled != *"'$extension'"* ]] || continue
+		if [[ $enabled == '@as []' || $enabled == '[]' ]]; then
+			enabled="['$extension']"
+		else
+			enabled="${enabled%]}, '$extension']"
+		fi
+	done
+	gsettings set org.gnome.shell enabled-extensions "$enabled"
+
+	if gdbus call --system --dest org.freedesktop.Accounts \
+		--object-path "/org/freedesktop/Accounts/User$(id -u)" \
+		--method org.freedesktop.Accounts.User.SetSession gnome >/dev/null 2>&1; then
+		ok "GNOME is the session you log in to"
+	else
+		notice "Could not choose the session: on the login screen, pick GNOME from the gear button."
+	fi
+
+	# apt takes the ubuntu-desktop metapackages with them; purge_and_block keeps what those installed.
+	purge_and_block linux-toolbox-no-ubuntu-shell.pref gnome-shell-ubuntu-extensions ubuntu-session
+	ok "Upstream GNOME Shell set up"
+	notice "Log out and back in to use the GNOME session."
+}
+
+step_look() {
+	local css=$HOME/.config/gtk-4.0/gtk.css css_text light dark
+	have_gnome || {
+		notice "GNOME Shell not found; nothing to change"
+		return 0
+	}
+	# Log in to the desktop, not the overview: the Ubuntu Dock does so, upstream Dash to Dock does not by default.
+	! command -v dconf >/dev/null || dconf write /org/gnome/shell/extensions/dash-to-dock/disable-overview-on-startup true
+
+	# Ubuntu's wallpaper, for light and dark style and the lock screen.
+	! pkg_available ubuntu-wallpapers || apt_install ubuntu-wallpapers
+	light=/usr/share/backgrounds/warty-final-ubuntu.png dark=/usr/share/backgrounds/ubuntu-wallpaper-d.png
+	if [[ -f $light && -f $dark ]]; then
+		gsettings set org.gnome.desktop.background picture-uri "file://$light"
+		gsettings set org.gnome.desktop.background picture-uri-dark "file://$dark"
+		gsettings set org.gnome.desktop.screensaver picture-uri "file://$dark"
+		ok "Ubuntu wallpaper set"
+	fi
+
+	# Minimize, maximize and close (upstream GNOME shows close only), set close together in GTK 4 apps as Yaru does.
+	gsettings set org.gnome.desktop.wm.preferences button-layout 'appmenu:minimize,maximize,close'
+	css_text='/* linux-toolbox: window buttons set close together, as in Ubuntu'"'"'s Yaru */
+windowcontrols {
+  border-spacing: 0;
+}
+windowcontrols > button {
+  margin: 0 1px;
+}'
+	if [[ ! -e $css || $(<"$css") == "$css_text" ]] || confirm "$css has other content. Replace it (backup in $css.bak)?"; then
+		[[ ! -e $css || $(<"$css") == "$css_text" ]] || cp -- "$css" "$css.bak"
+		mkdir -p "${css%/*}"
+		printf '%s\n' "$css_text" >"$css"
+		ok "Minimize, maximize and close buttons"
+	else
+		notice "Kept $css"
+	fi
+
+	# GTK 3 apps do not follow GNOME's light/dark style by themselves (Ubuntu's own settings switched Yaru
+	# and Yaru-dark). This user service switches Adwaita and Adwaita-dark whenever the style changes.
+	mkdir -p "$HOME/.local/bin" "${theme_service%/*}"
+	cat >"$HOME/.local/bin/gtk3-theme-auto" <<'EOF'
+#!/bin/sh
+# GTK 3 apps follow GNOME's light/dark style (written by linux-toolbox).
+apply() {
+	case "$(gsettings get org.gnome.desktop.interface color-scheme)" in
+	"'prefer-dark'") theme=Adwaita-dark ;;
+	*) theme=Adwaita ;;
+	esac
+	[ "$(gsettings get org.gnome.desktop.interface gtk-theme)" = "'$theme'" ] ||
+		gsettings set org.gnome.desktop.interface gtk-theme "$theme"
+}
+apply
+gsettings monitor org.gnome.desktop.interface color-scheme | while read -r _; do apply; done
+EOF
+	chmod 755 "$HOME/.local/bin/gtk3-theme-auto"
+	cat >"$theme_service" <<'EOF'
+[Unit]
+Description=GTK 3 apps follow GNOME's light/dark style
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/gtk3-theme-auto
+Restart=on-failure
+
+[Install]
+WantedBy=graphical-session.target
+EOF
+	# pos-instalacao.sh, which this step comes from, named the same service gtk3-tema-auto.
+	if [[ -e ${theme_service%/*}/gtk3-tema-auto.service ]]; then
+		systemctl --user disable --now gtk3-tema-auto.service >/dev/null 2>&1 || true
+		rm -f -- "${theme_service%/*}/gtk3-tema-auto.service" "$HOME/.local/bin/gtk3-tema-auto"
+	fi
+	if systemctl --user daemon-reload 2>/dev/null; then
+		systemctl --user enable gtk3-theme-auto.service 2>/dev/null
+		# Restart, so the theme that matches the current style applies now.
+		systemctl --user restart gtk3-theme-auto.service
+	else
+		notice "No user session bus; the theme service starts at your next login"
+	fi
+
+	# Yaru icons and Ubuntu's orange accent stay; Yaru's GTK theme and sounds go.
+	if pkg_available yaru-theme-icon; then
+		apt_install yaru-theme-icon
+		sudo apt-mark manual yaru-theme-icon >/dev/null
+		gnome_set org.gnome.desktop.interface icon-theme Yaru-dark
+	fi
+	gnome_set org.gnome.desktop.interface accent-color orange
+	gnome_set org.gnome.desktop.sound theme-name freedesktop
+	# Yaru's shell theme styles the Ubuntu session: it goes only once that session is gone.
+	if pkg_installed ubuntu-session; then
+		purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}"
+	else
+		purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}" yaru-theme-gnome-shell
+	fi
+	ok "Adwaita following light/dark, Yaru icons, orange accent"
+
+	pin_to_dock firefox.desktop
+	pin_to_dock com.anthropic.Claude.desktop
+	pin_to_dock com.microsoft.VSCode.desktop code.desktop
+}
+
+# Telemetry, crash reports, packages for servers and VMs, and apps a desktop does not use.
+step_debloat() {
+	local packages=("${telemetry_packages[@]}")
+	# On a virtual machine the SPICE agent shares the clipboard and resizes the screen.
+	if [[ $(systemd-detect-virt --vm 2>/dev/null || true) == none ]]; then
+		packages+=(spice-vdagent)
+	fi
+	# Only where cloud-init found no datasource, as with the Ubuntu cleanup: elsewhere it provisions the machine.
+	if command -v cloud-id >/dev/null && [[ $(cloud-id 2>/dev/null) == none ]]; then
+		packages+=(cloud-init cloud-init-base)
+	fi
+	purge_and_block linux-toolbox-no-telemetry.pref "${packages[@]}"
+	# Left behind by dpkg: the installer's cloud-init settings, old logs and crash reports.
+	if ! pkg_installed cloud-init; then
+		sudo rm -rf /etc/cloud /var/lib/cloud /var/log/cloud-init.log /var/log/cloud-init-output.log
+	fi
+	sudo rm -rf /var/lib/apport /var/crash
+
+	purge_and_block linux-toolbox-no-unused-apps.pref "${unused_apps[@]}"
+	unpin_from_dock org.gnome.Yelp.desktop
+
+	apt_get autoremove --purge -y
+	apt_get autoclean
+	ok "Desktop cleaned up"
+}
+
+command -v curl >/dev/null || apt_install curl
+mkdir -p "$HOME/.cache"
+tmp_dir=$(mktemp -d "$HOME/.cache/linux-toolbox.XXXXXX")
+trap 'rm -rf "$tmp_dir"' EXIT
+for step; do
+	"step_${step//-/_}"
+done

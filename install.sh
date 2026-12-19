@@ -57,6 +57,81 @@ fail() {
 
 selected() { [[ " $components " == *" $1 "* ]]; }
 
+# Ask on the terminal. No terminal or LINUX_TOOLBOX_NONINTERACTIVE=1 answers No.
+confirm() {
+	local answer
+	[[ ${LINUX_TOOLBOX_NONINTERACTIVE:-0} != 1 ]] || return 1
+	{ exec 3<>/dev/tty; } 2>/dev/null || return 1
+	printf '\n %s[?]%s %s [y/N] ' "$YELLOW" "$RESET" "$1" >&3
+	IFS= read -r answer <&3 || answer=
+	exec 3>&-
+	[[ $answer == [yY] ]]
+}
+
+# The desktop items, in the order they run: apps before the dock pins them, Firefox before the Ubuntu cleanup.
+desktop_keys=(upgrade firefox vscode claude-desktop gnome look debloat)
+desktop_labels=('System upgrade: apt upgrade and autoremove' 'Firefox .deb from Mozilla, auto-updated'
+	'VS Code .deb from Microsoft, auto-updated' 'Claude Desktop' 'GNOME upstream: session, dock, AppIndicator'
+	'GNOME look: Adwaita, Yaru icons, dock pins' 'Desktop cleanup: telemetry, crash reports, Help')
+desktop_titles=('System upgrade' Firefox 'VS Code' 'Claude Desktop' 'Upstream GNOME Shell' 'GNOME look'
+	'Desktop cleanup')
+desktop_script=
+
+# Set environment to server or desktop. LINUX_TOOLBOX_ENVIRONMENT answers without asking. With no terminal,
+# or LINUX_TOOLBOX_NONINTERACTIVE=1, it is server, as it was before the desktop items existed.
+choose_environment() {
+	local names=(server desktop) cursor=0 key rest i drawn='' frame labels
+	labels=('Server   command-line tools' 'Desktop  the same, plus desktop apps and GNOME setup')
+	case ${LINUX_TOOLBOX_ENVIRONMENT:-} in
+	server | desktop) environment=$LINUX_TOOLBOX_ENVIRONMENT ;;
+	'')
+		if [[ ${LINUX_TOOLBOX_NONINTERACTIVE:-0} == 1 ]] || ! { exec 3<>/dev/tty; } 2>/dev/null; then
+			environment=server
+		else
+			# A graphical session suggests a desktop. Over SSH there is none, so server comes first.
+			[[ -z ${XDG_CURRENT_DESKTOP:-} ]] || cursor=1
+			printf '\n %s[?]%s Environment\n' "$YELLOW" "$RESET" >&3
+			printf '     %sUp/Down or 1/2 choose, Enter confirms%s\n' "$GREY" "$RESET" >&3
+			printf '\033[?25l' >&3
+			trap 'printf "\033[?25h" >&3' EXIT
+			while :; do
+				frame=''
+				[[ -z $drawn ]] || frame+=$'\033[2A'
+				drawn=1
+				for i in 0 1; do
+					frame+=$(printf '\r\033[K   %s %d) %s' \
+						"$( ((i == cursor)) && printf '%s>%s' "$GREEN" "$RESET" || echo ' ')" $((i + 1)) \
+						"$( ((i == cursor)) && printf '%s%s%s' "$BOLD" "${labels[i]}" "$RESET" || echo "${labels[i]}")")$'\n'
+				done
+				printf '%s' "$frame" >&3
+				IFS= read -rsn1 key <&3 || key=
+				case $key in
+				'') break ;;
+				1 | 2) cursor=$((key - 1)) ;;
+				$'\033')
+					IFS= read -rsn2 -t 0.1 rest <&3 || rest=
+					[[ $rest != '['[0-9] ]] || while IFS= read -rsn1 -t 0.1 key <&3 && [[ $key != [~A-Za-z] ]]; do :; done
+					case $rest in
+					'[A' | OA | '[B' | OB) cursor=$((1 - cursor)) ;;
+					esac
+					;;
+				esac
+			done
+			printf '\033[?25h' >&3
+			trap - EXIT
+			exec 3>&-
+			environment=${names[cursor]}
+		fi
+		;;
+	*) fail "LINUX_TOOLBOX_ENVIRONMENT is '$LINUX_TOOLBOX_ENVIRONMENT'; use server or desktop." ;;
+	esac
+	if [[ $environment == desktop ]] && ! command -v apt-get >/dev/null; then
+		notice "The desktop items need apt; showing the server items only."
+		environment=server
+	fi
+	ok "Environment: $environment"
+}
+
 # Print "installed", or which of the given commands are missing.
 installed_state() {
 	local command missing=()
@@ -141,21 +216,50 @@ choose_components() {
 		"$ai_state"
 		"$git_state"
 	)
+	if [[ $environment == desktop ]]; then
+		# The desktop script knows what each of its steps changes, so it reports their states in one call.
+		local -A desktop_state=()
+		local name state kept_keys=() kept_labels=() kept_states=()
+		# A desktop gets no AI agents from the installer: it leaves the Claude Code and Codex CLI items out.
+		for i in "${!keys[@]}"; do
+			[[ ${keys[i]} != claude && ${keys[i]} != codex ]] || continue
+			kept_keys+=("${keys[i]}")
+			kept_labels+=("${labels[i]}")
+			kept_states+=("${states[i]}")
+		done
+		keys=("${kept_keys[@]}") labels=("${kept_labels[@]}") states=("${kept_states[@]}")
+		desktop_script=$(load_script install-desktop.sh 2>/dev/null) || desktop_script=
+		while IFS=$'\t' read -r name state; do
+			desktop_state[$name]=$state
+		done < <([[ -z $desktop_script ]] || bash -c "$desktop_script" -- --status 2>/dev/null </dev/null || true)
+		keys+=("${desktop_keys[@]}")
+		labels+=("${desktop_labels[@]}")
+		for name in "${desktop_keys[@]}"; do
+			states+=("${desktop_state[$name]:-unknown}")
+		done
+	fi
 	if grep -Eq '^ID="?ubuntu"?$' /etc/os-release 2>/dev/null; then
 		keys+=(cleanup)
 		labels+=('Ubuntu cleanup: remove Snaps and all Snap data')
 		if command -v snap >/dev/null; then states+=('Snap present'); else states+=('Snap not present'); fi
 	fi
-	local count=${#keys[@]} picked=()
+	local picked=()
+	# Items that remove parts of the system start unchecked.
 	for i in "${!keys[@]}"; do
-		picked[i]=1
+		case ${keys[i]} in
+		gnome | debloat | cleanup) picked[i]=0 ;;
+		*) picked[i]=1 ;;
+		esac
 	done
-	[[ ${keys[count - 1]} != cleanup ]] || picked[count - 1]=0
 	if [[ ${LINUX_TOOLBOX_NONINTERACTIVE:-0} == 1 ]] || ! { exec 3<>/dev/tty; } 2>/dev/null; then
 		interactive=0
 	fi
 	# Git setup asks on the terminal, so it starts checked only when something is missing and someone can answer.
-	((interactive && ! git_ready)) || picked[9]=0
+	if ((! interactive || git_ready)); then
+		for i in "${!keys[@]}"; do
+			[[ ${keys[i]} != git ]] || picked[i]=0
+		done
+	fi
 
 	if ((! interactive)); then
 		printf '\n %s[?]%s Components to install or update:\n' "$YELLOW" "$RESET"
@@ -250,13 +354,14 @@ ok "Linux $(uname -m) is supported"
 
 # Detect tools from earlier runs that are not on the default PATH yet.
 export PATH="${NVM_DIR:-$HOME/.nvm}/versions/node/current/bin:$HOME/.local/bin:$PATH"
+choose_environment
 choose_components
 agents=()
 for agent in claude codex; do
 	! selected "$agent" || agents+=("$agent")
 done
 step_total=0
-for component in packages go node shell prompt release; do
+for component in packages go node shell prompt release "${desktop_keys[@]}"; do
 	! selected "$component" || ((++step_total))
 done
 ((${#agents[@]} == 0)) || ((++step_total))
@@ -268,6 +373,22 @@ for var in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do
 done
 as_root=(sudo env "${root_env[@]}" bash)
 commands=()
+
+# Run one step of the desktop script, as the user: GNOME settings are per user, and it uses sudo itself.
+run_desktop_step() {
+	local i
+	# Already loaded when the menu asked it for the states.
+	[[ -n $desktop_script ]] || desktop_script=$(load_script install-desktop.sh)
+	for i in "${!desktop_keys[@]}"; do
+		[[ ${desktop_keys[i]} == "$1" ]] || continue
+		run_step "${desktop_titles[i]}"
+		bash -c "$desktop_script" -- "$1" || fail "Unable to complete: ${desktop_titles[i]}."
+		ok "${desktop_titles[i]} done"
+	done
+}
+
+# First, so the installs below start from current packages.
+! selected upgrade || run_desktop_step upgrade
 
 if selected packages; then
 	run_step "System dependencies"
@@ -360,6 +481,19 @@ if selected aisetup; then
 	else
 		ok "AI skills, plugins, guidance and guardrails set up"
 	fi
+fi
+
+for component in "${desktop_keys[@]:1}"; do
+	! selected "$component" || run_desktop_step "$component"
+done
+! selected firefox || commands+=(firefox)
+! selected vscode || commands+=(code)
+
+# The cleanup deletes every Snap's data. The Firefox item above copies the Snap profile; without it, ask.
+if selected cleanup && [[ -d $HOME/snap/firefox/common/.mozilla/firefox && ! -d $HOME/.mozilla/firefox ]] &&
+	! confirm "The cleanup deletes Firefox's Snap profile (bookmarks, passwords) in ~/snap/firefox. Delete it?"; then
+	notice "Ubuntu cleanup skipped. Tick Firefox in the desktop items to copy the profile, or back it up."
+	components=${components/cleanup/}
 fi
 
 # Before the check, so a kept Snap tool that the cleanup removes is reported missing.

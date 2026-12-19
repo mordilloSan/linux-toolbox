@@ -15,6 +15,7 @@ An opinionated installer for turning a fresh Linux environment into a ready-to-u
 | Prompt | The Starship prompt in bash; see [Prompt](#prompt), and [Shell setup](#shell-setup) for history |
 | AI (optional) | Claude Code and/or Codex CLI, with Bubblewrap and socat for the agent sandbox (on Ubuntu 24.04 it also needs [an AppArmor profile](https://code.claude.com/docs/en/sandboxing#add-an-apparmor-profile-for-bubblewrap); the installer says so when it does), interface skills, `find-skills`, and selected Go skills for each selected agent. On apt and dnf systems Claude Code comes from Anthropic's signed package repository (the `latest` channel, or `stable` when `autoUpdatesChannel` is `stable` in `~/.claude/settings.json`), so system upgrades update it; a copy from the native installer is replaced. Other systems get the native installer. `context-handoff` is installed only with Codex. Claude Code also gets Anthropic's official `gopls-lsp` and `typescript-lsp` plugins (not pinned), which give it Go and TypeScript code intelligence, and the `superpowers`, `frontend-design` and `claude-code-setup` plugins from the same marketplace (not pinned either). The skills are pinned to reviewed commits. Claude Code also gets git guardrails (deny rules for the usual `git push`, `git tag` and `gh release create` commands, approval before `git commit` and `gh pr merge`, no Co-Authored-By trailers and no Claude Code footer on pull requests; other spellings such as `git -C dir push` are not matched), a hook that lints shell scripts and workflows after each edit, and `CLAUDE_CODE_TMPDIR` set to `~/.cache/claude-tmp` (unless you set it already), so its temporary files go to disk rather than to `/tmp`, which many systems keep in memory. |
 | Releases | `gh-release-flow` and user-wide `make` targets |
+| Desktop (optional) | Firefox, VS Code and Claude Desktop from their makers' apt repositories, upstream GNOME Shell, the Adwaita look and a desktop cleanup; see [Desktop](#desktop) |
 
 The installer supports x86-64 and ARM64 on Ubuntu, Debian, Fedora, and RHEL 8 or newer (and compatible) distributions using `apt` or `dnf`.
 
@@ -32,7 +33,18 @@ With `wget`:
 wget -qO- https://setup.engmariz.com | bash
 ```
 
-The installer asks for `sudo` before making system changes. It starts with a menu that shows what is already installed:
+The installer asks for `sudo` before making system changes. It first asks what the machine is:
+
+```text
+ [?] Environment
+     Up/Down or 1/2 choose, Enter confirms
+   > 1) Server   command-line tools
+     2) Desktop  the same, plus desktop apps and GNOME setup
+```
+
+Desktop is suggested when the installer runs inside a graphical session, and Server otherwise (over SSH, for example). Server shows the items below. Desktop leaves out the Claude Code and Codex CLI items (AI setup still sets up an agent that is already installed) and adds the [desktop items](#desktop) after the others. Desktop needs `apt`: elsewhere the installer says so and shows the server items.
+
+Then it shows a menu of what is already installed:
 
 ```text
  [?] Components to install or update
@@ -50,7 +62,7 @@ The installer asks for `sudo` before making system changes. It starts with a men
      [ ] 11) Ubuntu cleanup: remove Snaps and all Snap data  Snap present
 ```
 
-Components 1 to 9 start checked. Move with the arrow keys and toggle with Space, or press an item's number to toggle it (0 for item 10; item 11 by arrow keys and Space). Enter installs the checked items.
+Components 1 to 9 start checked. Move with the arrow keys and toggle with Space, or press an item's number to toggle it (0 for item 10; later items by arrow keys and Space). Enter installs the checked items.
 
 Items 7 and 8 install or update only the agents. Item 9 sets up the agents that are installed: their skills, the Claude Code plugins, the guidance block and the Claude Code settings. Its state reads `current`, or `to update:` with the parts that are missing or differ from what this version installs; ticking it brings them up to date without reinstalling an agent. Skills are compared with their pinned commits, the guidance and settings with what the installer would write. Plugins are not pinned, so they count as current once installed. The state is `no agent installed` when neither agent is present, and `unknown` when it could not be read. Git setup starts checked only when the Git name or email is missing or the GitHub CLI is not signed in; when checked, it runs both parts of [Git and GitHub setup](#git-and-github-setup) after the installs. The cleanup appears only on Ubuntu and starts unchecked. Without a terminal, the installer prints the list and uses the default selection, with Git setup unchecked.
 
@@ -75,6 +87,31 @@ bash install.sh
 ```
 
 The Go step builds its tools from source with `go install`, as you, into Go's tools folder (`~/go/bin` unless you set `GOBIN` or `GOPATH`), the folder VS Code's Go extension uses too; the first run takes a few minutes. A tool that fails to build is reported with the command to retry, and the others still install.
+
+## Desktop
+
+Choosing Desktop adds these items to the menu, after Git setup and before the Ubuntu cleanup. They run as you (GNOME settings belong to each user) through `install-desktop.sh`, which uses `sudo` for system changes. They were made on Ubuntu 26.10 with GNOME; on Debian, steps that need Ubuntu's own packages (its wallpaper, Yaru icons) skip those parts, and the GNOME items do nothing without GNOME Shell.
+
+| Item | What it does | Starts |
+| --- | --- | --- |
+| System upgrade | `apt upgrade`, then `autoremove --purge` and `autoclean`. Runs before every other step. Also adds `libssl3t64` where the release has a newer OpenSSL, for programs built against OpenSSL 3 | checked |
+| Firefox | Firefox from Mozilla's apt repository, its key checked against Mozilla's fingerprint, preferred over Ubuntu's Snap-installer package and updated by unattended-upgrades. Copies the Snap profile (bookmarks, passwords, add-ons) to `~/.mozilla/firefox` when there is no profile there; close Firefox first | checked |
+| VS Code | VS Code from Microsoft's apt repository, its key checked against Microsoft's fingerprint, updated by unattended-upgrades | checked |
+| Claude Desktop | Claude Desktop from Anthropic's apt repository | checked |
+| GNOME upstream | Dash to Dock and AppIndicator from extensions.gnome.org, Extension Manager, and the GNOME session as the default. Then removes Ubuntu's Shell extensions and the Ubuntu session, with the `ubuntu-desktop` metapackages they take along; the packages those installed are marked as installed by hand first, so a later `apt autoremove` keeps the desktop. Log out and back in afterwards | unchecked |
+| GNOME look | Adwaita in every app (a user service switches GTK 3 apps between Adwaita and Adwaita-dark with the light/dark style), Yaru icons, orange accent, Ubuntu's wallpaper, minimize and maximize buttons, and Firefox, Claude and VS Code pinned to the dock. Removes Yaru's GTK theme and sounds, and its Shell theme once the Ubuntu session is gone | checked |
+| Desktop cleanup | Removes whoopsie, ubuntu-insights, apport, kdump-tools and other crash-dump tools, the Help app and its manuals, `spice-vdagent` (not on a virtual machine) and cloud-init (only when it found no datasource), then `autoremove --purge` | unchecked |
+
+Removed packages are pinned in `/etc/apt/preferences.d/linux-toolbox-*.pref` so that no other package brings them back; delete a file to allow its packages again. A `~/.config/gtk-4.0/gtk.css` of your own is replaced only after you agree, and kept as `gtk.css.bak`.
+
+The menu shows each item's state: for example `Snap` or `Mozilla 146.0` for Firefox, `Ubuntu session` or `upstream` for GNOME, and how many packages are left to upgrade or remove. When Firefox's Snap profile has not been copied, the Ubuntu cleanup asks before deleting it, and is skipped if you say no.
+
+Run single steps without the menu, or print their states:
+
+```bash
+./install-desktop.sh --status
+./install-desktop.sh firefox vscode
+```
 
 ## Shell setup
 
@@ -115,6 +152,12 @@ Skip the menu and the installer's own questions (sudo may still ask for your pas
 LINUX_TOOLBOX_NONINTERACTIVE=1 bash install.sh
 ```
 
+Choose the environment without being asked. Without a terminal, or with `LINUX_TOOLBOX_NONINTERACTIVE=1`, the environment is `server` unless this says otherwise:
+
+```bash
+LINUX_TOOLBOX_ENVIRONMENT=desktop bash install.sh
+```
+
 Install the AI tools for a single agent directly (Node.js and jq must already be installed, for example by components 3 and 4):
 
 ```bash
@@ -148,7 +191,7 @@ Existing Git name and email values are kept when you press Enter. GitHub CLI aut
 
 ## Ubuntu cleanup
 
-Choose option 8 in the installer menu to run the cleanup. It removes Snap applications together with every user's Snap app data, with no backup: on Ubuntu Desktop that includes the Firefox and Thunderbird profiles, so back them up first. It also blocks `snapd` from being reinstalled, disables Ubuntu MOTD news, and purges `apport` (crash reporter), `multipath-tools` (SAN-only, spams the journal), `kdump-tools` (reserves crashkernel RAM) and `landscape-common` (the login sysinfo block; kept on hosts managed by Landscape). Tools that exist only as Snaps, for example a Snap Go or Node.js, are removed too, so keep their menu items checked to get the installer's own copies. On bare-metal installs where cloud-init has no datasource it also disables cloud-init (`/etc/cloud/cloud-init.disabled`); cloud, Proxmox and WSL hosts are left alone. This is destructive and intended only for Ubuntu hosts.
+Tick the Ubuntu cleanup item in the installer menu to run the cleanup. It removes Snap applications together with every user's Snap app data, with no backup: on Ubuntu Desktop that includes the Firefox and Thunderbird profiles, so back them up first. It also blocks `snapd` from being reinstalled, disables Ubuntu MOTD news, and purges `apport` (crash reporter), `multipath-tools` (SAN-only, spams the journal), `kdump-tools` (reserves crashkernel RAM) and `landscape-common` (the login sysinfo block; kept on hosts managed by Landscape). Tools that exist only as Snaps, for example a Snap Go or Node.js, are removed too, so keep their menu items checked to get the installer's own copies. On bare-metal installs where cloud-init has no datasource it also disables cloud-init (`/etc/cloud/cloud-init.disabled`); cloud, Proxmox and WSL hosts are left alone. This is destructive and intended only for Ubuntu hosts.
 
 To review and run it on its own:
 

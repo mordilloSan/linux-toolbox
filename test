@@ -14,8 +14,9 @@ trap 'rm -rf "$test_dir"' EXIT
 # Most checks are bare commands that stop the run under set -e, so say which one failed.
 trap 'printf " %s %s, line %s: %s\n" "$fail_tag" "${FUNCNAME[0]:-main}" "$LINENO" "$BASH_COMMAND" >&2' ERR
 # Keep the developer's own settings out of the checks. Under make test, the make variables would
-# turn the tests' own make runs into sub-makes that print "Entering directory".
-unset SHELLCHECK_OPTS CLAUDE_CONFIG_DIR CODEX_HOME XDG_STATE_HOME MAKELEVEL MAKEFLAGS MFLAGS ZDOTDIR GOBIN GOPATH \
+# turn the tests' own make runs into sub-makes that print "Entering directory". A graphical session
+# would make the installer suggest the desktop environment.
+unset SHELLCHECK_OPTS XDG_CURRENT_DESKTOP CLAUDE_CONFIG_DIR CODEX_HOME XDG_STATE_HOME MAKELEVEL MAKEFLAGS MFLAGS ZDOTDIR GOBIN GOPATH \
 	"${!LINUX_TOOLBOX_@}"
 : >"$test_dir/.shellcheckrc"
 
@@ -40,7 +41,8 @@ go) [[ " $* " != *" ${MOCK_GO_FAIL:-none}@latest "* ]] || exit 1 ;;
 esac
 EOF
 	chmod +x "$root/bin/mock"
-	for command in curl sudo git gh jq make go node npm npx codex claude shellcheck shfmt rg actionlint starship bwrap socat; do
+	for command in curl sudo git gh jq make go node npm npx codex claude shellcheck shfmt rg actionlint starship bwrap socat \
+		apt-get firefox code; do
 		ln -s mock "$root/bin/$command"
 	done
 	# The AI script comes first: the menu asks it for the setup state, and its two steps reuse that copy.
@@ -65,11 +67,12 @@ EOF
 	grep -Fq 'Could not install impl; run: go install github.com/josharian/impl@latest' <<<"$output"
 	diff -u "$root/expected" "$root/remote"
 
-	# On a terminal, Enter accepts the menu as shown. With no Git identity the Git item starts
-	# checked and runs both Git steps.
-	output=$(printf '\n' | MOCK_CURL_LOG="$root/interactive" PATH="$root/bin:$PATH" HOME="$root/home" \
+	# On a terminal, Enter takes the suggested environment (server, with no graphical session) and then the
+	# menu as shown. With no Git identity the Git item starts checked and runs both Git steps.
+	output=$(printf '\n\n' | MOCK_CURL_LOG="$root/interactive" PATH="$root/bin:$PATH" HOME="$root/home" \
 		timeout 20 script -qfec 'bash <install.sh' /dev/null)
 	grep -Fq '10) Git identity and GitHub sign-in' <<<"$output"
+	grep -Fq 'Environment: server' <<<"$output"
 	grep -Fq 'Git identity configured' <<<"$output"
 	grep -Fq 'GitHub authentication configured' <<<"$output"
 	diff -u <(cat "$root/expected" && echo setup-git.sh) "$root/interactive"
@@ -102,7 +105,76 @@ EOF
 	MOCK_CURL_LOG="$root/pinned" PATH="$root/bin:$PATH" HOME="$root/home" \
 		LINUX_TOOLBOX_NONINTERACTIVE=1 bash "$root/local/install.sh" >/dev/null
 	diff -u "$root/expected" "$root/pinned"
-	pass 'installer: script sources, Go tools and Git setup selection'
+
+	# The desktop adds its items after the server ones. The desktop script reports their states (the stub
+	# reports none) and is downloaded once: for the states, then reused by every desktop step.
+	output=$(MOCK_CURL_LOG="$root/desktop" PATH="$root/bin:$PATH" HOME="$root/home" \
+		LINUX_TOOLBOX_ENVIRONMENT=desktop LINUX_TOOLBOX_NONINTERACTIVE=1 bash <install.sh 2>&1)
+	grep -Fq 'Environment: desktop' <<<"$output"
+	# No AI agents on a desktop: their items are left out, and AI setup is item 7.
+	[[ $output != *'Claude Code'* && $output != *'Codex CLI'* ]]
+	grep -Eq '\[x\]  7\) AI setup' <<<"$output"
+	grep -Eq '\[ \]  8\) Git identity and GitHub sign-in' <<<"$output"
+	grep -Eq '\[x\]  9\) System upgrade: apt upgrade and autoremove .*unknown' <<<"$output"
+	grep -Eq '\[x\] 10\) Firefox' <<<"$output"
+	# The items that remove parts of the system start unchecked.
+	grep -Eq '\[ \] 13\) GNOME upstream' <<<"$output"
+	grep -Eq '\[ \] 15\) Desktop cleanup' <<<"$output"
+	[[ $output != *'AI tools installed'* ]]
+	# The upgrade is the first step; the GNOME look runs after the apps it pins to the dock.
+	grep -Fq '1/12 System upgrade' <<<"$output"
+	grep -Fq 'VS Code done' <<<"$output"
+	[[ $(grep -o 'Claude Desktop done\|GNOME look done' <<<"$output" | tr '\n' ' ') == 'Claude Desktop done GNOME look done ' ]]
+	[[ $output != *'Upstream GNOME Shell done'* ]]
+	diff -u <(sed '1a install-desktop.sh' "$root/expected") "$root/desktop"
+
+	# A server needs no desktop script, and a misspelt environment stops before any step.
+	[[ $(grep -c install-desktop.sh "$root/remote" || true) == 0 ]]
+	if output=$(PATH="$root/bin:$PATH" HOME="$root/home" LINUX_TOOLBOX_ENVIRONMENT=laptop \
+		LINUX_TOOLBOX_NONINTERACTIVE=1 MOCK_CURL_LOG="$root/misspelt" bash <install.sh 2>&1); then
+		return 1
+	fi
+	grep -Fq "LINUX_TOOLBOX_ENVIRONMENT is 'laptop'; use server or desktop." <<<"$output"
+	pass 'installer: script sources, Go tools and Git setup selection, server or desktop'
+}
+
+test_desktop_status() {
+	local root="$test_dir/desktop" output
+	mkdir -p "$root/bin" "$root/home"
+	# The packages in MOCK_INSTALLED are installed, each at version 1:1.2.3-4ubuntu1.
+	cat >"$root/bin/dpkg-query" <<'EOF'
+#!/usr/bin/env bash
+package=${!#}
+[[ " $MOCK_INSTALLED " == *" $package "* ]] || exit 1
+case $* in
+*Status*) printf 'install ok installed' ;;
+*Version*) printf '1:1.2.3-4ubuntu1' ;;
+esac
+EOF
+	cat >"$root/bin/apt-get" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 != -s ]] || printf 'Inst libfoo [1] (2 Ubuntu)\nInst libbar [1] (2 Ubuntu)\nConf libfoo\n'
+EOF
+	printf '#!/usr/bin/env bash\nexit 1\n' >"$root/bin/snap"
+	printf '#!/usr/bin/env bash\necho "GNOME Shell 49.1"\n' >"$root/bin/gnome-shell"
+	printf '#!/usr/bin/env bash\necho %q\n' "'Yaru'" >"$root/bin/gsettings"
+	chmod +x "$root/bin/"*
+	output=$(MOCK_INSTALLED='code ubuntu-session apport yelp' PATH="$root/bin:$PATH" HOME="$root/home" \
+		bash install-desktop.sh --status)
+	diff -u - <(printf '%s\t%s\n' upgrade '2 to upgrade' firefox 'not installed' vscode 1.2.3 \
+		claude-desktop 'not installed' gnome 'Ubuntu session' look 'not applied' debloat '2 packages to remove') \
+		<<<"$output"
+	# Upstream GNOME once the Ubuntu session is gone and both extensions are in place.
+	mkdir -p "$root/home/.local/share/gnome-shell/extensions/dash-to-dock@micxgx.gmail.com" \
+		"$root/home/.local/share/gnome-shell/extensions/appindicatorsupport@rgcjonas.gmail.com"
+	output=$(MOCK_INSTALLED='' PATH="$root/bin:$PATH" HOME="$root/home" bash install-desktop.sh --status gnome debloat)
+	[[ $output == $'gnome\tupstream\ndebloat\tclean' ]]
+	# A misspelt step changes nothing and names the steps there are.
+	if output=$(PATH="$root/bin:$PATH" HOME="$root/home" bash install-desktop.sh firefx 2>&1); then
+		return 1
+	fi
+	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop gnome look debloat)' <<<"$output"
+	pass 'desktop: step states, unknown step refused'
 }
 
 test_node_installer() {
@@ -895,7 +967,7 @@ EOF
 	pass 'Git setup: identity and GitHub auth independent'
 }
 
-tests=(test_installer_orchestration test_node_installer test_shell_env test_dependency_output test_go_installer
+tests=(test_installer_orchestration test_desktop_status test_node_installer test_shell_env test_dependency_output test_go_installer
 	test_shell_tools test_ubuntu_cleanup test_release_flow test_prompt_setup test_ai_tools test_git_setup_modes)
 for run in "${tests[@]}"; do
 	"$run"
