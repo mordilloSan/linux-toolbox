@@ -9,7 +9,8 @@
 #   claude-desktop  Claude Desktop from Anthropic's apt repository, updated by unattended-upgrades
 #   libreoffice     LibreOffice Writer, Calc and Impress .debs from the distribution, with the language pack for
 #                   your locale and, on GNOME, its GNOME integration
-#   software        GNOME Software, the app store, with its plugins for apt packages and Flatpak, and Flathub
+#   software        GNOME Software, the app store, with its plugins for apt packages and Flatpak, and Flathub;
+#                   on Ubuntu, unattended-upgrades also installs Ubuntu's bug-fix updates (-updates)
 #   gnome           Dash to Dock and AppIndicator from extensions.gnome.org, Extension Manager, and the GNOME
 #                   session in place of the Ubuntu session and Ubuntu's extensions
 #   look            Adwaita in every app (following light/dark), Yaru icons, orange accent, Ubuntu wallpaper,
@@ -62,6 +63,8 @@ snap_profile=$HOME/snap/firefox/common/.mozilla/firefox
 claude_extension=anthropic.claude-code
 libreoffice_apps=(writer calc impress)
 theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
+# Lets unattended-upgrades install Ubuntu's bug-fix updates (the -updates pocket), not only its security fixes.
+ubuntu_updates_conf=/etc/apt/apt.conf.d/51unattended-upgrades-ubuntu-updates
 
 # ---------- Package helpers ----------
 # Print the version apt would install, "(none)" when it has none, or nothing for a package it does not know.
@@ -326,6 +329,8 @@ state_software() {
 		echo "$version, no Flatpak plugin"
 	elif ! have_flathub; then
 		echo "$version, no Flathub"
+	elif [[ $distro == ubuntu && ! -e $ubuntu_updates_conf ]]; then
+		echo "$version, Ubuntu bug fixes not automatic"
 	else
 		echo "$version"
 	fi
@@ -520,11 +525,22 @@ step_libreoffice() {
 # cleanup removes. Its Recommends bring the plugin that lists and updates apt packages; the Flatpak plugin adds
 # Flatpak apps, from Flathub, set up for every user.
 step_software() {
+	local changed=0
 	apt_install gnome-software gnome-software-plugin-flatpak
 	if ! have_flathub; then
 		info "Adding Flathub..."
 		sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 		ok "Flathub added"
+	fi
+	# GNOME Software installs apt updates only on "Restart & Update", so unattended-upgrades installs Ubuntu's
+	# bug-fix updates (-updates) in the background as well as its security fixes. Debian's default settings already
+	# take its point releases. unattended-upgrades fills in ${distro_codename} itself, so it follows a release
+	# upgrade.
+	# Temporary: remove this once our own app store installs .deb updates in the background without a restart.
+	if [[ $distro == ubuntu ]]; then
+		# shellcheck disable=SC2016 # the literal ${distro_codename}, for unattended-upgrades
+		auto_update ubuntu-updates 'origin=Ubuntu,archive=${distro_codename}-updates'
+		ok "Ubuntu's bug-fix updates install in the background"
 	fi
 	ok "GNOME Software $(deb_version gnome-software) with Flatpak and Flathub"
 }

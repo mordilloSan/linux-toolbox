@@ -345,13 +345,21 @@ apt-get)
 		case $package in
 		firefox*) echo "$package 150.0~build1" ;;
 		libreoffice-*) printf '%s 4:26.8.2.2-0ubuntu1\n' "$package" libreoffice-core ;;
+		gnome-software*) echo "$package 50.3-1" ;;
 		esac >>"$MOCK_STATE"
 	done
+	;;
+# Flathub is there once remote-add has run.
+flatpak)
+	case $1 in
+	remotes) [[ ! -e $MOCK_STATE.flathub ]] || echo flathub ;;
+	remote-add) touch "$MOCK_STATE.flathub" ;;
+	esac
 	;;
 esac
 EOF
 	chmod +x "$root/bin/mock"
-	for command in sudo curl gpg dpkg dpkg-query apt-cache apt-get gnome-shell gsettings; do
+	for command in sudo curl gpg dpkg dpkg-query apt-cache apt-get gnome-shell gsettings flatpak; do
 		ln -s mock "$root/bin/$command"
 	done
 	# Run with the system's settings folder moved into the test folder; the fake sudo runs each command as it is.
@@ -407,7 +415,24 @@ EOF
 	[[ $(grep '^apt-get ' "$root/log") == 'apt-get '*' install -y libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gnome libreoffice-l10n-pt' ]]
 	grep -Fq 'LibreOffice 26.8.2.2: Writer, Calc and Impress' <<<"$output"
 	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status libreoffice) == $'libreoffice\t26.8.2.2' ]]
-	pass 'Firefox: unreachable repository refused, language pack, existing Mozilla source kept; LibreOffice'
+	# GNOME Software with the Flatpak plugin and Flathub. On Ubuntu, unattended-upgrades also takes Ubuntu's
+	# bug-fix updates, with the codename left for it to fill in.
+	output=$("${run[@]}" bash "$root/install-desktop.sh" software)
+	grep -Fq 'GNOME Software 50.3 with Flatpak and Flathub' <<<"$output"
+	grep -q '^apt-get .* install -y gnome-software gnome-software-plugin-flatpak$' "$root/log"
+	# shellcheck disable=SC2016 # the literal ${distro_codename}
+	grep -Fqx '  "origin=Ubuntu,archive=${distro_codename}-updates";' \
+		"$fs/etc/apt/apt.conf.d/51unattended-upgrades-ubuntu-updates"
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\t50.3' ]]
+	rm "$fs/etc/apt/apt.conf.d/51unattended-upgrades-ubuntu-updates"
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\t50.3, Ubuntu bug fixes not automatic' ]]
+	# Debian's default settings already take its point releases: no file, and nothing missing.
+	printf '%s\n' 'ID=debian' 'PRETTY_NAME="Debian 14"' >"$root/os-release"
+	output=$("${run[@]}" LINUX_TOOLBOX_OS_RELEASE="$root/os-release" bash "$root/install-desktop.sh" software)
+	[[ $output != *'bug-fix updates'* && ! -e $fs/etc/apt/apt.conf.d/51unattended-upgrades-ubuntu-updates ]]
+	[[ $("${run[@]}" LINUX_TOOLBOX_OS_RELEASE="$root/os-release" bash "$root/install-desktop.sh" --status software) == \
+		$'software\t50.3' ]]
+	pass 'Firefox: unreachable repository refused, language pack, existing Mozilla source kept; LibreOffice; GNOME Software'
 }
 
 test_desktop_status() {
