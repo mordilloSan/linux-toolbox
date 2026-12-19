@@ -152,19 +152,20 @@ EOF
 	# The items that remove parts of the system start unchecked.
 	grep -Eq '\[x\] 13\) LibreOffice' <<<"$output"
 	grep -Eq '\[ \] 15\) GNOME upstream' <<<"$output"
-	grep -Eq '\[ \] 17\) Updater cleanup' <<<"$output"
-	grep -Eq '\[ \] 18\) Desktop cleanup' <<<"$output"
+	grep -Eq '\[x\] 16\) GNOME extensions' <<<"$output"
+	grep -Eq '\[ \] 18\) Updater cleanup' <<<"$output"
+	grep -Eq '\[ \] 19\) Desktop cleanup' <<<"$output"
 	[[ $output != *'AI tools installed'* ]]
 	# The upgrade is the first step; the GNOME look runs after the apps it pins to the dock.
-	grep -Fq '1/14 System upgrade' <<<"$output"
+	grep -Fq '1/15 System upgrade' <<<"$output"
 	grep -Fq 'VS Code done' <<<"$output"
 	[[ $(grep -o 'Claude Desktop done\|GNOME look done' <<<"$output" | tr '\n' ' ') == 'Claude Desktop done GNOME look done ' ]]
 	[[ $output != *'Upstream GNOME Shell done'* ]]
 	# The menu asks the AI script and the desktop script for their states at once, so those two come in either
-	# order. Then the upgrade, the server steps, the six other desktop steps, and the AI setup alone.
+	# order. Then the upgrade, the server steps, the seven other desktop steps, and the AI setup alone.
 	diff -u <(printf '%s 1\n' common/install-ai-tools.sh desktop/install-desktop.sh) <(head -n 2 "$root/desktop" | sort)
 	diff -u <(echo 'desktop/install-desktop.sh 1' && sed -n 2,7p "$root/expected" &&
-		printf 'desktop/install-desktop.sh 1\n%.0s' {1..6} &&
+		printf 'desktop/install-desktop.sh 1\n%.0s' {1..7} &&
 		printf 'common/%s 1\n' install-ai-tools.sh install-shell-env.sh) <(tail -n +3 "$root/desktop")
 
 	# On a terminal the desktop question starts on Partial. A full desktop install (1, then Enter) is every item:
@@ -174,9 +175,9 @@ EOF
 	grep -Fq 'Desktop install' <<<"$output"
 	[[ $output != *'Space or number toggles'* ]]
 	grep -Eq '\[x\] 15\) GNOME upstream' <<<"$output"
-	grep -Eq '\[x\] 17\) Updater cleanup' <<<"$output"
-	grep -Eq '\[x\] 18\) Desktop cleanup' <<<"$output"
-	grep -Eq '\[x\] 19\) Ubuntu cleanup' <<<"$output"
+	grep -Eq '\[x\] 18\) Updater cleanup' <<<"$output"
+	grep -Eq '\[x\] 19\) Desktop cleanup' <<<"$output"
+	grep -Eq '\[x\] 20\) Ubuntu cleanup' <<<"$output"
 	grep -Fq 'Upstream GNOME Shell done' <<<"$output"
 	grep -Fq 'Desktop cleanup done' <<<"$output"
 	grep -Fq 'Ubuntu cleanup complete' <<<"$output"
@@ -484,7 +485,7 @@ EOF
 }
 
 test_desktop_status() {
-	local root="$test_dir/desktop" output
+	local root="$test_dir/desktop" output extension
 	mkdir -p "$root/bin" "$root/home"
 	# The packages in MOCK_INSTALLED are installed, each at version 1:1.2.3-4ubuntu1.
 	# Like dpkg-query -W, it takes several packages and prints a line for each it knows.
@@ -509,11 +510,16 @@ EOF
 	printf '#!/usr/bin/env bash\n' >"$root/bin/dpkg"
 	printf '#!/usr/bin/env bash\necho "GNOME Shell 49.1"\n' >"$root/bin/gnome-shell"
 	printf '#!/usr/bin/env bash\necho %q\n' "'Yaru'" >"$root/bin/gsettings"
+	# dconf with its settings in $root/dconf, one "/full/path/key=value" a line, in place of the machine's own.
+	# shellcheck disable=SC2016 # the stub's own $1 and $2, and awk's $0
+	printf '#!/usr/bin/env bash\n[[ $1 == read ]] && awk -v key="$2=" %q %q\n' \
+		'index($0, key) == 1 {print substr($0, length(key) + 1); exit}' "$root/dconf" >"$root/bin/dconf"
+	: >"$root/dconf"
 	chmod +x "$root/bin/"*
 	output=$(MOCK_INSTALLED='code libreoffice-core libreoffice-writer libreoffice-calc gnome-software ubuntu-session apport yelp update-manager' PATH="$root/bin:$PATH" HOME="$root/home" \
 		bash desktop/install-desktop.sh --status)
 	diff -u - <(printf '%s\t%s\n' upgrade '2 to upgrade' firefox 'not installed' vscode '1.2.3, no Claude extension' \
-		claude-desktop 'not installed' libreoffice '1.2.3, no impress' software '1.2.3, no Flatpak plugin' gnome 'Ubuntu session' look 'not applied' \
+		claude-desktop 'not installed' libreoffice '1.2.3, no impress' software '1.2.3, no Flatpak plugin' gnome 'Ubuntu session' extensions '4 to install' look 'not applied' \
 		updaters '1 packages to remove' debloat '2 packages to remove') \
 		<<<"$output"
 	# Upstream GNOME once the Ubuntu session is gone and both extensions are in place.
@@ -522,6 +528,20 @@ EOF
 	output=$(MOCK_INSTALLED='' PATH="$root/bin:$PATH" HOME="$root/home" \
 		bash desktop/install-desktop.sh --status libreoffice gnome debloat)
 	[[ $output == $'libreoffice\tnot installed\ngnome\tupstream\ndebloat\tclean' ]]
+	# The extensions step's are installed once their folders are there and dconf has every setting it applies.
+	for extension in Bluetooth-Battery-Meter@maniacx.github.com media-controller@naimur Vitals@CoreCoding.com \
+		dock-glass@atarico.github.io; do
+		mkdir -p "$root/home/.local/share/gnome-shell/extensions/$extension"
+	done
+	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tsettings differ' ]]
+	sed -n '/^extension_settings=/,/^EOF$/p' desktop/install-desktop.sh | awk '
+		/^\[.*\]$/ {dir = "/org/gnome/shell/extensions/" substr($0, 2, length($0) - 2) "/"; next}
+		/=/ && dir != "" {print dir $0}' >"$root/dconf"
+	grep -Fqx "/org/gnome/shell/extensions/dash-to-dock/dock-position='BOTTOM'" "$root/dconf"
+	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tinstalled' ]]
+	# One setting changed since.
+	sed -i "s#/dash-to-dock/dock-position='BOTTOM'#/dash-to-dock/dock-position='LEFT'#" "$root/dconf"
+	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tsettings differ' ]]
 	# Ubuntu's updaters are removed only where GNOME Software shows the updates instead.
 	output=$(MOCK_INSTALLED='update-manager' PATH="$root/bin:$PATH" HOME="$root/home" \
 		bash desktop/install-desktop.sh --status updaters debloat)
@@ -530,7 +550,7 @@ EOF
 	if output=$(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh firefx 2>&1); then
 		return 1
 	fi
-	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop libreoffice software gnome look updaters debloat)' <<<"$output"
+	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop libreoffice software gnome extensions look updaters debloat)' <<<"$output"
 	pass 'desktop: step states, unknown step refused'
 }
 

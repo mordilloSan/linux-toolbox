@@ -13,7 +13,9 @@
 #                   on Ubuntu, unattended-upgrades also installs Ubuntu's bug-fix updates (-updates)
 #   gnome           Dash to Dock and AppIndicator from extensions.gnome.org, Extension Manager, and the GNOME
 #                   session in place of the Ubuntu session and Ubuntu's extensions
-#   look            Adwaita in every app (following light/dark), Yaru icons, orange accent, Ubuntu wallpaper,
+#   extensions      Bluetooth Battery Meter, Media Controls and Vitals (left off) from extensions.gnome.org, and
+#                   Dock Glass from its GitHub releases, with the settings of every extension the toolbox installs
+#   look           Adwaita in every app (following light/dark), Yaru icons, orange accent, Ubuntu wallpaper,
 #                   minimize/maximize buttons, and Firefox, Claude and VS Code pinned to the dock
 #   updaters        Remove Ubuntu's Software Updater, its notices and its release-upgrade window, where
 #                   GNOME Software shows the updates
@@ -30,7 +32,7 @@ declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/li
 	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_user
 
-all_steps=(upgrade firefox vscode claude-desktop libreoffice software gnome look updaters debloat)
+all_steps=(upgrade firefox vscode claude-desktop libreoffice software gnome extensions look updaters debloat)
 status=0
 if [[ ${1:-} == --status ]]; then
 	status=1
@@ -59,6 +61,89 @@ unused_apps=(yelp gnome-user-docs ubuntu-docs) # the Help app and the manuals it
 ubuntu_updaters=(update-manager update-notifier ubuntu-release-upgrader-gtk)
 yaru_packages=(yaru-theme-gtk yaru-theme-sound)
 gnome_extensions=(dash-to-dock@micxgx.gmail.com appindicatorsupport@rgcjonas.gmail.com)
+# The extensions step's own. Dock Glass is not on extensions.gnome.org; it comes from its GitHub releases.
+dock_glass=dock-glass@atarico.github.io
+dock_glass_repo=https://github.com/atarico/dock-glass
+more_extensions=(Bluetooth-Battery-Meter@maniacx.github.com media-controller@naimur Vitals@CoreCoding.com "$dock_glass")
+# Installed but not turned on: switch it on in Extension Manager when you want it.
+off_extensions=(Vitals@CoreCoding.com)
+# The settings of the extensions from both steps, as dconf dump /org/gnome/shell/extensions/ prints them; other
+# settings keep their defaults. Left out: what belongs to one machine (Bluetooth Battery Meter's paired devices,
+# the monitor Dash to Dock prefers) and what is a record rather than a choice (the version Media Controls last
+# announced). Dock Glass has no settings. Ubuntu Dock reads the dash-to-dock settings too.
+extension_settings=$(
+	cat <<'EOF'
+[dash-to-dock]
+apply-custom-theme=true
+autohide-in-fullscreen=false
+background-color='rgb(61,56,70)'
+background-opacity=0.70999999999999996
+click-action='focus-minimize-or-previews'
+custom-background-color=false
+custom-theme-shrink=false
+customize-alphas=true
+dash-max-icon-size=48
+disable-overview-on-startup=true
+dock-fixed=false
+dock-position='BOTTOM'
+height-fraction=0.90000000000000002
+icon-size-fixed=false
+intellihide=false
+intellihide-mode='ALL_WINDOWS'
+isolate-workspaces=true
+max-alpha=0.90000000000000002
+min-alpha=0.5
+multi-monitor=true
+running-indicator-style='DEFAULT'
+transparency-mode='DYNAMIC'
+
+[appindicator]
+icon-brightness=0.0
+icon-contrast=0.0
+icon-opacity=240
+icon-saturation=0.0
+icon-size=0
+
+[Bluetooth-Battery-Meter]
+circle-widget-color=0
+circle-widget-custom-colors=['#ff7800', '#ff7800', '#15c931', '#15c931', '#15c931', '#15c931', '#15c931', '#15c931', '#15c931', '#15c931']
+disable-level-in-icon=false
+enable-battery-indicator-text=false
+enable-battery-level-text=true
+hide-bluetooth-indicator=0
+indicator-type=0
+level-bar-position=0
+level-indicator-color=1
+level-indicator-custom-colors=['#ff7800', '#ff7800', '#15c931', '#15c931', '#15c931', '#15c931', '#15c931', '#15c931', '#15c931', '#15c931']
+level-indicator-type=0
+popup-in-quick-settings=false
+swap-icon-text=true
+
+[media-controller]
+card-art-backdrop=true
+card-art-size='medium'
+controls-on-left=false
+lyrics-online-lookup=true
+show-loop=true
+show-seek-backward=false
+show-shuffle=true
+
+[vitals]
+battery-colors=@as []
+fan-colors=@as []
+gpu-colors=@as []
+hide-icons=false
+icon-style=0
+include-static-gpu-info=true
+include-static-info=false
+memory-colors=@as []
+processor-colors=@as []
+show-battery=true
+show-gpu=true
+temperature-colors=@as []
+use-processor-cpufreq=true
+EOF
+)
 snap_profile=$HOME/snap/firefox/common/.mozilla/firefox
 claude_extension=anthropic.claude-code
 libreoffice_apps=(writer calc impress)
@@ -215,6 +300,80 @@ gnome_set() {
 	fi
 }
 
+extension_dir() {
+	echo "$HOME/.local/share/gnome-shell/extensions/$1"
+}
+
+# Install an extension from extensions.gnome.org, in its release for this GNOME Shell, unless it is installed:
+# Extension Manager updates it from there. Sets the caller's installed=1 when it installed it.
+install_extension() {
+	[[ ! -d $(extension_dir "$1") ]] || return 0
+	[[ $(gnome-shell --version) =~ ([0-9]+) ]] || fail "Could not read the GNOME Shell version."
+	info "Installing the $1 extension..."
+	fetch_url -o "$tmp_dir/extension.zip" \
+		"https://extensions.gnome.org/download-extension/$1.shell-extension.zip?shell_version=${BASH_REMATCH[1]}"
+	gnome-extensions install --force "$tmp_dir/extension.zip"
+	ok "$1 installed"
+	installed=1
+}
+
+# Dock Glass is not on extensions.gnome.org, so Extension Manager does not update it: each run installs its latest
+# GitHub release when that is not the version installed. Sets the caller's installed=1 when it installed one.
+install_dock_glass() {
+	local metadata tag current=
+	metadata=$(extension_dir "$dock_glass")/metadata.json
+	[[ ! -f $metadata ]] || current=$(sed -n 's/.*"version-name": *"\([^"]*\)".*/\1/p' "$metadata")
+	# GitHub sends releases/latest on to the latest release's page, whose path ends with its tag (v0.2).
+	if ! tag=$(fetch_url -o /dev/null -w '%{url_effective}' "$dock_glass_repo/releases/latest"); then
+		[[ -n $current ]] || fail "Could not reach $dock_glass_repo to download Dock Glass."
+		notice "Could not reach GitHub; kept Dock Glass $current"
+		return 0
+	fi
+	tag=${tag##*/}
+	if [[ -n $current && ${tag#v} == "$current" ]]; then
+		return 0
+	fi
+	info "Installing Dock Glass ${tag#v}..."
+	fetch_url -o "$tmp_dir/extension.zip" "$dock_glass_repo/releases/download/$tag/$dock_glass.shell-extension.zip"
+	gnome-extensions install --force "$tmp_dir/extension.zip"
+	ok "Dock Glass ${tag#v} installed"
+	installed=1
+}
+
+# Have GNOME Shell start these extensions, from the next login. An extension in disabled-extensions stays off
+# even when enabled-extensions has it, so it leaves that list.
+enable_extensions() {
+	local enabled disabled extension
+	enabled=$(gsettings get org.gnome.shell enabled-extensions)
+	disabled=$(gsettings get org.gnome.shell disabled-extensions)
+	for extension; do
+		disabled=${disabled//"'$extension', "/}
+		disabled=${disabled//", '$extension'"/}
+		disabled=${disabled//"'$extension'"/}
+		[[ $enabled != *"'$extension'"* ]] || continue
+		if [[ $enabled == '@as []' || $enabled == '[]' ]]; then
+			enabled="['$extension']"
+		else
+			enabled="${enabled%]}, '$extension']"
+		fi
+	done
+	gsettings set org.gnome.shell enabled-extensions "$enabled"
+	gsettings set org.gnome.shell disabled-extensions "$disabled"
+}
+
+# Succeeds when dconf holds every one of extension_settings.
+extension_settings_applied() {
+	local line dir=
+	command -v dconf >/dev/null || return 1
+	while IFS= read -r line; do
+		case $line in
+		'') ;;
+		\[*\]) dir=/org/gnome/shell/extensions/${line:1:-1}/ ;;
+		*) [[ $(dconf read "$dir${line%%=*}") == "${line#*=}" ]] || return 1 ;;
+		esac
+	done <<<"$extension_settings"
+}
+
 # Add a launcher to the dock, after the ones already there. Each argument is a name to try, the first that
 # is installed wins: VS Code is com.microsoft.VSCode.desktop or code.desktop depending on its version.
 pin_to_dock() {
@@ -353,6 +512,24 @@ state_gnome() {
 		}
 	done
 	echo upstream
+}
+
+state_extensions() {
+	local extension absent=0
+	have_gnome || {
+		echo 'GNOME not found'
+		return
+	}
+	for extension in "${more_extensions[@]}"; do
+		[[ -d $(extension_dir "$extension") ]] || ((++absent))
+	done
+	if ((absent)); then
+		echo "$absent to install"
+	elif ! extension_settings_applied; then
+		echo 'settings differ'
+	else
+		echo installed
+	fi
 }
 
 state_look() {
@@ -550,7 +727,7 @@ step_software() {
 # the GNOME session replaces the Ubuntu session. gnome-shell-ubuntu-extensions cannot go alone: the Ubuntu
 # session and the ubuntu-desktop metapackages depend on it, so they go with it.
 step_gnome() {
-	local shell_version extension enabled
+	local extension installed=0
 	have_gnome || {
 		notice "GNOME Shell not found; nothing to change"
 		return 0
@@ -563,27 +740,10 @@ step_gnome() {
 		notice "Extension Manager is not packaged here; extensions update from extensions.gnome.org instead"
 	fi
 
-	[[ $(gnome-shell --version) =~ ([0-9]+) ]] || fail "Could not read the GNOME Shell version."
-	shell_version=${BASH_REMATCH[1]}
 	for extension in "${gnome_extensions[@]}"; do
-		[[ ! -d $HOME/.local/share/gnome-shell/extensions/$extension ]] || continue
-		info "Installing the $extension extension..."
-		fetch_url -o "$tmp_dir/extension.zip" \
-			"https://extensions.gnome.org/download-extension/$extension.shell-extension.zip?shell_version=$shell_version"
-		gnome-extensions install --force "$tmp_dir/extension.zip"
-		ok "$extension installed"
+		install_extension "$extension"
 	done
-	# They start at the next login.
-	enabled=$(gsettings get org.gnome.shell enabled-extensions)
-	for extension in "${gnome_extensions[@]}"; do
-		[[ $enabled != *"'$extension'"* ]] || continue
-		if [[ $enabled == '@as []' || $enabled == '[]' ]]; then
-			enabled="['$extension']"
-		else
-			enabled="${enabled%]}, '$extension']"
-		fi
-	done
-	gsettings set org.gnome.shell enabled-extensions "$enabled"
+	enable_extensions "${gnome_extensions[@]}"
 
 	if gdbus call --system --dest org.freedesktop.Accounts \
 		--object-path "/org/freedesktop/Accounts/User$(id -u)" \
@@ -597,6 +757,30 @@ step_gnome() {
 	purge_and_block linux-toolbox-no-ubuntu-shell.pref gnome-shell-ubuntu-extensions ubuntu-session
 	ok "Upstream GNOME Shell set up"
 	notice "Log out and back in to use the GNOME session."
+}
+
+# More extensions, and the settings of these and of the gnome step's. Their settings apply on top of the gnome
+# step's or of Ubuntu's own dock, whichever is there. Vitals is installed but left as it is, off unless you
+# turned it on.
+step_extensions() {
+	local extension enable=() installed=0
+	have_gnome || {
+		notice "GNOME Shell not found; nothing to change"
+		return 0
+	}
+	command -v dconf >/dev/null || apt_install dconf-cli
+	for extension in "${more_extensions[@]}"; do
+		if [[ $extension == "$dock_glass" ]]; then
+			install_dock_glass
+		else
+			install_extension "$extension"
+		fi
+		[[ " ${off_extensions[*]} " == *" $extension "* ]] || enable+=("$extension")
+	done
+	enable_extensions "${enable[@]}"
+	dconf load /org/gnome/shell/extensions/ <<<"$extension_settings"
+	ok "Extension settings applied"
+	((! installed)) || notice "Log out and back in to start the extensions just installed."
 }
 
 step_look() {
