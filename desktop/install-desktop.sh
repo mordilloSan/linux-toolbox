@@ -7,6 +7,8 @@
 #                   unattended-upgrades; copies the Snap profile
 #   vscode          VS Code .deb from Microsoft, updated by unattended-upgrades, with the Claude Code extension
 #   claude-desktop  Claude Desktop from Anthropic's apt repository, updated by unattended-upgrades
+#   libreoffice     LibreOffice Writer, Calc and Impress .debs from the distribution, with the language pack for
+#                   your locale and, on GNOME, its GNOME integration
 #   software        GNOME Software, the app store, with its plugins for apt packages and Flatpak, and Flathub
 #   gnome           Dash to Dock and AppIndicator from extensions.gnome.org, Extension Manager, and the GNOME
 #                   session in place of the Ubuntu session and Ubuntu's extensions
@@ -27,7 +29,7 @@ declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/li
 	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_user
 
-all_steps=(upgrade firefox vscode claude-desktop software gnome look updaters debloat)
+all_steps=(upgrade firefox vscode claude-desktop libreoffice software gnome look updaters debloat)
 status=0
 if [[ ${1:-} == --status ]]; then
 	status=1
@@ -58,6 +60,7 @@ yaru_packages=(yaru-theme-gtk yaru-theme-sound)
 gnome_extensions=(dash-to-dock@micxgx.gmail.com appindicatorsupport@rgcjonas.gmail.com)
 snap_profile=$HOME/snap/firefox/common/.mozilla/firefox
 claude_extension=anthropic.claude-code
+libreoffice_apps=(writer calc impress)
 theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
 
 # ---------- Package helpers ----------
@@ -170,28 +173,29 @@ auto_update() {
 };"
 }
 
-# ---------- Firefox helpers ----------
-# Succeeds when the given firefox version is one that apt's package lists have from Mozilla's repository.
-from_mozilla() {
-	apt-cache madison firefox 2>/dev/null |
-		awk -F ' *[|] *' -v version="$1" '$2 == version && $3 ~ /packages\.mozilla\.org/ {found = 1} END {exit !found}'
-}
-
-# Print Mozilla's language pack for the system's language, when it is not US English and there is one: the pack
-# for the region (firefox-l10n-pt-br) where Mozilla makes one, else the one for the language (firefox-l10n-fr).
-firefox_language_pack() {
-	local locale=${LC_ALL:-${LC_MESSAGES:-${LANG:-}}} package
+# Print the language pack named $1-<language> for the system's language, when it is not US English and there is
+# one: the pack for the region ($1-pt-br) where there is one, else the one for the language ($1-fr). Firefox's
+# and LibreOffice's packs are both named this way.
+language_pack() {
+	local prefix=$1 locale=${LC_ALL:-${LC_MESSAGES:-${LANG:-}}} package
 	# pt_BR.UTF-8 and pt_BR@euro read pt-br.
 	locale=${locale%%[.@]*}
 	locale=${locale,,}
 	locale=${locale//_/-}
 	case $locale in '' | c | posix | en-us) return 0 ;; esac
-	for package in "firefox-l10n-$locale" "firefox-l10n-${locale%%-*}"; do
+	for package in "$prefix-$locale" "$prefix-${locale%%-*}"; do
 		if pkg_available "$package"; then
 			echo "$package"
 			return 0
 		fi
 	done
+}
+
+# ---------- Firefox helpers ----------
+# Succeeds when the given firefox version is one that apt's package lists have from Mozilla's repository.
+from_mozilla() {
+	apt-cache madison firefox 2>/dev/null |
+		awk -F ' *[|] *' -v version="$1" '$2 == version && $3 ~ /packages\.mozilla\.org/ {found = 1} END {exit !found}'
 }
 
 # ---------- GNOME helpers ----------
@@ -291,6 +295,21 @@ state_vscode() {
 
 state_claude_desktop() {
 	deb_version claude-desktop
+}
+
+# The version, with the apps that are missing: "26.8.2.2, no impress".
+state_libreoffice() {
+	local app missing=()
+	for app in "${libreoffice_apps[@]}"; do
+		pkg_installed "libreoffice-$app" || missing+=("$app")
+	done
+	if ((${#missing[@]} == ${#libreoffice_apps[@]})); then
+		echo 'not installed'
+	elif ((${#missing[@]})); then
+		echo "$(deb_version libreoffice-core), no ${missing[*]}"
+	else
+		deb_version libreoffice-core
+	fi
 }
 
 # Flathub is a system-wide Flatpak remote. Not a pipe: grep -q stops reading early, which pipefail would count.
@@ -430,7 +449,7 @@ Pin-Priority: 1000"
 		apt_get install -y --allow-downgrades firefox
 	fi
 	ok "Firefox $(deb_version firefox) from Mozilla"
-	pack=$(firefox_language_pack)
+	pack=$(language_pack firefox-l10n)
 	[[ -z $pack ]] || apt_install "$pack"
 	# Bookmarks, passwords and add-ons come along from the Snap, which the Ubuntu cleanup deletes.
 	if [[ -d $snap_profile && ! -d $HOME/.mozilla/firefox ]]; then
@@ -484,6 +503,17 @@ step_claude_desktop() {
 	fi
 	apt_install claude-desktop
 	ok "Claude Desktop $(deb_version claude-desktop)"
+}
+
+# LibreOffice's word processor, spreadsheet and slides from the distribution, which updates them with the rest
+# of the system. libreoffice-gnome draws them with GTK and opens files from GNOME's network places.
+step_libreoffice() {
+	local packages=("${libreoffice_apps[@]/#/libreoffice-}") pack
+	! have_gnome || packages+=(libreoffice-gnome)
+	pack=$(language_pack libreoffice-l10n)
+	[[ -z $pack ]] || packages+=("$pack")
+	apt_install "${packages[@]}"
+	ok "LibreOffice $(deb_version libreoffice-core): Writer, Calc and Impress"
 }
 
 # GNOME Software from the distribution: on Ubuntu it takes the place of the App Center, a Snap that the Ubuntu
