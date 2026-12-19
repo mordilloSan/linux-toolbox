@@ -161,7 +161,7 @@ EOF
 	chmod +x "$root/bin/"*
 	output=$(MOCK_INSTALLED='code ubuntu-session apport yelp' PATH="$root/bin:$PATH" HOME="$root/home" \
 		bash install-desktop.sh --status)
-	diff -u - <(printf '%s\t%s\n' upgrade '2 to upgrade' firefox 'not installed' vscode 1.2.3 \
+	diff -u - <(printf '%s\t%s\n' upgrade '2 to upgrade' firefox 'not installed' vscode '1.2.3, no Claude extension' \
 		claude-desktop 'not installed' gnome 'Ubuntu session' look 'not applied' debloat '2 packages to remove') \
 		<<<"$output"
 	# Upstream GNOME once the Ubuntu session is gone and both extensions are in place.
@@ -931,8 +931,29 @@ EOF
 		PATH="$path" HOME="$root/home" bash install-ai-tools.sh --setup claude 2>&1); then
 		return 1
 	fi
-	grep -Fq 'claude is not installed' <<<"$output"
-	pass 'AI tools: selected agent only, skipped when current, agents and setup apart'
+	grep -Fq 'Claude Code is not installed (no CLI, VS Code extension or Claude Desktop)' <<<"$output"
+	# Without the CLI, the Claude Code inside the VS Code extension or Claude Desktop runs the plugin commands:
+	# the newest copy of the two. Both read ~/.claude, so the status names them.
+	local copy vscode_copy="$root/home/.vscode/extensions/anthropic.claude-code-2.1.300-linux-x64/resources/native-binary/claude"
+	local desktop_copy="$root/home/.config/Claude/claude-code/2.1.353/95c3acaccb36/claude"
+	for copy in "$vscode_copy" "$desktop_copy"; do
+		mkdir -p "${copy%/*}"
+		# shellcheck disable=SC2016
+		printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "$0" "$*" >>"$AI_LOG"\n' >"$copy"
+		chmod +x "$copy"
+	done
+	: >"$root/agents.log"
+	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+		PATH="$path" HOME="$root/home" bash install-ai-tools.sh --setup claude)
+	grep -Fq "No Claude Code CLI; using the copy at $desktop_copy" <<<"$output"
+	grep -Fqx "$desktop_copy plugin install superpowers@claude-plugins-official --yes" "$root/agents.log"
+	if grep -Fq "$vscode_copy" "$root/agents.log"; then
+		return 1
+	fi
+	output=$(PATH="$path" HOME="$root/home" bash install-ai-tools.sh --status claude)
+	# The mocks record no plugins or skills, so only the apps it names are checked.
+	[[ $output == *' (VS Code, Claude Desktop)' ]]
+	pass 'AI tools: selected agent only, skipped when current, agents and setup apart, bundled Claude Code'
 }
 
 test_git_setup_modes() {

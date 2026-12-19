@@ -66,6 +66,27 @@ cd "$HOME" 2>/dev/null || cd /
 claude_dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 codex_dir=${CODEX_HOME:-$HOME/.codex}
 
+# Claude Code also comes inside the VS Code extension and inside Claude Desktop (for its Code tab). Both read the
+# same ~/.claude, so the setup applies to them as well. Print each bundled copy as "version<TAB>app<TAB>path".
+bundled_claude() {
+	local path
+	for path in "$HOME"/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude \
+		"$HOME"/.config/Claude/claude-code/*/*/claude; do
+		[[ -x $path && $path =~ claude-code[-/]([0-9]+(\.[0-9]+)+) ]] || continue
+		case $path in
+		*/.vscode/*) printf '%s\tVS Code\t%s\n' "${BASH_REMATCH[1]}" "$path" ;;
+		*) printf '%s\tClaude Desktop\t%s\n' "${BASH_REMATCH[1]}" "$path" ;;
+		esac
+	done
+}
+
+# Set claude_cmd to the Claude Code that runs the plugin commands: the CLI, or else the newest bundled copy.
+# Its folder holds the version, so it is looked up on every run.
+find_claude() {
+	claude_cmd=$(command -v claude || true)
+	[[ -n $claude_cmd ]] || claude_cmd=$(bundled_claude | sort -t $'\t' -k1,1V | tail -n 1 | cut -f 3)
+}
+
 # What the setup installs. --status compares the machine with these, so they are defined before any step runs.
 plugins=(gopls-lsp typescript-lsp superpowers frontend-design claude-code-setup)
 interface_skills=(
@@ -232,10 +253,20 @@ print_status() {
 			fi
 		fi
 	fi
+	# Name the Claude apps the setup reaches when a bundled copy is among them.
+	local apps=() where=''
+	if selected claude; then
+		mapfile -t apps < <(bundled_claude | cut -f 2 | sort -ru)
+		if ((${#apps[@]})); then
+			! command -v claude >/dev/null || where='CLI, '
+			where=" ($where$(printf '%s, ' "${apps[@]}"))"
+			where=${where%, )}')'
+		fi
+	fi
 	if [[ -n $stale ]]; then
-		printf 'to update: %s\n' "${stale#, }"
+		printf 'to update: %s%s\n' "${stale#, }" "$where"
 	else
-		echo current
+		echo "current$where"
 	fi
 }
 
@@ -400,21 +431,26 @@ fi
 skill_agents=()
 ! selected codex || skill_agents+=(codex)
 ! selected claude || skill_agents+=(claude-code)
-for agent in "${agents[@]}"; do
-	command -v "$agent" >/dev/null || {
-		echo "$agent is not installed. Install it first, or run without --setup." >&2
+! selected codex || command -v codex >/dev/null || {
+	echo "codex is not installed. Install it first, or run without --setup." >&2
+	exit 1
+}
+if selected claude; then
+	find_claude
+	[[ -n $claude_cmd ]] || {
+		echo "Claude Code is not installed (no CLI, VS Code extension or Claude Desktop). Install it first, or run without --setup." >&2
 		exit 1
 	}
-done
-
-if selected claude; then
+	if ! command -v claude >/dev/null; then
+		info "No Claude Code CLI; using the copy at $claude_cmd"
+	fi
 	info "Installing the Claude Code plugins..."
 	# Anthropic's official marketplace; Claude Code normally has it already.
-	claude plugin marketplace update claude-plugins-official >/dev/null 2>&1 ||
-		run_quiet claude plugin marketplace add anthropics/claude-plugins-official
+	"$claude_cmd" plugin marketplace update claude-plugins-official >/dev/null 2>&1 ||
+		run_quiet "$claude_cmd" plugin marketplace add anthropics/claude-plugins-official
 	# The two LSP plugins run gopls and typescript-language-server, which the Go and Node.js steps install.
 	for plugin in "${plugins[@]}"; do
-		run_quiet claude plugin install "$plugin@claude-plugins-official" --yes
+		run_quiet "$claude_cmd" plugin install "$plugin@claude-plugins-official" --yes
 		ok "$plugin installed"
 	done
 fi

@@ -132,6 +132,19 @@ choose_environment() {
 	ok "Environment: $environment"
 }
 
+# Succeeds when the agent is installed. Claude Code also comes inside the VS Code extension and Claude Desktop,
+# which read the same ~/.claude, so the AI setup applies to them even without the CLI.
+agent_present() {
+	local path
+	! command -v "$1" >/dev/null || return 0
+	[[ $1 == claude ]] || return 1
+	for path in "$HOME"/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude \
+		"$HOME"/.config/Claude/claude-code/*/*/claude; do
+		[[ ! -x $path ]] || return 0
+	done
+	return 1
+}
+
 # Print "installed", or which of the given commands are missing.
 installed_state() {
 	local command missing=()
@@ -194,7 +207,7 @@ choose_components() {
 	fi
 	# The AI script knows what its setup installs, so it reports whether an installed agent has it all.
 	for agent in claude codex; do
-		! command -v "$agent" >/dev/null || ai_agents+=("$agent")
+		! agent_present "$agent" || ai_agents+=("$agent")
 	done
 	if ((${#ai_agents[@]})); then
 		ai_tools_script=$(load_script install-ai-tools.sh 2>/dev/null) || ai_tools_script=
@@ -453,6 +466,13 @@ if selected release; then
 	ok "GitHub release flow installed"
 fi
 
+# Before the AI steps: the VS Code item installs the Claude extension, which the AI setup then applies to.
+for component in "${desktop_keys[@]:1}"; do
+	! selected "$component" || run_desktop_step "$component"
+done
+! selected firefox || commands+=(firefox)
+! selected vscode || commands+=(code)
+
 if ((${#agents[@]})) || selected aisetup; then
 	# Already loaded when the menu asked it for the setup state.
 	[[ -n $ai_tools_script ]] || ai_tools_script=$(load_script install-ai-tools.sh)
@@ -472,7 +492,7 @@ if selected aisetup; then
 	# For the agents installed above and those that were already there.
 	setup_agents=()
 	for agent in claude codex; do
-		! command -v "$agent" >/dev/null || setup_agents+=("$agent")
+		! agent_present "$agent" || setup_agents+=("$agent")
 	done
 	if ((${#setup_agents[@]} == 0)); then
 		notice "No AI agent is installed; AI setup skipped."
@@ -482,12 +502,6 @@ if selected aisetup; then
 		ok "AI skills, plugins, guidance and guardrails set up"
 	fi
 fi
-
-for component in "${desktop_keys[@]:1}"; do
-	! selected "$component" || run_desktop_step "$component"
-done
-! selected firefox || commands+=(firefox)
-! selected vscode || commands+=(code)
 
 # The cleanup deletes every Snap's data. The Firefox item above copies the Snap profile; without it, ask.
 if selected cleanup && [[ -d $HOME/snap/firefox/common/.mozilla/firefox && ! -d $HOME/.mozilla/firefox ]] &&

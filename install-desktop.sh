@@ -4,7 +4,7 @@
 # Usage: install-desktop.sh [--status] [STEP...]   (no step means all, in this order)
 #   upgrade         apt upgrade, then autoremove and autoclean
 #   firefox         Firefox .deb from Mozilla, updated by unattended-upgrades; copies the Snap profile
-#   vscode          VS Code .deb from Microsoft, updated by unattended-upgrades
+#   vscode          VS Code .deb from Microsoft, updated by unattended-upgrades, with the Claude Code extension
 #   claude-desktop  Claude Desktop from Anthropic's apt repository
 #   gnome           Dash to Dock and AppIndicator from extensions.gnome.org, Extension Manager, and the GNOME
 #                   session in place of the Ubuntu session and Ubuntu's extensions
@@ -77,6 +77,7 @@ unused_apps=(yelp gnome-user-docs ubuntu-docs) # the Help app and the manuals it
 yaru_packages=(yaru-theme-gtk yaru-theme-sound)
 gnome_extensions=(dash-to-dock@micxgx.gmail.com appindicatorsupport@rgcjonas.gmail.com)
 snap_profile=$HOME/snap/firefox/common/.mozilla/firefox
+claude_extension=anthropic.claude-code
 theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
 
 # ---------- Package helpers ----------
@@ -258,8 +259,16 @@ state_firefox() {
 	fi
 }
 
+# The Claude extension's folder is named after it and its version, for example anthropic.claude-code-2.1.353-linux-x64.
 state_vscode() {
-	deb_version code
+	local folders=("$HOME/.vscode/extensions/$claude_extension"-*/)
+	if ! pkg_installed code; then
+		echo 'not installed'
+	elif [[ -d ${folders[0]} ]]; then
+		echo "$(deb_version code), Claude extension"
+	else
+		echo "$(deb_version code), no Claude extension"
+	fi
 }
 
 state_claude_desktop() {
@@ -379,6 +388,15 @@ Signed-By: $key"
 	fi
 	apt_install code
 	ok "VS Code $(deb_version code) from Microsoft"
+	# VS Code updates its extensions itself, so one already there is left as it is. The AI setup applies to the
+	# Claude Code inside it.
+	if [[ " $(code --list-extensions 2>/dev/null | tr '\n' ' ') " == *" $claude_extension "* ]]; then
+		ok "Claude Code extension already installed"
+	else
+		info "Installing the Claude Code extension..."
+		code --install-extension "$claude_extension" >/dev/null
+		ok "Claude Code extension installed"
+	fi
 }
 
 step_claude_desktop() {
