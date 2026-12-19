@@ -7,23 +7,10 @@
 #   --status   print in one line whether that setup is current; changes nothing
 set -euo pipefail
 
-if [[ $EUID -eq 0 ]]; then
-	echo "Run as your regular user, not with sudo." >&2
-	exit 1
-fi
-
-readonly RESET=$'\033[0m'
-readonly GREEN=$'\033[38;5;154m'
-readonly GREY=$'\033[90m'
-readonly BOLD=$'\033[1m'
-
-info() {
-	printf ' %s[%s INFO %s]%s %s\n' "$GREY" "$BOLD" "$GREY" "$RESET" "$1"
-}
-
-ok() {
-	printf ' %s[%s  OK  %s]%s %s\n' "$GREY" "$GREEN" "$GREY" "$RESET" "$1"
-}
+# install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
+# shellcheck source=lib.sh
+declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+require_user
 
 run_quiet() {
 	local output
@@ -275,12 +262,7 @@ if [[ $mode == status ]]; then
 	exit 0
 fi
 
-for command in curl jq npx; do
-	command -v "$command" >/dev/null || {
-		echo "$command is required. Run the complete installer first." >&2
-		exit 1
-	}
-done
+require_commands curl jq npx
 if command -v apt-get >/dev/null && command -v dpkg >/dev/null; then
 	pkg_manager=apt
 elif command -v dnf >/dev/null && command -v rpm >/dev/null; then

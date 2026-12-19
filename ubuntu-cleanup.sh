@@ -6,30 +6,22 @@
 # =============================================================================
 set -euo pipefail
 
-if [[ $EUID -ne 0 ]]; then
-	echo "This script must be run as root (sudo bash $0)" >&2
-	exit 1
-fi
+# install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
+# shellcheck source=lib.sh
+declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+require_root
 
-if [[ ! -r /etc/os-release ]]; then
-	echo "Cannot determine the operating system (/etc/os-release is unreadable)" >&2
-	exit 1
-fi
+[[ -r /etc/os-release ]] || fail "Cannot determine the operating system (/etc/os-release is unreadable)"
 os_id=$(sed -n 's/^ID=//p' /etc/os-release | head -n1 | tr -d '"')
-if [[ $os_id != ubuntu ]]; then
-	echo "This script supports Ubuntu only (detected: ${os_id:-unknown})" >&2
-	exit 1
-fi
-
-say() { echo -e "\e[1;32m==>\e[0m $*"; }
+[[ $os_id == ubuntu ]] || fail "This script supports Ubuntu only (detected: ${os_id:-unknown})"
 
 # ========== 1. MOTD cleanup ==========
-say "Removing Ubuntu MOTD noise scripts..."
+info "Removing Ubuntu MOTD noise scripts..."
 rm -f /etc/update-motd.d/10-help-text \
 	/etc/update-motd.d/50-motd-news 2>/dev/null || true
 # dpkg does not restore deleted conffiles on upgrade, so removal is permanent.
 
-say "Disabling and masking motd-news..."
+info "Disabling and masking motd-news..."
 if [[ -f /etc/default/motd-news ]]; then
 	sed -i 's/^ENABLED=1/ENABLED=0/' /etc/default/motd-news
 fi
@@ -39,7 +31,7 @@ systemctl mask motd-news.timer motd-news.service 2>/dev/null || true
 
 # ========== 2. Snap removal ==========
 if command -v snap >/dev/null 2>&1; then
-	say "Removing installed snaps..."
+	info "Removing installed snaps..."
 	# Remove leaf snaps first; bases/snapd refuse removal while dependents
 	# exist, so loop until nothing is removable, then take snapd itself.
 	for _ in 1 2 3 4 5; do
@@ -51,13 +43,13 @@ if command -v snap >/dev/null 2>&1; then
 	done
 	snap remove --purge snapd 2>/dev/null || true
 else
-	say "snap command not present, skipping snap removal step"
+	info "snap command not present, skipping snap removal step"
 fi
 
-say "Stopping snapd services..."
+info "Stopping snapd services..."
 systemctl disable --now snapd.socket snapd.service snapd.seeded.service 2>/dev/null || true
 
-say "Purging snapd, apport, multipath-tools, kdump-tools and landscape-common..."
+info "Purging snapd, apport, multipath-tools, kdump-tools and landscape-common..."
 export DEBIAN_FRONTEND=noninteractive
 # apport: crash reporter that phones home to Canonical.
 # multipath-tools: SAN-only; elsewhere multipathd just spams the journal.
@@ -87,13 +79,13 @@ for meta in ubuntu-server ubuntu-server-minimal ubuntu-wsl; do
 done
 ((${#purge_packages[@]} == 0)) || apt-get -o DPkg::Lock::Timeout=300 purge -y "${purge_packages[@]}"
 
-say "Removing leftover snap directories..."
+info "Removing leftover snap directories..."
 rm -rf /snap /var/snap /var/lib/snapd /var/cache/snapd
 for home in /home/* /root; do
 	rm -rf "$home/snap" 2>/dev/null || true
 done
 
-say "Blocking snapd from ever being reinstalled as a dependency..."
+info "Blocking snapd from ever being reinstalled as a dependency..."
 cat >/etc/apt/preferences.d/nosnap.pref <<'EOF'
 # Prevent snapd from being installed (removed by ubuntu-cleanup.sh).
 # Delete this file to allow snapd again.
@@ -107,12 +99,12 @@ EOF
 # Proxmox and WSL hosts it provisions users, keys and network, so leave it.
 # Disable rather than purge so re-templating can turn it back on.
 if command -v cloud-id >/dev/null 2>&1 && [[ $(cloud-id 2>/dev/null) == none ]]; then
-	say "Disabling cloud-init (no datasource)..."
+	info "Disabling cloud-init (no datasource)..."
 	touch /etc/cloud/cloud-init.disabled
 else
-	say "cloud-init is in use, already disabled or not installed; leaving it alone"
+	info "cloud-init is in use, already disabled or not installed; leaving it alone"
 fi
 
-say "Done. MOTD noise removed, motd-news masked, snap, apport, multipath-tools, kdump-tools and landscape-common purged."
+ok "Done. MOTD noise removed, motd-news masked, snap, apport, multipath-tools, kdump-tools and landscape-common purged."
 echo "    (To ever restore snap: rm /etc/apt/preferences.d/nosnap.pref && apt install snapd)"
 echo "    (To re-enable cloud-init: rm -f /etc/cloud/cloud-init.disabled)"

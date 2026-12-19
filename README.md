@@ -195,11 +195,12 @@ Existing Git name and email values are kept when you press Enter. GitHub CLI aut
 
 Tick the Ubuntu cleanup item in the installer menu to run the cleanup. It removes Snap applications together with every user's Snap app data, with no backup: on Ubuntu Desktop that includes the Firefox and Thunderbird profiles, so back them up first. It also blocks `snapd` from being reinstalled, disables Ubuntu MOTD news, and purges `apport` (crash reporter), `multipath-tools` (SAN-only, spams the journal), `kdump-tools` (reserves crashkernel RAM) and `landscape-common` (the login sysinfo block; kept on hosts managed by Landscape). Tools that exist only as Snaps, for example a Snap Go or Node.js, are removed too, so keep their menu items checked to get the installer's own copies. On bare-metal installs where cloud-init has no datasource it also disables cloud-init (`/etc/cloud/cloud-init.disabled`); cloud, Proxmox and WSL hosts are left alone. This is destructive and intended only for Ubuntu hosts.
 
-To review and run it on its own:
+To review and run it on its own, download `lib.sh` with it. The script reads it from its own folder:
 
 ```bash
 curl -fLO https://raw.githubusercontent.com/mordilloSan/linux-toolbox/main/ubuntu-cleanup.sh
-less ubuntu-cleanup.sh
+curl -fLO https://raw.githubusercontent.com/mordilloSan/linux-toolbox/main/lib.sh
+less ubuntu-cleanup.sh lib.sh
 sudo bash ubuntu-cleanup.sh
 ```
 
@@ -212,6 +213,8 @@ Run the local installer from the repository root:
 ```
 
 Local runs use the sibling scripts in the checkout. Piped installs download child scripts from the entrypoint's configured remote source.
+
+The scripts share one file, `lib.sh`: the colours, the status lines (`ok`, `info`, `notice`, `fail`), the yes/no question (`confirm`) and the checks (`require_user`, `require_root`, `require_commands`). The installer reads it once and puts it in front of every script it runs. A script that you run on its own, such as `./install-desktop.sh --status`, reads the `lib.sh` in its own folder, so keep the two together.
 
 ## Releases
 

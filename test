@@ -34,6 +34,8 @@ curl)
 	url=${!#}
 	printf '%s\n' "${url##*/}" >>"$MOCK_CURL_LOG"
 	[[ ${url##*/} != "${MOCK_CURL_FAIL:-}" ]] || exit 22
+	# The installer reads lib.sh itself, so that one is the real file; the others are stubs.
+	[[ ${url##*/} != lib.sh ]] || exec cat -- "${0%/*}/lib.sh"
 	printf '%s\n' '#!/usr/bin/env bash' 'exit 0'
 	;;
 sudo) [[ ${1:-} == -v ]] || exec env -i PATH="$PATH" "$@" ;;
@@ -41,12 +43,14 @@ go) [[ " $* " != *" ${MOCK_GO_FAIL:-none}@latest "* ]] || exit 1 ;;
 esac
 EOF
 	chmod +x "$root/bin/mock"
+	cp lib.sh "$root/bin/"
 	for command in curl sudo git gh jq make go node npm npx codex claude shellcheck shfmt rg actionlint starship bwrap socat \
 		apt-get firefox code; do
 		ln -s mock "$root/bin/$command"
 	done
-	# The AI script comes first: the menu asks it for the setup state, and its two steps reuse that copy.
-	printf '%s\n' install-ai-tools.sh install-dependencies.sh install-go.sh install-node.sh \
+	# lib.sh comes first, once: it goes in front of every script. Then the AI script: the menu asks it for the
+	# setup state, and its two steps reuse that copy.
+	printf '%s\n' lib.sh install-ai-tools.sh install-dependencies.sh install-go.sh install-node.sh \
 		install-shell-tools.sh install-prompt.sh install-release-flow.sh install-shell-env.sh shell-env.sh >"$root/expected"
 
 	mkdir -p "$root/home/.local/bin"
@@ -85,18 +89,18 @@ EOF
 	grep -Fq 'Unable to download install-node.sh' <<<"$output"
 	[[ $(tail -n 1 "$root/failed") == install-node.sh ]]
 
-	cp install.sh "$root/local/"
+	cp install.sh lib.sh "$root/local/"
 	# Each stub logs the prompt mode it got; the fake sudo clears the environment like real sudo.
 	while read -r script; do
 		# shellcheck disable=SC2016
 		printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" %q "${LINUX_TOOLBOX_NONINTERACTIVE:-unset}" >> %q\n' \
 			"$script" "$root/local.log" >"$root/local/$script"
-	done <"$root/expected"
+	done < <(grep -vx lib.sh "$root/expected")
 	MOCK_CURL_LOG="$root/unexpected-curl" PATH="$root/bin:$PATH" HOME="$root/home" \
 		LINUX_TOOLBOX_NONINTERACTIVE=1 bash "$root/local/install.sh" >/dev/null
 	# The AI script runs three times: for the menu's state, for the agents and for their setup. The shell
 	# setup runs last; shell-env.sh is the text it writes, not a script that runs.
-	diff -u <(grep -vx -e install-shell-env.sh -e shell-env.sh "$root/expected" | sed 's/$/ 1/' &&
+	diff -u <(grep -vx -e lib.sh -e install-shell-env.sh -e shell-env.sh "$root/expected" | sed 's/$/ 1/' &&
 		printf 'install-ai-tools.sh 1\n%.0s' 1 2 && echo 'install-shell-env.sh 1') "$root/local.log"
 	[[ ! -e $root/unexpected-curl ]]
 
@@ -126,7 +130,7 @@ EOF
 	grep -Fq 'VS Code done' <<<"$output"
 	[[ $(grep -o 'Claude Desktop done\|GNOME look done' <<<"$output" | tr '\n' ' ') == 'Claude Desktop done GNOME look done ' ]]
 	[[ $output != *'Upstream GNOME Shell done'* ]]
-	diff -u <(sed '1a install-desktop.sh' "$root/expected") "$root/desktop"
+	diff -u <(sed '2a install-desktop.sh' "$root/expected") "$root/desktop"
 
 	# A server needs no desktop script, and a misspelt environment stops before any step.
 	[[ $(grep -c install-desktop.sh "$root/remote" || true) == 0 ]]
@@ -403,7 +407,8 @@ esac
 EOF
 	chmod +x "$root/bin/curl"
 	# Run as a regular user with the system paths moved into the test directory.
-	sed -e 's/EUID -ne 0/EUID -lt 0/' -e "s#/usr/#$root/usr/#g" -e "s#/etc/#$root/etc/#g" install-go.sh >"$root/install-go.sh"
+	sed -e '/^require_root$/d' -e "s#/usr/#$root/usr/#g" -e "s#/etc/#$root/etc/#g" install-go.sh >"$root/install-go.sh"
+	cp lib.sh "$root/"
 	# Hide every real go on PATH. Link the other commands instead of dropping their directories, since go can share /usr/bin with bash.
 	mkdir -p "$root/tools"
 	while read -r dir; do
@@ -447,7 +452,7 @@ test_shell_tools() {
 	local root="$test_dir/shell-tools" command status
 	mkdir -p "$root/bin" "$root/assets/sc/shellcheck-v1" "$root/assets/rg/ripgrep-1" "$root/assets/al"
 	# Only the commands the script needs, so tools already on this machine are not found.
-	for command in awk bash cat chmod gzip install mkdir mktemp rm sha256sum tar; do
+	for command in awk bash cat chmod dirname gzip install mkdir mktemp rm sha256sum tar; do
 		ln -s "$(command -v "$command")" "$root/bin/$command"
 	done
 	printf '#!/usr/bin/env bash\necho x86_64\n' >"$root/bin/uname"
@@ -537,8 +542,9 @@ EOF
 		ln -s mock "$root/bin/$command"
 	done
 	# Run as a regular user, with every system path moved into the test folder in one pass.
-	sed -E -e 's/EUID -ne 0/EUID -lt 0/' -e "s#(^|[[:space:]\">(])/(etc|var|home|root|snap)\b#\1$fs/\2#g" \
+	sed -E -e '/^require_root$/d' -e "s#(^|[[:space:]\">(])/(etc|var|home|root|snap)\b#\1$fs/\2#g" \
 		ubuntu-cleanup.sh >"$root/cleanup.sh"
+	cp lib.sh "$root/"
 	# A system path the rewrite missed would hit the real machine.
 	if sed "s#$fs/##g" "$root/cleanup.sh" | grep -En '(^|[^[:alnum:]_}.-])/(etc|var|home|root|snap)\b'; then
 		return 1
@@ -624,7 +630,7 @@ test_prompt_setup() {
 	config="$home/.config/linux-toolbox"
 	mkdir -p "$root/bin" "$root/assets/release" "$home"
 	# Only the commands the script needs, so a Starship already on this machine is not found.
-	for command in bash cat cut grep gzip install mkdir mktemp mv rm sha256sum tar; do
+	for command in bash cat cut dirname grep gzip install mkdir mktemp mv rm sha256sum tar; do
 		ln -s "$(command -v "$command")" "$root/bin/$command"
 	done
 	printf '#!/bin/sh\necho x86_64\n' >"$root/bin/uname"

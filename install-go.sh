@@ -3,29 +3,10 @@
 # Usage: sudo bash install-go.sh
 set -euo pipefail
 
-if [[ $EUID -ne 0 ]]; then
-	echo "Run as root: sudo bash $0" >&2
-	exit 1
-fi
-
-# Ask on the terminal. No terminal or LINUX_TOOLBOX_NONINTERACTIVE=1 answers No.
-confirm() {
-	local answer
-	[[ ${LINUX_TOOLBOX_NONINTERACTIVE:-0} != 1 ]] || return 1
-	{ exec 3<>/dev/tty; } 2>/dev/null || return 1
-	printf '\n \033[33m[?]\033[0m %s [y/N] ' "$1" >&3
-	IFS= read -r answer <&3 || answer=
-	exec 3>&-
-	[[ $answer == [yY] ]]
-}
-
-notice() {
-	printf ' \033[90m[\033[33mNOTICE\033[90m]\033[0m %s\n' "$1"
-}
-
-ok() {
-	printf ' \033[90m[\033[38;5;154m  OK  \033[90m]\033[0m %s\n' "$1"
-}
+# install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
+# shellcheck source=lib.sh
+declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+require_root
 
 version=$(curl -fsSL --speed-limit 1 --speed-time 60 'https://go.dev/VERSION?m=text' | sed -n '1s/^go//p')
 [[ $version =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || {

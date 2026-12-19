@@ -15,38 +15,10 @@
 # Runs as your regular user, since GNOME settings belong to the user; it uses sudo for system changes.
 set -euo pipefail
 
-if ((EUID == 0)); then
-	echo "Run as your regular user, not with sudo." >&2
-	exit 1
-fi
-
-info() {
-	printf ' \033[90m[\033[1m INFO \033[90m]\033[0m %s\n' "$1"
-}
-
-ok() {
-	printf ' \033[90m[\033[38;5;154m  OK  \033[90m]\033[0m %s\n' "$1"
-}
-
-notice() {
-	printf ' \033[90m[\033[33mNOTICE\033[90m]\033[0m %s\n' "$1"
-}
-
-fail() {
-	printf ' \033[90m[\033[91mFAILED\033[90m]\033[0m %s\n' "$1" >&2
-	exit 1
-}
-
-# Ask on the terminal. No terminal or LINUX_TOOLBOX_NONINTERACTIVE=1 answers No.
-confirm() {
-	local answer
-	[[ ${LINUX_TOOLBOX_NONINTERACTIVE:-0} != 1 ]] || return 1
-	{ exec 3<>/dev/tty; } 2>/dev/null || return 1
-	printf '\n \033[33m[?]\033[0m %s [y/N] ' "$1" >&3
-	IFS= read -r answer <&3 || answer=
-	exec 3>&-
-	[[ $answer == [yY] ]]
-}
+# install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
+# shellcheck source=lib.sh
+declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+require_user
 
 all_steps=(upgrade firefox vscode claude-desktop gnome look debloat)
 status=0

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if ((EUID == 0)); then
-	echo 'Run this script as your regular user, not with sudo.' >&2
-	exit 1
-fi
+# install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
+# shellcheck source=lib.sh
+declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+require_user
 
 mode=${1:-all}
 case $mode in
@@ -15,14 +15,8 @@ all | identity | github) ;;
 	;;
 esac
 
-command -v git >/dev/null 2>&1 || {
-	echo "git is not installed. Run sudo ./install-dependencies.sh first." >&2
-	exit 1
-}
-if [[ $mode != identity ]] && ! command -v gh >/dev/null 2>&1; then
-	echo "gh is not installed. Run sudo ./install-dependencies.sh first." >&2
-	exit 1
-fi
+require_commands git
+[[ $mode == identity ]] || require_commands gh
 
 if [[ $mode != github ]]; then
 	name=$(git config --global --get user.name || true)

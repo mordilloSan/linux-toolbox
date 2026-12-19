@@ -1,19 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if ((EUID == 0)); then
-	echo "Run this installer as your regular user, not with sudo." >&2
-	exit 1
-fi
-
-readonly RESET=$'\033[0m'
-readonly GREEN=$'\033[38;5;154m'
-readonly GREY=$'\033[90m'
-readonly RED=$'\033[91m'
-readonly YELLOW=$'\033[33m'
-readonly BOLD=$'\033[1m'
-readonly LINE=' ───────────────────────────────────────────────────────'
-
 base_url=https://raw.githubusercontent.com/mordilloSan/linux-toolbox/main
 script_dir=
 ai_tools_script=
@@ -22,15 +9,44 @@ if [[ $base_url == */main && -n ${BASH_SOURCE[0]:-} && -f ${BASH_SOURCE[0]} ]]; 
 	script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 fi
 
-load_script() {
-	local name=$1 text
-	if [[ -n $script_dir && -f $script_dir/$name ]]; then
-		cat -- "$script_dir/$name"
+if command -v curl >/dev/null; then
+	# Give up after a minute with no data instead of hanging.
+	fetch=(curl -fsSL --speed-limit 1 --speed-time 60)
+elif command -v wget >/dev/null; then
+	fetch=(wget -qO-)
+else
+	echo "curl or wget is required." >&2
+	exit 1
+fi
+
+# Print one of the toolbox's files: the checkout's own, or else a download.
+fetch_file() {
+	local text
+	if [[ -n $script_dir && -f $script_dir/$1 ]]; then
+		cat -- "$script_dir/$1"
 	else
 		# Download in full first: bash would run the partial last line of a cut-off download.
-		text=$("${fetch[@]}" "$base_url/$name") || fail "Unable to download $name."
+		text=$("${fetch[@]}" "$base_url/$1") || return
 		printf '%s\n' "$text"
 	fi
+}
+
+# The colours, status lines and checks, for this script and for each one it runs.
+lib=$(fetch_file lib.sh) || {
+	echo "Unable to download lib.sh." >&2
+	exit 1
+}
+# shellcheck source=lib.sh
+source <(printf '%s\n' "$lib")
+require_user
+
+readonly LINE=' ───────────────────────────────────────────────────────'
+
+# Print a script with lib.sh in front of it, ready for bash to run.
+load_script() {
+	local text
+	text=$(fetch_file "$1") || fail "Unable to download $1."
+	printf '%s\n%s\n' "$lib" "$text"
 }
 
 banner() {
@@ -42,31 +58,7 @@ step() {
 	printf '\n %s[%s INFO %s]%s %s\n' "$GREY" "$BOLD" "$GREY" "$RESET" "$1"
 }
 
-ok() {
-	printf ' %s[%s  OK  %s]%s %s\n' "$GREY" "$GREEN" "$GREY" "$RESET" "$1"
-}
-
-notice() {
-	printf ' %s[%sNOTICE%s]%s %s\n' "$GREY" "$YELLOW" "$GREY" "$RESET" "$1"
-}
-
-fail() {
-	printf ' %s[%sFAILED%s]%s %s\n' "$GREY" "$RED" "$GREY" "$RESET" "$1" >&2
-	exit 1
-}
-
 selected() { [[ " $components " == *" $1 "* ]]; }
-
-# Ask on the terminal. No terminal or LINUX_TOOLBOX_NONINTERACTIVE=1 answers No.
-confirm() {
-	local answer
-	[[ ${LINUX_TOOLBOX_NONINTERACTIVE:-0} != 1 ]] || return 1
-	{ exec 3<>/dev/tty; } 2>/dev/null || return 1
-	printf '\n %s[?]%s %s [y/N] ' "$YELLOW" "$RESET" "$1" >&3
-	IFS= read -r answer <&3 || answer=
-	exec 3>&-
-	[[ $answer == [yY] ]]
-}
 
 # The desktop items, in the order they run: apps before the dock pins them, Firefox before the Ubuntu cleanup.
 desktop_keys=(upgrade firefox vscode claude-desktop gnome look debloat)
@@ -388,14 +380,6 @@ x86_64 | amd64 | aarch64 | arm64) ;;
 *) fail "Unsupported architecture: $(uname -m)" ;;
 esac
 command -v sudo >/dev/null || fail "sudo is required."
-if command -v curl >/dev/null; then
-	# Give up after a minute with no data instead of hanging.
-	fetch=(curl -fsSL --speed-limit 1 --speed-time 60)
-elif command -v wget >/dev/null; then
-	fetch=(wget -qO-)
-else
-	fail "curl or wget is required."
-fi
 sudo -v || fail "Unable to authenticate with sudo."
 ok "Linux $(uname -m) is supported"
 
@@ -569,7 +553,8 @@ ok "All installed commands are available"
 # Every run: one file gives bash the folders of the tools above, nvm on first use, history and the prompt.
 step "Shell setup"
 shell_env_script=$(load_script install-shell-env.sh)
-shell_env=$(load_script shell-env.sh)
+# The text the shell setup writes, not a script: no lib.sh in front of it.
+shell_env=$(fetch_file shell-env.sh) || fail "Unable to download shell-env.sh."
 bash -c "$shell_env_script" -- "$shell_env" </dev/null || fail "Unable to set up the shell environment."
 
 if selected git; then

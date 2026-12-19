@@ -2,36 +2,11 @@
 # Install the latest Node.js LTS with a user-local nvm.
 set -euo pipefail
 
-if [[ $EUID -eq 0 ]]; then
-	echo "Run as your regular user, not with sudo." >&2
-	exit 1
-fi
-
-for command in awk curl grep sed tar; do
-	command -v "$command" >/dev/null || {
-		echo "$command is required. Run the complete installer first." >&2
-		exit 1
-	}
-done
-
-# Ask on the terminal. No terminal or LINUX_TOOLBOX_NONINTERACTIVE=1 answers No.
-confirm() {
-	local answer
-	[[ ${LINUX_TOOLBOX_NONINTERACTIVE:-0} != 1 ]] || return 1
-	{ exec 3<>/dev/tty; } 2>/dev/null || return 1
-	printf '\n \033[33m[?]\033[0m %s [y/N] ' "$1" >&3
-	IFS= read -r answer <&3 || answer=
-	exec 3>&-
-	[[ $answer == [yY] ]]
-}
-
-notice() {
-	printf ' \033[90m[\033[33mNOTICE\033[90m]\033[0m %s\n' "$1"
-}
-
-ok() {
-	printf ' \033[90m[\033[38;5;154m  OK  \033[90m]\033[0m %s\n' "$1"
-}
+# install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
+# shellcheck source=lib.sh
+declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+require_user
+require_commands awk curl grep sed tar
 
 export NVM_DIR=${NVM_DIR:-$HOME/.nvm}
 existing=$(command -v node || true)
