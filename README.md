@@ -136,8 +136,8 @@ The menu shows each item's state: for example `Snap` or `Mozilla 146.0` for Fire
 Run single steps without the menu, or print their states:
 
 ```bash
-./install-desktop.sh --status
-./install-desktop.sh firefox vscode
+./desktop/install-desktop.sh --status
+./desktop/install-desktop.sh firefox vscode
 ```
 
 ## Shell setup
@@ -190,15 +190,15 @@ LINUX_TOOLBOX_ENVIRONMENT=desktop bash install.sh
 Install the AI tools for a single agent directly (Node.js and jq must already be installed, for example by components 3 and 4):
 
 ```bash
-./install-ai-tools.sh claude
-./install-ai-tools.sh codex
+./common/install-ai-tools.sh claude
+./common/install-ai-tools.sh codex
 ```
 
 Add `--cli` to install only the agent, `--setup` to set up an agent that is already installed, or `--status` to print the setup state that the menu shows without changing anything:
 
 ```bash
-./install-ai-tools.sh --status
-./install-ai-tools.sh --setup claude
+./common/install-ai-tools.sh --status
+./common/install-ai-tools.sh --setup claude
 ```
 
 ## Git and GitHub setup
@@ -206,14 +206,14 @@ Add `--cli` to install only the agent, `--setup` to set up an agent that is alre
 Configure both Git identity and GitHub authentication:
 
 ```bash
-./setup-git.sh
+./common/setup-git.sh
 ```
 
 Configure them separately:
 
 ```bash
-./setup-git.sh identity
-./setup-git.sh github
+./common/setup-git.sh identity
+./common/setup-git.sh github
 ```
 
 Existing Git name and email values are kept when you press Enter. GitHub CLI authenticates over HTTPS and becomes Git's credential helper.
@@ -225,8 +225,8 @@ Tick the Ubuntu cleanup item in the installer menu to run the cleanup. It remove
 To review and run it on its own, download `lib.sh` with it. The script reads it from its own folder:
 
 ```bash
-curl -fLO https://raw.githubusercontent.com/mordilloSan/linux-toolbox/main/ubuntu-cleanup.sh
-curl -fLO https://raw.githubusercontent.com/mordilloSan/linux-toolbox/main/lib.sh
+curl -fLO https://raw.githubusercontent.com/mordilloSan/linux-toolbox/main/server/ubuntu-cleanup.sh
+curl -fLO https://raw.githubusercontent.com/mordilloSan/linux-toolbox/main/common/lib.sh
 less ubuntu-cleanup.sh lib.sh
 sudo bash ubuntu-cleanup.sh
 ```
@@ -239,9 +239,17 @@ Run the local installer from the repository root:
 ./install.sh
 ```
 
-Local runs use the sibling scripts in the checkout. Piped installs download child scripts from the entrypoint's configured remote source.
+Local runs use the scripts in the checkout. Piped installs download them from the entrypoint's configured remote source. The scripts sit in three folders beside `install.sh`:
 
-The scripts share one file, `lib.sh`: the colours, the status lines (`ok`, `info`, `notice`, `fail`, `unsupported`), the yes/no question (`confirm`) and the checks (`require_user`, `require_root`, `require_commands`, `require_arch`, `require_distro`), plus the download helper (`fetch_url`), the copy kept of a file that a step replaces (`backup_file`) and a few lookups that more than one script needs (`pkg_installed`, `proxy_env`, `bundled_claude`). The installer reads it once and puts it in front of every script it runs. A script that you run on its own, such as `./install-desktop.sh --status`, reads the `lib.sh` in its own folder, so keep the two together.
+| Folder | Holds |
+| --- | --- |
+| `common/` | `lib.sh` and the scripts both environments run: system packages, Go, Node.js, shell tools, the prompt, release flow, AI tools, the shell setup and Git setup |
+| `desktop/` | `install-desktop.sh`, the desktop items |
+| `server/` | `ubuntu-cleanup.sh`, offered on any Ubuntu, a desktop included |
+
+A release has no folders: its assets are the same files side by side, and its pinned `install.sh` asks for each by file name, so no two scripts may share a name.
+
+The scripts share one file, `lib.sh`: the colours, the status lines (`ok`, `info`, `notice`, `fail`, `unsupported`), the yes/no question (`confirm`) and the checks (`require_user`, `require_root`, `require_commands`, `require_arch`, `require_distro`), plus the download helper (`fetch_url`), the copy kept of a file that a step replaces (`backup_file`) and a few lookups that more than one script needs (`pkg_installed`, `proxy_env`, `bundled_claude`). The installer reads it once and puts it in front of every script it runs. A script that you run on its own, such as `./desktop/install-desktop.sh --status`, reads the `lib.sh` in its own folder or else the checkout's `common/lib.sh`, so a downloaded script needs `lib.sh` beside it.
 
 ## Releases
 

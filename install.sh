@@ -27,14 +27,16 @@ The installer takes no options. These environment variables answer its questions
 EOF
 }
 
-# Print one of the toolbox's files: the checkout's own, or else a download.
+# Print one of the toolbox's files, named by its path in the checkout (common/lib.sh): the checkout's own, or
+# else a download. A release keeps its files in one folder, so there they go by file name alone.
 fetch_file() {
-	local text
+	local text remote=$1
+	[[ $base_url == */main ]] || remote=${1##*/}
 	if [[ -n $script_dir && -f $script_dir/$1 ]]; then
 		cat -- "$script_dir/$1"
 	else
 		# Download in full first: bash would run the partial last line of a cut-off download.
-		text=$("${fetch[@]}" "$base_url/$1") || return
+		text=$("${fetch[@]}" "$base_url/$remote") || return
 		printf '%s\n' "$text"
 	fi
 }
@@ -185,9 +187,9 @@ choose_components() {
 		! agent_present "$agent" || ai_agents+=("$agent")
 	done
 	if ((${#ai_agents[@]})); then
-		ai_tools_script=$(load_script install-ai-tools.sh 2>/dev/null) || ai_tools_script=
+		ai_tools_script=$(load_script common/install-ai-tools.sh 2>/dev/null) || ai_tools_script=
 	fi
-	[[ $environment != desktop ]] || desktop_script=$(load_script install-desktop.sh 2>/dev/null) || desktop_script=
+	[[ $environment != desktop ]] || desktop_script=$(load_script desktop/install-desktop.sh 2>/dev/null) || desktop_script=
 	state_dir=$(mktemp -d)
 	in_background() {
 		local name=$1
@@ -310,7 +312,7 @@ run_step() {
 run_desktop_step() {
 	local i
 	# Already loaded when the menu asked it for the states.
-	[[ -n $desktop_script ]] || desktop_script=$(load_script install-desktop.sh)
+	[[ -n $desktop_script ]] || desktop_script=$(load_script desktop/install-desktop.sh)
 	for i in "${!desktop_keys[@]}"; do
 		[[ ${desktop_keys[i]} == "$1" ]] || continue
 		run_step "${desktop_titles[i]}"
@@ -346,11 +348,11 @@ main() {
 	fi
 
 	# The colours, status lines and checks, for this script and for each one it runs.
-	lib=$(fetch_file lib.sh) || {
+	lib=$(fetch_file common/lib.sh) || {
 		echo "Unable to download lib.sh." >&2
 		exit 1
 	}
-	# shellcheck source=lib.sh
+	# shellcheck source=common/lib.sh
 	source <(printf '%s\n' "$lib")
 	require_user
 
@@ -390,14 +392,14 @@ main() {
 
 	if selected packages; then
 		run_step "System dependencies"
-		load_script install-dependencies.sh | "${as_root[@]}"
+		load_script common/install-dependencies.sh | "${as_root[@]}"
 		ok "System dependencies installed"
 		commands+=(git gh make)
 	fi
 
 	if selected go; then
 		run_step "Go"
-		load_script install-go.sh | "${as_root[@]}"
+		load_script common/install-go.sh | "${as_root[@]}"
 		go_path=$(command -v go || true)
 		# The root step cannot see a Go on the user's PATH.
 		[[ -z $go_path || $(readlink -f "$go_path") == /usr/local/go/* ]] ||
@@ -427,27 +429,27 @@ main() {
 
 	if selected node; then
 		run_step "Node.js"
-		load_script install-node.sh | bash
+		load_script common/install-node.sh | bash
 		commands+=(node npm npx)
 	fi
 
 	if selected shell; then
 		run_step "Shell tools"
-		load_script install-shell-tools.sh | bash
+		load_script common/install-shell-tools.sh | bash
 		ok "Shell tools installed"
 		commands+=(jq shellcheck shfmt rg actionlint)
 	fi
 
 	if selected prompt; then
 		run_step "Starship prompt"
-		load_script install-prompt.sh | bash
+		load_script common/install-prompt.sh | bash
 		ok "Starship prompt set up"
 		commands+=(starship)
 	fi
 
 	if selected release; then
 		run_step "GitHub release flow"
-		load_script install-release-flow.sh | bash
+		load_script common/install-release-flow.sh | bash
 		ok "GitHub release flow installed"
 	fi
 
@@ -460,7 +462,7 @@ main() {
 
 	if ((${#agents[@]})) || selected aisetup; then
 		# Already loaded when the menu asked it for the setup state.
-		[[ -n $ai_tools_script ]] || ai_tools_script=$(load_script install-ai-tools.sh)
+		[[ -n $ai_tools_script ]] || ai_tools_script=$(load_script common/install-ai-tools.sh)
 	fi
 
 	if ((${#agents[@]})); then
@@ -498,7 +500,7 @@ main() {
 	# Before the check, so a kept Snap tool that the cleanup removes is reported missing.
 	if selected cleanup; then
 		step "Ubuntu cleanup"
-		load_script ubuntu-cleanup.sh | sudo bash
+		load_script server/ubuntu-cleanup.sh | sudo bash
 		ok "Ubuntu cleanup complete"
 		# A gh Snap pointed Git's GitHub sign-in into /snap, which the cleanup just removed.
 		if [[ $(git config --global --get-regexp '^credential\..*helper$' 2>/dev/null) == *'!/snap/'* ]] &&
@@ -519,13 +521,13 @@ main() {
 
 	# Every run: one file gives bash the folders of the tools above, nvm on first use, history and the prompt.
 	step "Shell setup"
-	shell_env_script=$(load_script install-shell-env.sh)
+	shell_env_script=$(load_script common/install-shell-env.sh)
 	# The text the shell setup writes, not a script: no lib.sh in front of it.
-	shell_env=$(fetch_file shell-env.sh) || fail "Unable to download shell-env.sh."
+	shell_env=$(fetch_file common/shell-env.sh) || fail "Unable to download shell-env.sh."
 	bash -c "$shell_env_script" -- "$shell_env" </dev/null || fail "Unable to set up the shell environment."
 
 	if selected git; then
-		git_setup=$(load_script setup-git.sh)
+		git_setup=$(load_script common/setup-git.sh)
 		step "Git identity"
 		if bash -c "$git_setup" -- identity </dev/tty; then
 			ok "Git identity configured"

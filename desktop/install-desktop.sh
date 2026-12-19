@@ -18,9 +18,11 @@
 # Runs as your regular user, since GNOME settings belong to the user; it uses sudo for system changes.
 set -euo pipefail
 
-# install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
-# shellcheck source=lib.sh
+# install.sh puts lib.sh in front of this script. On its own, the script reads the copy beside it (a release's
+# files sit in one folder) or else the checkout's common/lib.sh.
+# shellcheck source=common/lib.sh
 declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/lib.sh" 2>/dev/null ||
+	. "$(dirname -- "${BASH_SOURCE[0]:-/}")/../common/lib.sh" 2>/dev/null ||
 	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_user
 

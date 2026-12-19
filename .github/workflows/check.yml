@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - name: Install check tools
         run: |
-          LINUX_TOOLBOX_BIN_DIR="$RUNNER_TEMP" bash install-shell-tools.sh
+          LINUX_TOOLBOX_BIN_DIR="$RUNNER_TEMP" bash common/install-shell-tools.sh
           printf '%s\n' "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Check syntax and style
         run: make check
