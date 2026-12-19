@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Give bash and zsh the same tools from one file: ~/.config/linux-toolbox/env.sh, read from ~/.bashrc and ~/.zshenv.
+# Write the toolbox's bash settings to one file, ~/.config/linux-toolbox/bashrc, and read it from ~/.bashrc: the
+# installed tools on PATH, nvm on first use, history and the Starship prompt.
 # Usage: install-shell-env.sh ENV_TEXT, where ENV_TEXT is the content of shell-env.sh.
 set -euo pipefail
 
@@ -28,35 +29,33 @@ ok() {
 }
 
 env_text=${1:?Usage: install-shell-env.sh ENV_TEXT}
-env_file=$HOME/.config/linux-toolbox/env.sh
+env_file=$HOME/.config/linux-toolbox/bashrc
 # shellcheck disable=SC2016
-hook='if [ -r "$HOME/.config/linux-toolbox/env.sh" ]; then . "$HOME/.config/linux-toolbox/env.sh"; fi'
+hook='if [ -r "$HOME/.config/linux-toolbox/bashrc" ]; then . "$HOME/.config/linux-toolbox/bashrc"; fi'
 
 mkdir -p "${env_file%/*}"
 # Replace the file whole, so a shell that starts meanwhile never reads half of it.
 printf '%s\n' "$env_text" >"$env_file.new"
 mv -f "$env_file.new" "$env_file"
+# Earlier versions kept the PATH part in env.sh; without it, the line that read it from ~/.bashrc does nothing.
+rm -f "${env_file%/*}/env.sh"
 
+rc=$HOME/.bashrc
 added=
-add_hook() {
-	grep -Fqxs -- "$hook" "$1" && return
-	printf '\n# linux-toolbox: the same tools in bash and zsh\n%s\n' "$hook" >>"$1"
+if ! grep -Fqxs -- "$hook" "$rc"; then
+	printf '\n# linux-toolbox: tools, history and prompt; your own settings go below it\n%s\n' "$hook" >>"$rc"
 	added=1
-}
-add_hook "$HOME/.bashrc"
-# ~/.zshenv, not ~/.zshrc: zsh reads it for every shell, including the one an editor starts to read PATH.
-! command -v zsh >/dev/null || add_hook "${ZDOTDIR:-$HOME}/.zshenv"
+fi
 
 # nvm's installer makes the shell load nvm in full at every start, which delays each new terminal by a
-# noticeable fraction of a second; env.sh loads it only when nvm is typed. These are the lines it writes.
+# noticeable fraction of a second; the toolbox's file loads it only when nvm is typed. These are the lines it writes.
 # shellcheck disable=SC2016
 nvm_lines=(
 	'export NVM_DIR="$HOME/.nvm"'
 	'[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm'
 	'[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"  # This loads nvm bash_completion'
 )
-for rc in "$HOME/.bashrc" "${ZDOTDIR:-$HOME}/.zshrc"; do
-	grep -Fqxs -- "${nvm_lines[1]}" "$rc" || continue
+if grep -Fqxs -- "${nvm_lines[1]}" "$rc"; then
 	if confirm "$rc loads nvm at every start, which slows each new terminal. Remove those lines? Without them nvm loads when you first type it."; then
 		# Write back into the same file, so its permissions and a link to it stay as they are.
 		filtered=$(grep -Fxv -e "${nvm_lines[0]}" -e "${nvm_lines[1]}" -e "${nvm_lines[2]}" -- "$rc" || true)
@@ -65,7 +64,7 @@ for rc in "$HOME/.bashrc" "${ZDOTDIR:-$HOME}/.zshrc"; do
 	else
 		notice "Kept nvm's start-up lines in $rc"
 	fi
-done
+fi
 
-ok "bash and zsh read $env_file"
-[[ -z $added ]] || notice "Open a new terminal so your shell finds the installed tools."
+ok "bash reads $env_file"
+[[ -z $added ]] || notice "Open a new terminal to use the new settings."

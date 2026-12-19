@@ -119,7 +119,7 @@ install_packages() {
 		Show 1 "Unsupported distribution: ${DISTRO}"
 	fi
 
-	local packages=(git gh make tar gzip zsh)
+	local packages=(git gh make tar gzip)
 	# Node.js 25 and newer need libatomic.
 	[[ "$PKG_MGR" == apt ]] && packages+=(xz-utils libatomic1) || packages+=(xz libatomic)
 	if ! command -v awk >/dev/null 2>&1; then

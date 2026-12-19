@@ -40,12 +40,12 @@ go) [[ " $* " != *" ${MOCK_GO_FAIL:-none}@latest "* ]] || exit 1 ;;
 esac
 EOF
 	chmod +x "$root/bin/mock"
-	for command in curl sudo git gh jq make go node npm npx codex claude shellcheck shfmt rg actionlint zsh starship bwrap socat; do
+	for command in curl sudo git gh jq make go node npm npx codex claude shellcheck shfmt rg actionlint starship bwrap socat; do
 		ln -s mock "$root/bin/$command"
 	done
 	# The AI script comes first: the menu asks it for the setup state, and its two steps reuse that copy.
 	printf '%s\n' install-ai-tools.sh install-dependencies.sh install-go.sh install-node.sh \
-		install-shell-tools.sh install-zsh.sh install-release-flow.sh install-shell-env.sh shell-env.sh >"$root/expected"
+		install-shell-tools.sh install-prompt.sh install-release-flow.sh install-shell-env.sh shell-env.sh >"$root/expected"
 
 	mkdir -p "$root/home/.local/bin"
 	output=$(MOCK_CURL_LOG="$root/remote" MOCK_GO_FAIL=github.com/josharian/impl PATH="$root/bin:$PATH" \
@@ -184,49 +184,41 @@ EOF
 }
 
 test_shell_env() {
-	local home="$test_dir/shell-env" nvm_dir output sh
+	local home="$test_dir/shell-env" nvm_dir output expected
 	nvm_dir="$home/.nvm"
-	mkdir -p "$home/fake" "$nvm_dir/versions/node/v24.1.0" "$nvm_dir/versions/node/v26.1.0"
-	# A zsh on PATH is what makes the setup add its line to ~/.zshenv.
-	printf '#!/bin/sh\n' >"$home/fake/zsh"
-	chmod +x "$home/fake/zsh"
+	mkdir -p "$nvm_dir/versions/node/v24.1.0" "$nvm_dir/versions/node/v26.1.0"
 	# The lines nvm's installer writes, after one of the user's own.
 	# shellcheck disable=SC2016
 	printf '%s\n' 'alias ll="ls -l"' '' 'export NVM_DIR="$HOME/.nvm"' \
 		'[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm' \
 		'[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"  # This loads nvm bash_completion' \
 		>"$home/.bashrc"
-	# shellcheck disable=SC2016
-	printf '%s\n' 'setopt autocd' 'export NVM_DIR="$HOME/.nvm"' \
-		'[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm' >"$home/.zshrc"
+	# The file earlier versions wrote goes.
+	mkdir -p "$home/.config/linux-toolbox"
+	: >"$home/.config/linux-toolbox/env.sh"
 
-	# Without a terminal nvm's lines are kept. The file is written as shell-env.sh holds it, and each
-	# shell's line is added once however often the setup runs.
-	output=$(HOME="$home" PATH="$home/fake:$PATH" LINUX_TOOLBOX_NONINTERACTIVE=1 \
-		bash install-shell-env.sh "$(<shell-env.sh)")
+	# Without a terminal nvm's lines are kept. The file is written as shell-env.sh holds it, and the
+	# ~/.bashrc line is added once however often the setup runs.
+	output=$(HOME="$home" LINUX_TOOLBOX_NONINTERACTIVE=1 bash install-shell-env.sh "$(<shell-env.sh)")
 	grep -Fq "Kept nvm's start-up lines in $home/.bashrc" <<<"$output"
-	grep -Fq "Kept nvm's start-up lines in $home/.zshrc" <<<"$output"
 	grep -Fq 'Open a new terminal' <<<"$output"
-	output=$(HOME="$home" PATH="$home/fake:$PATH" LINUX_TOOLBOX_NONINTERACTIVE=1 \
-		bash install-shell-env.sh "$(<shell-env.sh)")
+	output=$(HOME="$home" LINUX_TOOLBOX_NONINTERACTIVE=1 bash install-shell-env.sh "$(<shell-env.sh)")
 	[[ $output != *'Open a new terminal'* ]]
-	diff -u shell-env.sh "$home/.config/linux-toolbox/env.sh"
-	[[ $(grep -Fc 'linux-toolbox/env.sh' "$home/.bashrc") == 1 ]]
-	[[ $(grep -Fc 'linux-toolbox/env.sh' "$home/.zshenv") == 1 ]]
+	diff -u shell-env.sh "$home/.config/linux-toolbox/bashrc"
+	[[ $(grep -Fc 'linux-toolbox/bashrc' "$home/.bashrc") == 1 && ! -e $home/.config/linux-toolbox/env.sh ]]
 
 	# Answered yes, only nvm's lines go; the user's own stay.
 	# shellcheck disable=SC2016
-	output=$(printf 'y\ny\n' | HOME="$home" PATH="$home/fake:$PATH" SHELL=/bin/bash \
+	output=$(printf 'y\n' | HOME="$home" SHELL=/bin/bash \
 		SHELL_ENV_TEXT="$(<shell-env.sh)" timeout 20 script -qfec 'bash install-shell-env.sh "$SHELL_ENV_TEXT"' /dev/null)
 	grep -Fq "Removed nvm's start-up lines from $home/.bashrc" <<<"$output"
-	grep -Fq "Removed nvm's start-up lines from $home/.zshrc" <<<"$output"
-	[[ $(<"$home/.bashrc") != *NVM_DIR* && $(<"$home/.zshrc") != *NVM_DIR* ]]
+	[[ $(<"$home/.bashrc") != *NVM_DIR* ]]
 	grep -Fqx 'alias ll="ls -l"' "$home/.bashrc"
-	grep -Fqx 'setopt autocd' "$home/.zshrc"
-	grep -Fq 'linux-toolbox/env.sh' "$home/.bashrc"
+	grep -Fq 'linux-toolbox/bashrc' "$home/.bashrc"
 
-	# Read twice, the file puts each folder on PATH once. nvm loads on first use, and every nvm command
-	# moves the link to nvm's default; the second one shows the wrapper is back after nvm replaced it.
+	# Read twice by a shell that is not interactive, the file puts each folder on PATH once and sets no history.
+	# nvm loads on first use, and every nvm command moves the link to nvm's default; the second one shows the
+	# wrapper is back after nvm replaced it.
 	cat >"$nvm_dir/nvm.sh" <<'EOF'
 nvm() {
 	case $1 in
@@ -236,24 +228,34 @@ nvm() {
 }
 EOF
 	ln -sfn "$nvm_dir/versions/node/v24.1.0" "$nvm_dir/versions/node/current"
-	for sh in bash zsh; do
-		# zsh is optional on the test machine; the fake one above only marks it as installed.
-		command -v "$sh" >/dev/null || continue
-		# zsh also reads the file from the ~/.zshenv line, a third time.
+	# shellcheck disable=SC2016
+	output=$(env -i HOME="$home" PATH=/usr/bin:/bin bash -c '
+		. "$HOME/.config/linux-toolbox/bashrc"
+		. "$HOME/.config/linux-toolbox/bashrc"
+		printf "%s\n" "$PATH" "${HISTFILESIZE-unset}"
+		nvm alias default 26.1.0
+		readlink "$NVM_DIR/versions/node/current"
+		nvm alias default 24.1.0
+		readlink "$NVM_DIR/versions/node/current"')
+	diff -u <(printf '%s\n' \
+		"$home/.local/bin:$nvm_dir/versions/node/current/bin:$home/go/bin:/usr/local/go/bin:/usr/bin:/bin" unset \
+		"$nvm_dir/versions/node/v26.1.0" "$nvm_dir/versions/node/v24.1.0") <(printf '%s\n' "$output")
+
+	# An interactive shell gets the history settings, with history -a added once however often the file is read,
+	# and Starship only once the prompt item has written its settings. The fake starship marks it started.
+	mkdir -p "$home/.local/bin"
+	printf '#!/bin/sh\necho starship_started=1\n' >"$home/.local/bin/starship"
+	chmod +x "$home/.local/bin/starship"
+	for expected in '50000|history -a||' "50000|history -a|$home/.config/linux-toolbox/starship.toml|1"; do
 		# shellcheck disable=SC2016
-		output=$(env -i HOME="$home" PATH=/usr/bin:/bin "$sh" -c '
-			. "$HOME/.config/linux-toolbox/env.sh"
-			. "$HOME/.config/linux-toolbox/env.sh"
-			printf "%s\n" "$PATH"
-			nvm alias default 26.1.0
-			readlink "$NVM_DIR/versions/node/current"
-			nvm alias default 24.1.0
-			readlink "$NVM_DIR/versions/node/current"')
-		diff -u <(printf '%s\n' \
-			"$home/.local/bin:$nvm_dir/versions/node/current/bin:$home/go/bin:/usr/local/go/bin:/usr/bin:/bin" \
-			"$nvm_dir/versions/node/v26.1.0" "$nvm_dir/versions/node/v24.1.0") <(printf '%s\n' "$output")
+		output=$(env -i HOME="$home" PATH=/usr/bin:/bin bash --norc -ic '
+			. "$HOME/.config/linux-toolbox/bashrc"
+			. "$HOME/.config/linux-toolbox/bashrc"
+			printf "%s|%s|%s|%s\n" "$HISTSIZE" "$PROMPT_COMMAND" "${STARSHIP_CONFIG-}" "${starship_started-}"' 2>/dev/null)
+		[[ $output == "$expected" ]]
+		: >"$home/.config/linux-toolbox/starship.toml"
 	done
-	pass 'shell setup: one file for bash and zsh, nvm lines asked, nvm on first use'
+	pass 'shell setup: one file for bash, nvm lines asked, nvm on first use, history, Starship'
 }
 
 test_dependency_output() (
@@ -539,42 +541,16 @@ EOF
 	pass 'release-flow: extension, Make targets, custom file kept'
 }
 
-test_zsh_setup() {
-	local root="$test_dir/zsh" home config command output status run
+test_prompt_setup() {
+	local root="$test_dir/prompt" home config command output status run
 	home="$root/home"
 	config="$home/.config/linux-toolbox"
 	mkdir -p "$root/bin" "$root/assets/release" "$home"
-	# Only the commands the script needs, so a Starship already on this machine is not found. A fake zsh stands
-	# in when the test machine has none; the checks that need the real one are skipped then.
-	for command in awk bash cat chmod cp cut date grep gzip id install mkdir mktemp mv rm script sha256sum tar timeout \
-		touch; do
+	# Only the commands the script needs, so a Starship already on this machine is not found.
+	for command in bash cat cut grep gzip install mkdir mktemp mv rm sha256sum tar; do
 		ln -s "$(command -v "$command")" "$root/bin/$command"
 	done
-	if command -v zsh >/dev/null; then
-		ln -s "$(command -v zsh)" "$root/bin/zsh"
-	else
-		printf '#!/bin/sh\n' >"$root/bin/zsh"
-	fi
 	printf '#!/bin/sh\necho x86_64\n' >"$root/bin/uname"
-	# shellcheck disable=SC2016
-	printf '#!/bin/sh\necho "$2:x:1000:1000::/home/$2:$MOCK_LOGIN_SHELL"\n' >"$root/bin/getent"
-	# shellcheck disable=SC2016
-	printf '#!/bin/sh\necho "sudo $*" >>"$ZSH_TEST_LOG"\n' >"$root/bin/sudo"
-	# The fake git clones an antidote whose bundle logs the list it gets and prints a line that marks the plugins loaded.
-	cat >"$root/bin/git" <<'EOF'
-#!/usr/bin/env bash
-echo "git $*" >>"$ZSH_TEST_LOG"
-mkdir -p "${!#}"
-cat >"${!#}/antidote.zsh" <<'EOS'
-antidote() {
-	print -r -- "antidote $*" >>$ZSH_TEST_LOG
-	if [[ $1 == bundle ]]; then
-		cat >$ZSH_TEST_LOG.list
-		print 'linux_toolbox_test_plugins=loaded'
-	fi
-}
-EOS
-EOF
 	cat >"$root/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 out=/dev/stdout
@@ -595,104 +571,24 @@ case $url in
 	;;
 esac
 EOF
-	chmod +x "$root/bin/"{uname,getent,sudo,git,curl}
+	chmod +x "$root/bin/"{uname,curl}
 	printf '#!/bin/sh\necho starship\n' >"$root/assets/release/starship"
 	tar -czf "$root/assets/starship-x86_64-unknown-linux-musl.tar.gz" -C "$root/assets/release" starship
-	run=(env ZSH_TEST_LOG="$root/log" MOCK_ASSETS="$root/assets" MOCK_LOGIN_SHELL=/bin/bash
-		LINUX_TOOLBOX_BIN_DIR="$root/out" PATH="$root/bin" HOME="$home" SHELL=/bin/bash)
-	echo 'alias own=1' >"$home/.bashrc"
+	run=(env MOCK_ASSETS="$root/assets" LINUX_TOOLBOX_BIN_DIR="$root/out" PATH="$root/bin" HOME="$home"
+		LINUX_TOOLBOX_NONINTERACTIVE=1)
 
-	# A fresh home: Starship checked and installed, antidote cloned, the files written, a ~/.zshrc made that
-	# reads the toolbox's file, and the login shell kept without a terminal.
-	output=$("${run[@]}" LINUX_TOOLBOX_NONINTERACTIVE=1 bash install-zsh.sh)
-	[[ $("$root/out/starship") == starship ]]
-	grep -Fqx "git clone --quiet --depth 1 https://github.com/mattmc3/antidote.git $home/.antidote" "$root/log"
-	for command in zshrc bashrc starship.toml zsh_plugins.txt; do
-		[[ -s $config/$command ]]
-	done
-	# shellcheck disable=SC2016
-	[[ $(tail -n 1 "$home/.zshrc") == *'. "$HOME/.config/linux-toolbox/zshrc"; fi' ]]
-	# That ~/.zshrc runs compinit, so ~/.zshenv skips the one Ubuntu's /etc/zsh/zshrc runs before it.
-	grep -Fqx 'skip_global_compinit=1' "$home/.zshenv"
-	grep -Fq 'Kept /bin/bash as your login shell' <<<"$output"
+	# A fresh home: Starship checked and installed, and its settings written. Run again, there is nothing new to open.
+	output=$("${run[@]}" bash install-prompt.sh)
+	[[ $("$root/out/starship") == starship && -s $config/starship.toml ]]
 	grep -Fq 'Open a new terminal' <<<"$output"
-	if grep -q '^sudo' "$root/log"; then
-		return 1
-	fi
-	if [[ -L $root/bin/zsh ]]; then
-		grep -Fqx 'antidote update' "$root/log"
-		diff -u "$config/zsh_plugins.txt" "$root/log.list"
-	fi
-
-	# Run again, each shell's line is there once and an unchanged plugin list keeps its time, so zsh does
-	# not rebuild its bundle.
-	touch -d @946684800 "$config/zsh_plugins.txt"
-	output=$("${run[@]}" LINUX_TOOLBOX_NONINTERACTIVE=1 bash install-zsh.sh)
+	output=$("${run[@]}" bash install-prompt.sh)
 	[[ $output != *'Open a new terminal'* ]]
-	[[ $(grep -Fc 'linux-toolbox/zshrc' "$home/.zshrc") == 1 && $(grep -Fc 'linux-toolbox/bashrc' "$home/.bashrc") == 1 ]]
-	[[ $(grep -Fxc 'skip_global_compinit=1' "$home/.zshenv") == 1 ]]
-	grep -Fqx 'alias own=1' "$home/.bashrc"
-	[[ $(date -r "$config/zsh_plugins.txt" +%s) == 946684800 ]]
-
-	# Answered yes, a ~/.zshrc of the user's own is kept as a backup and replaced, gh release-flow's line
-	# stays, and zsh becomes the login shell.
-	# shellcheck disable=SC2016
-	printf '%s\n' 'setopt autocd' '[ ! -f "$HOME/.config/make/release-flow.sh" ] || . "$HOME/.config/make/release-flow.sh"' \
-		>"$home/.zshrc"
-	cp "$home/.zshrc" "$root/own-zshrc"
-	# Kept without a terminal, it runs no toolbox compinit, so Ubuntu's is not skipped.
-	: >"$home/.zshenv"
-	"${run[@]}" LINUX_TOOLBOX_NONINTERACTIVE=1 bash install-zsh.sh >/dev/null
-	diff -u "$root/own-zshrc" "$home/.zshrc"
-	[[ ! -s $home/.zshenv ]]
-	output=$(printf 'y\ny\n' | "${run[@]}" timeout 20 script -qfec 'bash install-zsh.sh' /dev/null)
-	grep -Fqx 'skip_global_compinit=1' "$home/.zshenv"
-	diff -u "$root/own-zshrc" "$home/.zshrc.bak"
-	grep -Fq 'linux-toolbox/zshrc' "$home/.zshrc"
-	# shellcheck disable=SC2016
-	grep -Fqx '[ ! -f "$HOME/.config/make/release-flow.sh" ] || . "$HOME/.config/make/release-flow.sh"' "$home/.zshrc"
-	if grep -Fq autocd "$home/.zshrc"; then
-		return 1
-	fi
-	grep -Fqx "sudo chsh -s $root/bin/zsh $(id -un)" "$root/log"
 
 	# A download that does not match its checksum stops the script and installs nothing.
 	status=0
-	"${run[@]}" MOCK_TAMPER=1 LINUX_TOOLBOX_BIN_DIR="$root/bad" LINUX_TOOLBOX_NONINTERACTIVE=1 \
-		bash install-zsh.sh >/dev/null 2>&1 || status=$?
+	"${run[@]}" MOCK_TAMPER=1 LINUX_TOOLBOX_BIN_DIR="$root/bad" bash install-prompt.sh >/dev/null 2>&1 || status=$?
 	[[ $status != 0 && ! -e $root/bad/starship ]]
-
-	# The files as the shells read them. Run twice, zsh builds the plugin bundle once from both lists, with a
-	# plugin they share loaded once, asks make for its targets, and points Starship at the toolbox's file.
-	if [[ -L $root/bin/zsh ]]; then
-		printf '%s\n' 'zsh-users/zsh-autosuggestions    kind:defer' 'someone/extra' >"$home/.zsh_plugins.txt"
-		touch -d @946684800 "$config/zsh_plugins.txt" "$home/.zsh_plugins.txt"
-		# A fresh completion cache takes the daily-cached compinit -C, as most starts do. A full compinit would run
-		# compaudit, which on a machine with a completion folder it finds insecure (as GitHub's runners have) asks on
-		# the terminal whether to continue and waits until the test times out.
-		: >"$home/.zcompdump"
-		: >"$root/log"
-		# shellcheck disable=SC2016
-		output=$(env -i HOME="$home" PATH="$root/bin" ZSH_TEST_LOG="$root/log" zsh -fc '
-			. "$HOME/.config/linux-toolbox/zshrc"
-			. "$HOME/.config/linux-toolbox/zshrc"
-			print -r -- "$linux_toolbox_test_plugins $HISTSIZE $STARSHIP_CONFIG"
-			zstyle -t ":completion::complete:make::targets" call-command && print make' </dev/null)
-		diff -u <(printf '%s\n' "loaded 50000 $config/starship.toml" make) <(printf '%s\n' "$output")
-		[[ $(grep -c '^antidote bundle' "$root/log") == 1 ]]
-		diff -u <(printf '%s\n' 'zsh-users/zsh-autosuggestions kind:defer' 'zsh-users/zsh-syntax-highlighting kind:defer' \
-			someone/extra) "$root/log.list"
-	fi
-	# bash reads its file only when interactive, and adds history -a once however often it is read.
-	# shellcheck disable=SC2016
-	output=$(env -i HOME="$home" PATH="$root/bin" bash --norc -ic '
-		. "$HOME/.config/linux-toolbox/bashrc"
-		. "$HOME/.config/linux-toolbox/bashrc"
-		printf "%s|%s|%s\n" "$HISTSIZE" "$PROMPT_COMMAND" "$STARSHIP_CONFIG"' 2>/dev/null)
-	[[ $output == "50000|history -a|$config/starship.toml" ]]
-	# shellcheck disable=SC2016
-	[[ $(env -i HOME="$home" PATH="$root/bin" bash --norc -c '. "$HOME/.config/linux-toolbox/bashrc"; echo "${HISTFILESIZE-unset}"') == unset ]]
-	pass 'zsh: Starship checked, antidote, own ~/.zshrc asked, both shells read their files'
+	pass 'prompt: Starship checked, its settings written'
 }
 
 test_ai_tools() {
@@ -1000,7 +896,7 @@ EOF
 }
 
 tests=(test_installer_orchestration test_node_installer test_shell_env test_dependency_output test_go_installer
-	test_shell_tools test_ubuntu_cleanup test_release_flow test_zsh_setup test_ai_tools test_git_setup_modes)
+	test_shell_tools test_ubuntu_cleanup test_release_flow test_prompt_setup test_ai_tools test_git_setup_modes)
 for run in "${tests[@]}"; do
 	"$run"
 done

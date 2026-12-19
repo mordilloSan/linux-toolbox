@@ -108,9 +108,9 @@ read_git_state() {
 # Show every component with its detected state, then read the selection.
 choose_components() {
 	local keys labels states i agent release='' ai_state='no agent installed' ai_agents=() git_state='' git_ready=0 interactive=1
-	keys=(packages go node shell zsh release claude codex aisetup git)
-	labels=('System packages: git, gh, make, tar, zsh' Go 'Node.js LTS through nvm'
-		'Shell tools: jq, ShellCheck, rg, shfmt' 'zsh: Starship prompt, plugins, history' 'GitHub release flow'
+	keys=(packages go node shell prompt release claude codex aisetup git)
+	labels=('System packages: git, gh, make, tar' Go 'Node.js LTS through nvm'
+		'Shell tools: jq, ShellCheck, rg, shfmt' 'Prompt: Starship and history in bash' 'GitHub release flow'
 		'Claude Code' 'Codex CLI'
 		'AI setup: skills, plugins, guidance, guardrails' 'Git identity and GitHub sign-in')
 	# 'gh extension list' needs a login; the extension's own help does not.
@@ -130,11 +130,11 @@ choose_components() {
 	# GOTOOLCHAIN=local: show the installed Go, not a toolchain that a project in this folder asks for.
 	# The agents print their name around the version; the label already says it.
 	states=(
-		"$(installed_state git gh make tar zsh)"
+		"$(installed_state git gh make tar)"
 		"$(GOTOOLCHAIN=local version_state go env GOVERSION)"
 		"$(version_state node --version)"
 		"$(installed_state jq shellcheck shfmt rg actionlint)"
-		"$(installed_state zsh starship)"
+		"$(installed_state starship)"
 		"${release:-not installed}"
 		"$(version_state claude --version | sed 's/ (Claude Code)$//')"
 		"$(version_state codex --version | sed 's/^codex-cli //')"
@@ -256,7 +256,7 @@ for agent in claude codex; do
 	! selected "$agent" || agents+=("$agent")
 done
 step_total=0
-for component in packages go node shell zsh release; do
+for component in packages go node shell prompt release; do
 	! selected "$component" || ((++step_total))
 done
 ((${#agents[@]} == 0)) || ((++step_total))
@@ -319,12 +319,11 @@ if selected shell; then
 	commands+=(jq shellcheck shfmt rg actionlint)
 fi
 
-# Before the release flow: gh release-flow adds its lines to ~/.zshrc only when the file exists.
-if selected zsh; then
-	run_step "zsh and Starship"
-	load_script install-zsh.sh | bash
-	ok "zsh and Starship set up"
-	commands+=(zsh starship)
+if selected prompt; then
+	run_step "Starship prompt"
+	load_script install-prompt.sh | bash
+	ok "Starship prompt set up"
+	commands+=(starship)
 fi
 
 if selected release; then
@@ -385,7 +384,7 @@ if selected release; then
 fi
 ok "All installed commands are available"
 
-# Every run: one file gives bash and zsh the folders of the tools above, and nvm on first use.
+# Every run: one file gives bash the folders of the tools above, nvm on first use, history and the prompt.
 step "Shell setup"
 shell_env_script=$(load_script install-shell-env.sh)
 shell_env=$(load_script shell-env.sh)
