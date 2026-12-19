@@ -12,8 +12,9 @@
 #                   session in place of the Ubuntu session and Ubuntu's extensions
 #   look            Adwaita in every app (following light/dark), Yaru icons, orange accent, Ubuntu wallpaper,
 #                   minimize/maximize buttons, and Firefox, Claude and VS Code pinned to the dock
-#   debloat         Remove telemetry, crash reporters, server and VM packages, the Help app, and Ubuntu's
-#                   updaters where GNOME Software shows the updates
+#   updaters        Remove Ubuntu's Software Updater, its notices and its release-upgrade window, where
+#                   GNOME Software shows the updates
+#   debloat         Remove telemetry, crash reporters, server and VM packages, and the Help app
 #   --status        print one "step<TAB>state" line per step; changes nothing
 # Runs as your regular user, since GNOME settings belong to the user; it uses sudo for system changes.
 set -euo pipefail
@@ -26,7 +27,7 @@ declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/li
 	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_user
 
-all_steps=(upgrade firefox vscode claude-desktop software gnome look debloat)
+all_steps=(upgrade firefox vscode claude-desktop software gnome look updaters debloat)
 status=0
 if [[ ${1:-} == --status ]]; then
 	status=1
@@ -344,12 +345,27 @@ state_look() {
 	fi
 }
 
+# How many of the given packages are installed. One dpkg-query for all of them; it prints nothing for those it
+# has never heard of.
+count_installed() {
+	dpkg-query -W -f='${Status}\n' "$@" 2>/dev/null | grep -cx 'install ok installed' || true
+}
+
+state_updaters() {
+	local count
+	count=$(count_installed "${ubuntu_updaters[@]}")
+	if ((count == 0)); then
+		echo removed
+	elif pkg_installed gnome-software; then
+		echo "$count packages to remove"
+	else
+		echo 'kept: no GNOME Software'
+	fi
+}
+
 state_debloat() {
-	local count packages=("${telemetry_packages[@]}" "${unused_apps[@]}" spice-vdagent)
-	! pkg_installed gnome-software || packages+=("${ubuntu_updaters[@]}")
-	# One dpkg-query for every package; it prints nothing for those it has never heard of.
-	count=$(dpkg-query -W -f='${Status}\n' "${packages[@]}" 2>/dev/null |
-		grep -cx 'install ok installed' || true)
+	local count
+	count=$(count_installed "${telemetry_packages[@]}" "${unused_apps[@]}" spice-vdagent)
 	if ((count)); then echo "$count packages to remove"; else echo clean; fi
 }
 
@@ -638,6 +654,18 @@ EOF
 	pin_to_dock com.microsoft.VSCode.desktop code.desktop
 }
 
+# Ubuntu's own updaters give way to GNOME Software. Without it they are the only window that shows updates, so
+# they stay.
+step_updaters() {
+	if ! pkg_installed gnome-software; then
+		notice "GNOME Software is not installed, so Ubuntu's Software Updater stays; tick GNOME Software too"
+		return 0
+	fi
+	purge_and_block linux-toolbox-no-ubuntu-updaters.pref "${ubuntu_updaters[@]}"
+	apt_get autoremove --purge -y
+	ok "Ubuntu's updaters removed; GNOME Software shows the updates"
+}
+
 # Telemetry, crash reports, packages for servers and VMs, and apps a desktop does not use.
 step_debloat() {
 	local packages=("${telemetry_packages[@]}")
@@ -658,12 +686,6 @@ step_debloat() {
 
 	purge_and_block linux-toolbox-no-unused-apps.pref "${unused_apps[@]}"
 	unpin_from_dock org.gnome.Yelp.desktop
-	# Without GNOME Software, Ubuntu's updaters are the only window that shows updates, so they stay.
-	if pkg_installed gnome-software; then
-		purge_and_block linux-toolbox-no-ubuntu-updaters.pref "${ubuntu_updaters[@]}"
-	else
-		notice "GNOME Software is not installed, so Ubuntu's Software Updater stays"
-	fi
 
 	apt_get autoremove --purge -y
 	apt_get autoclean

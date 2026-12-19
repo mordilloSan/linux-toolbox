@@ -146,7 +146,8 @@ EOF
 	grep -Eq '\[x\] 10\) Firefox' <<<"$output"
 	# The items that remove parts of the system start unchecked.
 	grep -Eq '\[ \] 14\) GNOME upstream' <<<"$output"
-	grep -Eq '\[ \] 16\) Desktop cleanup' <<<"$output"
+	grep -Eq '\[ \] 16\) Updater cleanup' <<<"$output"
+	grep -Eq '\[ \] 17\) Desktop cleanup' <<<"$output"
 	[[ $output != *'AI tools installed'* ]]
 	# The upgrade is the first step; the GNOME look runs after the apps it pins to the dock.
 	grep -Fq '1/13 System upgrade' <<<"$output"
@@ -162,8 +163,9 @@ EOF
 	grep -Fq 'Desktop install' <<<"$output"
 	[[ $output != *'Space or number toggles'* ]]
 	grep -Eq '\[x\] 14\) GNOME upstream' <<<"$output"
-	grep -Eq '\[x\] 16\) Desktop cleanup' <<<"$output"
-	grep -Eq '\[x\] 17\) Ubuntu cleanup' <<<"$output"
+	grep -Eq '\[x\] 16\) Updater cleanup' <<<"$output"
+	grep -Eq '\[x\] 17\) Desktop cleanup' <<<"$output"
+	grep -Eq '\[x\] 18\) Ubuntu cleanup' <<<"$output"
 	grep -Fq 'Upstream GNOME Shell done' <<<"$output"
 	grep -Fq 'Desktop cleanup done' <<<"$output"
 	grep -Fq 'Ubuntu cleanup complete' <<<"$output"
@@ -426,21 +428,22 @@ EOF
 		bash desktop/install-desktop.sh --status)
 	diff -u - <(printf '%s\t%s\n' upgrade '2 to upgrade' firefox 'not installed' vscode '1.2.3, no Claude extension' \
 		claude-desktop 'not installed' software '1.2.3, no Flatpak plugin' gnome 'Ubuntu session' look 'not applied' \
-		debloat '3 packages to remove') \
+		updaters '1 packages to remove' debloat '2 packages to remove') \
 		<<<"$output"
 	# Upstream GNOME once the Ubuntu session is gone and both extensions are in place.
 	mkdir -p "$root/home/.local/share/gnome-shell/extensions/dash-to-dock@micxgx.gmail.com" \
 		"$root/home/.local/share/gnome-shell/extensions/appindicatorsupport@rgcjonas.gmail.com"
 	output=$(MOCK_INSTALLED='' PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status gnome debloat)
 	[[ $output == $'gnome\tupstream\ndebloat\tclean' ]]
-	# Ubuntu's updaters count for removal only where GNOME Software shows the updates instead.
-	output=$(MOCK_INSTALLED='update-manager' PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status debloat)
-	[[ $output == $'debloat\tclean' ]]
+	# Ubuntu's updaters are removed only where GNOME Software shows the updates instead.
+	output=$(MOCK_INSTALLED='update-manager' PATH="$root/bin:$PATH" HOME="$root/home" \
+		bash desktop/install-desktop.sh --status updaters debloat)
+	[[ $output == $'updaters\tkept: no GNOME Software\ndebloat\tclean' ]]
 	# A misspelt step changes nothing and names the steps there are.
 	if output=$(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh firefx 2>&1); then
 		return 1
 	fi
-	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop software gnome look debloat)' <<<"$output"
+	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop software gnome look updaters debloat)' <<<"$output"
 	pass 'desktop: step states, unknown step refused'
 }
 

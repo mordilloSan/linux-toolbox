@@ -62,13 +62,14 @@ step() {
 selected() { [[ " $components " == *" $1 "* ]]; }
 
 # The desktop items, in the order they run: apps before the dock pins them, Firefox before the Ubuntu cleanup.
-desktop_keys=(upgrade firefox vscode claude-desktop software gnome look debloat)
+desktop_keys=(upgrade firefox vscode claude-desktop software gnome look updaters debloat)
 desktop_labels=('System upgrade: apt upgrade and autoremove' 'Firefox .deb from Mozilla, auto-updated'
 	'VS Code .deb from Microsoft, auto-updated' 'Claude Desktop' 'GNOME Software: apps from apt and Flathub'
 	'GNOME upstream: session, dock, AppIndicator'
-	'GNOME look: Adwaita, Yaru icons, dock pins' 'Desktop cleanup: telemetry, crash reports, Help')
+	'GNOME look: Adwaita, Yaru icons, dock pins' 'Updater cleanup: Software Updater, notices'
+	'Desktop cleanup: telemetry, crash reports, Help')
 desktop_titles=('System upgrade' Firefox 'VS Code' 'Claude Desktop' 'GNOME Software' 'Upstream GNOME Shell' 'GNOME look'
-	'Desktop cleanup')
+	'Updater cleanup' 'Desktop cleanup')
 desktop_script=
 
 # Set environment to server or desktop. LINUX_TOOLBOX_ENVIRONMENT answers without asking. With no terminal,
@@ -274,7 +275,7 @@ choose_components() {
 	for i in "${!keys[@]}"; do
 		printf -v 'menu_rows[i]' '%-47s %s%s%s' "${labels[i]}" "$GREY" "${states[i]}" "$RESET"
 		case ${keys[i]} in
-		gnome | debloat | cleanup) menu_picked[i]=$removals ;;
+		gnome | updaters | debloat | cleanup) menu_picked[i]=$removals ;;
 		*) menu_picked[i]=1 ;;
 		esac
 	done
