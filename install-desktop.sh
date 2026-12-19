@@ -7,12 +7,13 @@
 #                   unattended-upgrades; copies the Snap profile
 #   vscode          VS Code .deb from Microsoft, updated by unattended-upgrades, with the Claude Code extension
 #   claude-desktop  Claude Desktop from Anthropic's apt repository
-#   software        GNOME Software, the app store, with its plugin for apt packages
+#   software        GNOME Software, the app store, with its plugins for apt packages and Flatpak, and Flathub
 #   gnome           Dash to Dock and AppIndicator from extensions.gnome.org, Extension Manager, and the GNOME
 #                   session in place of the Ubuntu session and Ubuntu's extensions
 #   look            Adwaita in every app (following light/dark), Yaru icons, orange accent, Ubuntu wallpaper,
 #                   minimize/maximize buttons, and Firefox, Claude and VS Code pinned to the dock
-#   debloat         Remove telemetry, crash reporters, server and VM packages, and the Help app
+#   debloat         Remove telemetry, crash reporters, server and VM packages, the Help app, and Ubuntu's
+#                   updaters where GNOME Software shows the updates
 #   --status        print one "step<TAB>state" line per step; changes nothing
 # Runs as your regular user, since GNOME settings belong to the user; it uses sudo for system changes.
 set -euo pipefail
@@ -47,6 +48,9 @@ telemetry_packages=(
 )
 # whoopsie-preferences and libinsights1 stay: GNOME Settings depends on them, and they send nothing on their own.
 unused_apps=(yelp gnome-user-docs ubuntu-docs) # the Help app and the manuals it opens
+# Ubuntu's Software Updater, its notices and its release-upgrade window: GNOME Software shows the updates instead.
+# The command-line do-release-upgrade stays, in ubuntu-release-upgrader-core.
+ubuntu_updaters=(update-manager update-notifier ubuntu-release-upgrader-gtk)
 yaru_packages=(yaru-theme-gtk yaru-theme-sound)
 gnome_extensions=(dash-to-dock@micxgx.gmail.com appindicatorsupport@rgcjonas.gmail.com)
 snap_profile=$HOME/snap/firefox/common/.mozilla/firefox
@@ -286,8 +290,23 @@ state_claude_desktop() {
 	deb_version claude-desktop
 }
 
+# Flathub is a system-wide Flatpak remote. Not a pipe: grep -q stops reading early, which pipefail would count.
+have_flathub() {
+	grep -qx flathub < <(flatpak remotes --system --columns=name 2>/dev/null)
+}
+
 state_software() {
-	deb_version gnome-software
+	local version
+	version=$(deb_version gnome-software)
+	if [[ $version == 'not installed' ]]; then
+		echo "$version"
+	elif ! pkg_installed gnome-software-plugin-flatpak; then
+		echo "$version, no Flatpak plugin"
+	elif ! have_flathub; then
+		echo "$version, no Flathub"
+	else
+		echo "$version"
+	fi
 }
 
 state_gnome() {
@@ -324,9 +343,10 @@ state_look() {
 }
 
 state_debloat() {
-	local count
+	local count packages=("${telemetry_packages[@]}" "${unused_apps[@]}" spice-vdagent)
+	! pkg_installed gnome-software || packages+=("${ubuntu_updaters[@]}")
 	# One dpkg-query for every package; it prints nothing for those it has never heard of.
-	count=$(dpkg-query -W -f='${Status}\n' "${telemetry_packages[@]}" "${unused_apps[@]}" spice-vdagent 2>/dev/null |
+	count=$(dpkg-query -W -f='${Status}\n' "${packages[@]}" 2>/dev/null |
 		grep -cx 'install ok installed' || true)
 	if ((count)); then echo "$count packages to remove"; else echo clean; fi
 }
@@ -448,10 +468,16 @@ step_claude_desktop() {
 }
 
 # GNOME Software from the distribution: on Ubuntu it takes the place of the App Center, a Snap that the Ubuntu
-# cleanup removes. Its Recommends bring the plugin that lists and updates apt packages.
+# cleanup removes. Its Recommends bring the plugin that lists and updates apt packages; the Flatpak plugin adds
+# Flatpak apps, from Flathub, set up for every user.
 step_software() {
-	apt_install gnome-software
-	ok "GNOME Software $(deb_version gnome-software)"
+	apt_install gnome-software gnome-software-plugin-flatpak
+	if ! have_flathub; then
+		info "Adding Flathub..."
+		sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+		ok "Flathub added"
+	fi
+	ok "GNOME Software $(deb_version gnome-software) with Flatpak and Flathub"
 }
 
 # Ubuntu's additions to GNOME Shell give way to GNOME's own: Dash to Dock and AppIndicator from
@@ -630,6 +656,12 @@ step_debloat() {
 
 	purge_and_block linux-toolbox-no-unused-apps.pref "${unused_apps[@]}"
 	unpin_from_dock org.gnome.Yelp.desktop
+	# Without GNOME Software, Ubuntu's updaters are the only window that shows updates, so they stay.
+	if pkg_installed gnome-software; then
+		purge_and_block linux-toolbox-no-ubuntu-updaters.pref "${ubuntu_updaters[@]}"
+	else
+		notice "GNOME Software is not installed, so Ubuntu's Software Updater stays"
+	fi
 
 	apt_get autoremove --purge -y
 	apt_get autoclean
