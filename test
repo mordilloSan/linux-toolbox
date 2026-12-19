@@ -744,7 +744,7 @@ EOF
 	if grep -Fqv -- '--global' "$root/npx.log"; then
 		return 1
 	fi
-	if grep -Fv context-handoff "$root/npx.log" | grep -Fqv -- '--agent codex claude-code'; then
+	if grep -Fqv -- '--agent codex claude-code' < <(grep -Fv context-handoff "$root/npx.log"); then
 		return 1
 	fi
 	grep -Eq -- 'context-handoff#[0-9a-f]{40} --global --agent codex --skill' "$root/npx.log"
@@ -835,7 +835,7 @@ EOF
 	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash install-ai-tools.sh claude)
 	grep -Fq 'Claude Code 1.2.3 installed' <<<"$output"
-	if cat - "$root/agents.log" "$root/npx.log" <<<"$output" | grep -Eiq 'codex|context-handoff'; then
+	if grep -Eiq 'codex|context-handoff' - "$root/agents.log" "$root/npx.log" <<<"$output"; then
 		return 1
 	fi
 	if grep -Fqv -- '--agent claude-code' "$root/npx.log"; then

@@ -9,7 +9,7 @@ require_user
 require_commands gh make
 
 # install --force reports an upgrade of an installed extension without moving its checkout, so upgrade it instead.
-if gh extension list 2>/dev/null | grep -Fq 'mordilloSan/gh-release-flow'; then
+if [[ $(gh extension list 2>/dev/null) == *mordilloSan/gh-release-flow* ]]; then
 	extension_command=(upgrade release-flow)
 else
 	extension_command=(install mordilloSan/gh-release-flow)

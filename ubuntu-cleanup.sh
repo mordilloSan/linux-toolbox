@@ -71,7 +71,7 @@ done
 # so purging them drops the metapackage. Keep its other dependencies
 # out of reach of a later `apt autoremove`.
 for meta in ubuntu-server ubuntu-server-minimal ubuntu-wsl; do
-	if dpkg-query -W -f='${Status}' "$meta" 2>/dev/null | grep -q 'ok installed'; then
+	if [[ $(dpkg-query -W -f='${Status}' "$meta" 2>/dev/null) == *'ok installed'* ]]; then
 		apt-cache depends --no-recommends --no-suggests "$meta" |
 			awk '/^ *[|]?Depends:/ && $2 !~ /^</ {print $2}' |
 			xargs -r apt-mark manual >/dev/null

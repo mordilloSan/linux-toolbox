@@ -534,7 +534,7 @@ if selected cleanup; then
 	load_script ubuntu-cleanup.sh | sudo bash
 	ok "Ubuntu cleanup complete"
 	# A gh Snap pointed Git's GitHub sign-in into /snap, which the cleanup just removed.
-	if git config --global --get-regexp '^credential\..*helper$' 2>/dev/null | grep -q '!/snap/' &&
+	if [[ $(git config --global --get-regexp '^credential\..*helper$' 2>/dev/null) == *'!/snap/'* ]] &&
 		command -v gh >/dev/null; then
 		gh auth setup-git --hostname github.com </dev/null ||
 			notice "Run gh auth setup-git to repair Git's GitHub sign-in."
