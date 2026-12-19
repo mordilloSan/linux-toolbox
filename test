@@ -142,14 +142,19 @@ test_desktop_status() {
 	local root="$test_dir/desktop" output
 	mkdir -p "$root/bin" "$root/home"
 	# The packages in MOCK_INSTALLED are installed, each at version 1:1.2.3-4ubuntu1.
+	# Like dpkg-query -W, it takes several packages and prints a line for each it knows.
 	cat >"$root/bin/dpkg-query" <<'EOF'
 #!/usr/bin/env bash
-package=${!#}
-[[ " $MOCK_INSTALLED " == *" $package "* ]] || exit 1
-case $* in
-*Status*) printf 'install ok installed' ;;
-*Version*) printf '1:1.2.3-4ubuntu1' ;;
-esac
+found=1
+for package; do
+	[[ $package != -* && " $MOCK_INSTALLED " == *" $package "* ]] || continue
+	found=0
+	case $* in
+	*Status*) echo 'install ok installed' ;;
+	*Version*) echo '1:1.2.3-4ubuntu1' ;;
+	esac
+done
+exit "$found"
 EOF
 	cat >"$root/bin/apt-get" <<'EOF'
 #!/usr/bin/env bash

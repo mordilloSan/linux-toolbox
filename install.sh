@@ -171,16 +171,18 @@ version_state() {
 
 # Set the caller's git_state to the Git identity and GitHub sign-in, and git_ready=1 when both are set.
 read_git_state() {
-	local name email status account signed_in=0
+	local name email account signed_in=0
 	command -v git >/dev/null || {
 		git_state='git not installed'
 		return
 	}
 	name=$(git config --global --get user.name || true)
 	email=$(git config --global --get user.email || true)
-	if command -v gh >/dev/null && status=$(gh auth status --hostname github.com 2>&1 </dev/null); then
+	# From gh's own files, without asking GitHub (gh auth status does, which takes about half a second). A token
+	# GitHub has since revoked still reads as signed in here; the Git step finds that out.
+	if command -v gh >/dev/null && gh auth token --hostname github.com >/dev/null 2>&1 </dev/null; then
 		signed_in=1
-		account=$(sed -n 's/.*account \([^ ]*\).*/\1/p' <<<"$status" | head -n 1)
+		account=$(gh config get --host github.com user 2>/dev/null </dev/null || true)
 	fi
 	if [[ -n $name && -n $email ]]; then git_state=$name; else git_state='no identity'; fi
 	if ((! signed_in)); then
@@ -195,40 +197,72 @@ read_git_state() {
 
 # Show every component with its detected state, then read the selection.
 choose_components() {
-	local keys labels states i agent release='' ai_state='no agent installed' ai_agents=() git_state='' git_ready=0 interactive=1
+	local keys labels states i agent ai_agents=() git_state='' git_ready=0 interactive=1 state_dir
 	keys=(packages go node shell prompt release claude codex aisetup git)
 	labels=('System packages: git, gh, make, tar' Go 'Node.js LTS through nvm'
 		'Shell tools: jq, ShellCheck, rg, shfmt' 'Prompt: Starship and history in bash' 'GitHub release flow'
 		'Claude Code' 'Codex CLI'
 		'AI setup: skills, plugins, guidance, guardrails' 'Git identity and GitHub sign-in')
-	# 'gh extension list' needs a login; the extension's own help does not.
-	if command -v gh >/dev/null && gh release-flow --help >/dev/null 2>&1 </dev/null; then
-		release=installed
-	fi
-	# The AI script knows what its setup installs, so it reports whether an installed agent has it all.
+	step "Checking what is installed"
+	# The scripts that report states are loaded first, one after the other, so a piped install downloads them in a
+	# fixed order. Every check then runs at once, each into its own file, and the menu waits for the slowest.
 	for agent in claude codex; do
 		! agent_present "$agent" || ai_agents+=("$agent")
 	done
 	if ((${#ai_agents[@]})); then
 		ai_tools_script=$(load_script install-ai-tools.sh 2>/dev/null) || ai_tools_script=
-		ai_state=$(bash -c "$ai_tools_script" -- --status "${ai_agents[@]}" 2>/dev/null </dev/null) || ai_state=
-		[[ -n $ai_tools_script && -n $ai_state ]] || ai_state=unknown
 	fi
-	read_git_state
+	[[ $environment != desktop ]] || desktop_script=$(load_script install-desktop.sh 2>/dev/null) || desktop_script=
+	state_dir=$(mktemp -d)
+	in_background() {
+		local name=$1
+		shift
+		"$@" >"$state_dir/$name" 2>/dev/null </dev/null &
+	}
+	# 'gh extension list' needs a login; the extension's own help does not.
+	release_state() {
+		if command -v gh >/dev/null && gh release-flow --help >/dev/null 2>&1; then echo installed; else echo 'not installed'; fi
+	}
+	# The AI script knows what its setup installs, so it reports whether an installed agent has it all.
+	ai_status() {
+		local state=''
+		((${#ai_agents[@]})) || {
+			echo 'no agent installed'
+			return
+		}
+		if [[ -n $ai_tools_script ]]; then
+			state=$(bash -c "$ai_tools_script" -- --status "${ai_agents[@]}") || state=
+		fi
+		echo "${state:-unknown}"
+	}
+	# The menu needs git_ready too, which goes to a file of its own.
+	git_status() {
+		read_git_state
+		echo "$git_state"
+		echo "$git_ready" >"$state_dir/git_ready"
+	}
 	# GOTOOLCHAIN=local: show the installed Go, not a toolchain that a project in this folder asks for.
 	# The agents print their name around the version; the label already says it.
-	states=(
-		"$(installed_state git gh make tar)"
-		"$(GOTOOLCHAIN=local version_state go env GOVERSION)"
-		"$(version_state node --version)"
-		"$(installed_state jq shellcheck shfmt rg actionlint)"
-		"$(installed_state starship)"
-		"${release:-not installed}"
-		"$(version_state claude --version | sed 's/ (Claude Code)$//')"
-		"$(version_state codex --version | sed 's/^codex-cli //')"
-		"$ai_state"
-		"$git_state"
-	)
+	go_version() { GOTOOLCHAIN=local version_state go env GOVERSION; }
+	claude_version() { version_state claude --version | sed 's/ (Claude Code)$//'; }
+	codex_version() { version_state codex --version | sed 's/^codex-cli //'; }
+	in_background packages installed_state git gh make tar
+	in_background go go_version
+	in_background node version_state node --version
+	in_background shell installed_state jq shellcheck shfmt rg actionlint
+	in_background prompt installed_state starship
+	in_background release release_state
+	in_background claude claude_version
+	in_background codex codex_version
+	in_background aisetup ai_status
+	in_background git git_status
+	[[ -z $desktop_script ]] || in_background desktop bash -c "$desktop_script" -- --status
+	wait
+	git_ready=$(<"$state_dir/git_ready")
+	states=()
+	for i in "${!keys[@]}"; do
+		states+=("$(<"$state_dir/${keys[i]}")")
+	done
 	if [[ $environment == desktop ]]; then
 		# The desktop script knows what each of its steps changes, so it reports their states in one call.
 		local -A desktop_state=()
@@ -241,10 +275,9 @@ choose_components() {
 			kept_states+=("${states[i]}")
 		done
 		keys=("${kept_keys[@]}") labels=("${kept_labels[@]}") states=("${kept_states[@]}")
-		desktop_script=$(load_script install-desktop.sh 2>/dev/null) || desktop_script=
 		while IFS=$'\t' read -r name state; do
 			desktop_state[$name]=$state
-		done < <([[ -z $desktop_script ]] || bash -c "$desktop_script" -- --status 2>/dev/null </dev/null || true)
+		done < <(cat -- "$state_dir/desktop" 2>/dev/null || true)
 		keys+=("${desktop_keys[@]}")
 		labels+=("${desktop_labels[@]}")
 		for name in "${desktop_keys[@]}"; do
@@ -256,6 +289,7 @@ choose_components() {
 		labels+=('Ubuntu cleanup: remove Snaps and all Snap data')
 		if command -v snap >/dev/null; then states+=('Snap present'); else states+=('Snap not present'); fi
 	fi
+	rm -rf -- "$state_dir"
 	local picked=()
 	# Items that remove parts of the system start unchecked.
 	for i in "${!keys[@]}"; do

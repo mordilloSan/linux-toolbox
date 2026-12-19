@@ -309,16 +309,24 @@ state_look() {
 }
 
 state_debloat() {
-	local count=0 package
-	for package in "${telemetry_packages[@]}" "${unused_apps[@]}" spice-vdagent; do
-		! pkg_installed "$package" || ((++count))
-	done
+	local count
+	# One dpkg-query for every package; it prints nothing for those it has never heard of.
+	count=$(dpkg-query -W -f='${Status}\n' "${telemetry_packages[@]}" "${unused_apps[@]}" spice-vdagent 2>/dev/null |
+		grep -cx 'install ok installed' || true)
 	if ((count)); then echo "$count packages to remove"; else echo clean; fi
 }
 
+# Every state at once, each into its own file, then printed in step order: the upgrade simulation alone takes
+# most of a second.
 if ((status)); then
+	status_dir=$(mktemp -d)
+	trap 'rm -rf -- "$status_dir"' EXIT
 	for step; do
-		printf '%s\t%s\n' "$step" "$("state_${step//-/_}")"
+		"state_${step//-/_}" >"$status_dir/$step" 2>/dev/null </dev/null &
+	done
+	wait
+	for step; do
+		printf '%s\t%s\n' "$step" "$(<"$status_dir/$step")"
 	done
 	exit 0
 fi
