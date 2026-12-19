@@ -1,37 +1,13 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Install the latest Node.js LTS with a user-local nvm.
 set -euo pipefail
 
-if [[ $EUID -eq 0 ]]; then
-	echo "Run as your regular user, not with sudo." >&2
-	exit 1
-fi
-
-for command in awk curl grep sed tar; do
-	command -v "$command" >/dev/null || {
-		echo "$command is required. Run the complete installer first." >&2
-		exit 1
-	}
-done
-
-# Ask on the terminal. No terminal or LINUX_TOOLBOX_NONINTERACTIVE=1 answers No.
-confirm() {
-	local answer
-	[[ ${LINUX_TOOLBOX_NONINTERACTIVE:-0} != 1 ]] || return 1
-	{ exec 3<>/dev/tty; } 2>/dev/null || return 1
-	printf '\n \033[33m[?]\033[0m %s [y/N] ' "$1" >&3
-	IFS= read -r answer <&3 || answer=
-	exec 3>&-
-	[[ $answer == [yY] ]]
-}
-
-notice() {
-	printf ' \033[90m[\033[33mNOTICE\033[90m]\033[0m %s\n' "$1"
-}
-
-ok() {
-	printf ' \033[90m[\033[38;5;154m  OK  \033[90m]\033[0m %s\n' "$1"
-}
+# install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
+# shellcheck source=common/lib.sh
+declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/lib.sh" 2>/dev/null ||
+	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
+require_user
+require_commands awk curl grep sed tar
 
 export NVM_DIR=${NVM_DIR:-$HOME/.nvm}
 existing=$(command -v node || true)
@@ -45,20 +21,16 @@ if [[ -n $existing && $(readlink -f "$existing") != "$(readlink -m "$NVM_DIR")"/
 fi
 # nvm refuses to run when ~/.npmrc sets prefix or globalconfig.
 if grep -Eqs '^[[:space:]]*(prefix|globalconfig)[[:space:]]*=' "$HOME/.npmrc"; then
-	echo "$HOME/.npmrc sets prefix or globalconfig, which nvm cannot use. Remove that line, then run the installer again." >&2
-	exit 1
+	fail "$HOME/.npmrc sets prefix or globalconfig, which nvm cannot use. Remove that line, then run the installer again."
 fi
 if [[ ! -s $NVM_DIR/nvm.sh ]]; then
-	nvm_version=$(curl -fsSL --speed-limit 1 --speed-time 60 -o /dev/null -w '%{url_effective}' https://latest.nvm.sh)
+	nvm_version=$(fetch_url -o /dev/null -w '%{url_effective}' https://latest.nvm.sh)
 	nvm_version=${nvm_version##*/}
-	[[ $nvm_version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-		echo "Invalid nvm version: $nvm_version" >&2
-		exit 1
-	}
+	[[ $nvm_version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Invalid nvm version: $nvm_version"
 	# nvm's installer rejects a missing NVM_DIR unless it is nvm's own default, which XDG_CONFIG_HOME changes.
 	mkdir -p "$NVM_DIR"
 	# PROFILE=/dev/null: no lines that load nvm at every shell start; the shell setup step loads it on first use.
-	curl -fsSL --speed-limit 1 --speed-time 60 "https://raw.githubusercontent.com/nvm-sh/nvm/$nvm_version/install.sh" |
+	fetch_url "https://raw.githubusercontent.com/nvm-sh/nvm/$nvm_version/install.sh" |
 		PROFILE=/dev/null METHOD=script bash >/dev/null
 fi
 

@@ -14,46 +14,69 @@ trap 'rm -rf "$test_dir"' EXIT
 # Most checks are bare commands that stop the run under set -e, so say which one failed.
 trap 'printf " %s %s, line %s: %s\n" "$fail_tag" "${FUNCNAME[0]:-main}" "$LINENO" "$BASH_COMMAND" >&2' ERR
 # Keep the developer's own settings out of the checks. Under make test, the make variables would
-# turn the tests' own make runs into sub-makes that print "Entering directory".
-unset SHELLCHECK_OPTS CLAUDE_CONFIG_DIR CODEX_HOME XDG_STATE_HOME MAKELEVEL MAKEFLAGS MFLAGS ZDOTDIR GOBIN GOPATH \
+# turn the tests' own make runs into sub-makes that print "Entering directory". A graphical session
+# would make the installer suggest the desktop environment.
+unset SHELLCHECK_OPTS XDG_CURRENT_DESKTOP CLAUDE_CONFIG_DIR CODEX_HOME XDG_STATE_HOME MAKELEVEL MAKEFLAGS MFLAGS ZDOTDIR GOBIN GOPATH \
 	"${!LINUX_TOOLBOX_@}"
 : >"$test_dir/.shellcheckrc"
+# Every script reads this in place of the machine's /etc/os-release, so the checks give the same result on any
+# distribution. The fake apt-get and dpkg of each test stand for its package manager.
+printf '%s\n' 'ID=ubuntu' 'PRETTY_NAME="Ubuntu 26.10"' >"$test_dir/os-release"
+export LINUX_TOOLBOX_OS_RELEASE="$test_dir/os-release"
 
 pass() {
 	printf ' %s %s\n' "$ok_tag" "$1"
 }
 
 test_installer_orchestration() {
-	local root="$test_dir/orchestration" output script
-	mkdir -p "$root/bin" "$root/home" "$root/local"
+	local root="$test_dir/orchestration" output script run
+	mkdir -p "$root/bin" "$root/home/.local/bin" "$root/checkout/common" "$root/checkout/desktop" "$root/checkout/server"
 	cat >"$root/bin/mock" <<'EOF'
 #!/usr/bin/env bash
 case ${0##*/} in
-curl)
-	url=${!#}
-	printf '%s\n' "${url##*/}" >>"$MOCK_CURL_LOG"
-	[[ ${url##*/} != "${MOCK_CURL_FAIL:-}" ]] || exit 22
-	printf '%s\n' '#!/usr/bin/env bash' 'exit 0'
-	;;
-sudo) [[ ${1:-} == -v ]] || exec env -i PATH="$PATH" "$@" ;;
+# The installer downloads no part of the toolbox, so its own run calls neither.
+curl | wget) echo "$*" >>"$MOCK_DOWNLOADS" ;;
+# A cleared environment, like real sudo. MOCK_LOG is the test's own, for the stubs that run as root.
+sudo) [[ ${1:-} == -v ]] || exec env -i PATH="$PATH" MOCK_LOG="$MOCK_LOG" "$@" ;;
 go) [[ " $* " != *" ${MOCK_GO_FAIL:-none}@latest "* ]] || exit 1 ;;
 esac
 EOF
 	chmod +x "$root/bin/mock"
-	for command in curl sudo git gh jq make go node npm npx codex claude shellcheck shfmt rg actionlint zsh starship bwrap socat; do
+	for command in curl wget sudo git gh jq make go node npm npx codex claude shellcheck shfmt rg actionlint starship bwrap socat \
+		apt-get dpkg firefox code; do
 		ln -s mock "$root/bin/$command"
 	done
-	# The AI script comes first: the menu asks it for the setup state, and its two steps reuse that copy.
-	printf '%s\n' install-ai-tools.sh install-dependencies.sh install-go.sh install-node.sh \
-		install-shell-tools.sh install-zsh.sh install-release-flow.sh install-shell-env.sh shell-env.sh >"$root/expected"
+	# Every run starts in a folder with nothing of the toolbox in it, as a release's install.sh arrives.
+	run=(env -C "$root/home" "PATH=$root/bin:$PATH" "HOME=$root/home" "MOCK_DOWNLOADS=$root/downloads")
 
-	mkdir -p "$root/home/.local/bin"
-	output=$(MOCK_CURL_LOG="$root/remote" MOCK_GO_FAIL=github.com/josharian/impl PATH="$root/bin:$PATH" \
-		HOME="$root/home" LINUX_TOOLBOX_NONINTERACTIVE=1 bash <install.sh 2>&1)
+	# A checkout with the real install.sh and lib.sh, which the installer reads itself, and a stub for every
+	# other file. Each stub logs its name and the prompt mode it got.
+	cp install.sh bundle "$root/checkout/"
+	cp common/lib.sh "$root/checkout/common/"
+	for script in common/*.sh desktop/*.sh server/*.sh; do
+		[[ $script != common/lib.sh ]] || continue
+		# shellcheck disable=SC2016
+		printf '#!/usr/bin/env bash\necho "%s ${LINUX_TOOLBOX_NONINTERACTIVE:-unset}" >>"$MOCK_LOG"\n' "$script" \
+			>"$root/checkout/$script"
+	done
+	# A release's install.sh, made from that checkout: the same stubs, inside it.
+	bash "$root/checkout/bundle" >"$root/install.sh"
+	# The scripts in the order they run. The AI script runs three times: first for the menu's state, then for
+	# the agents and for their setup. The shell setup runs last; shell-env.sh is the text it writes, not a
+	# script that runs.
+	printf 'common/%s 1\n' install-ai-tools.sh install-dependencies.sh install-go.sh install-node.sh \
+		install-shell-tools.sh install-prompt.sh install-release-flow.sh install-ai-tools.sh install-ai-tools.sh \
+		install-shell-env.sh >"$root/expected"
+
+	output=$("${run[@]}" MOCK_LOG="$root/piped" MOCK_GO_FAIL=github.com/josharian/impl \
+		LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh" 2>&1)
 	grep -Fq 'Setup complete' <<<"$output"
+	# The preflight reports the processor and the distribution, each on its own line.
+	grep -Eq ' [a-z0-9_]+ is supported$' <<<"$output"
+	grep -Eq ' Ubuntu 26\.10 \(apt\) is supported$' <<<"$output"
 	# Without a terminal the Git item starts unchecked, since its setup asks questions.
 	grep -Eq '\[ \] 10\) Git identity and GitHub sign-in .*no identity, signed in to GitHub' <<<"$output"
-	# The downloaded stub prints no setup state, so the AI setup item shows it as unknown.
+	# The stub prints no setup state, so the AI setup item shows it as unknown.
 	grep -Eq '\[x\]  9\) AI setup: skills, plugins, guidance, guardrails .*unknown' <<<"$output"
 	grep -Fq 'AI skills, plugins, guidance and guardrails set up' <<<"$output"
 	grep -Fq 'Git and GitHub setup skipped' <<<"$output"
@@ -63,46 +86,472 @@ EOF
 	done
 	[[ $output != *' impl installed'* ]]
 	grep -Fq 'Could not install impl; run: go install github.com/josharian/impl@latest' <<<"$output"
-	diff -u "$root/expected" "$root/remote"
+	# Every step got the prompt mode, the root ones too: the fake sudo clears the environment like real sudo.
+	diff -u "$root/expected" "$root/piped"
 
-	# On a terminal, Enter accepts the menu as shown. With no Git identity the Git item starts
-	# checked and runs both Git steps.
-	output=$(printf '\n' | MOCK_CURL_LOG="$root/interactive" PATH="$root/bin:$PATH" HOME="$root/home" \
-		timeout 20 script -qfec 'bash <install.sh' /dev/null)
-	grep -Fq '10) Git identity and GitHub sign-in' <<<"$output"
+	# On a terminal, Enter takes the suggested environment (server, with no graphical session) and then a full
+	# install: the items as listed, with no list to tick. With no Git identity the Git item starts checked and
+	# runs both Git steps.
+	output=$(printf '\n\n' | "${run[@]}" MOCK_LOG="$root/interactive" \
+		timeout 20 script -qfec "bash <'$root/install.sh'" /dev/null)
+	grep -Fq 'Server install' <<<"$output"
+	grep -Eq '\[x\] 10\) Git identity and GitHub sign-in' <<<"$output"
+	[[ $output != *'Space or number toggles'* ]]
+	grep -Fq 'Environment: server' <<<"$output"
 	grep -Fq 'Git identity configured' <<<"$output"
 	grep -Fq 'GitHub authentication configured' <<<"$output"
-	diff -u <(cat "$root/expected" && echo setup-git.sh) "$root/interactive"
+	diff -u <(cut -d' ' -f1 "$root/expected" && printf 'common/setup-git.sh\n%.0s' 1 2) <(cut -d' ' -f1 "$root/interactive")
 
-	# A failed download stops the run with a FAILED line, before any later step.
-	if output=$(MOCK_CURL_FAIL=install-node.sh MOCK_CURL_LOG="$root/failed" PATH="$root/bin:$PATH" \
-		HOME="$root/home" LINUX_TOOLBOX_NONINTERACTIVE=1 bash <install.sh 2>&1); then
+	# A partial install (2, then Enter) shows the list to tick: Space unticks the first item, the system packages.
+	output=$(printf '\n2\n \n' | "${run[@]}" MOCK_LOG="$root/partial" \
+		timeout 20 script -qfec "bash <'$root/install.sh'" /dev/null)
+	grep -Fq 'Space or number toggles' <<<"$output"
+	[[ $output != *'System dependencies installed'* ]]
+	grep -Fq 'Shell tools installed' <<<"$output"
+	diff -u <(cut -d' ' -f1 "$root/expected" | grep -vx common/install-dependencies.sh &&
+		printf 'common/setup-git.sh\n%.0s' 1 2) <(cut -d' ' -f1 "$root/partial")
+
+	# A checkout's install.sh runs the files beside it.
+	"${run[@]}" MOCK_LOG="$root/local" LINUX_TOOLBOX_NONINTERACTIVE=1 bash "$root/checkout/install.sh" >/dev/null
+	diff -u "$root/expected" "$root/local"
+	# A release's install.sh runs the files inside it, whatever sits beside it.
+	mkdir -p "$root/saved/common"
+	cp "$root/install.sh" "$root/saved/"
+	echo 'exit 1' >"$root/saved/common/lib.sh"
+	"${run[@]}" MOCK_LOG="$root/inside" LINUX_TOOLBOX_NONINTERACTIVE=1 bash "$root/saved/install.sh" >/dev/null
+	diff -u "$root/expected" "$root/inside"
+	# A checkout's install.sh without its files, piped or saved alone, runs nothing and says where the installer is.
+	cp install.sh "$root/home/"
+	for script in 'bash <install.sh' 'bash install.sh'; do
+		if output=$("${run[@]}" MOCK_LOG="$root/alone" LINUX_TOOLBOX_NONINTERACTIVE=1 bash -c "$script" 2>&1); then
+			return 1
+		fi
+		[[ $output == *$'files beside it.\nTo install without a checkout, run: curl -fsSL https://setup.engmariz.com | bash' ]]
+	done
+	[[ ! -e $root/alone ]]
+	# A checkout that lacks a script stops with a FAILED line, before any later step.
+	rm "$root/checkout/common/install-node.sh"
+	if output=$("${run[@]}" MOCK_LOG="$root/lacking" LINUX_TOOLBOX_NONINTERACTIVE=1 \
+		bash "$root/checkout/install.sh" 2>&1); then
 		return 1
 	fi
-	grep -Fq 'Unable to download install-node.sh' <<<"$output"
-	[[ $(tail -n 1 "$root/failed") == install-node.sh ]]
+	grep -Fq 'Unable to read common/install-node.sh.' <<<"$output"
+	[[ $(tail -n 1 "$root/lacking") == 'common/install-go.sh 1' ]]
 
-	cp install.sh "$root/local/"
-	# Each stub logs the prompt mode it got; the fake sudo clears the environment like real sudo.
-	while read -r script; do
+	# The desktop adds its items after the server ones. The desktop script reports their states (the stub
+	# reports none) and runs each desktop step.
+	output=$("${run[@]}" MOCK_LOG="$root/desktop" LINUX_TOOLBOX_ENVIRONMENT=desktop \
+		LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh" 2>&1)
+	grep -Fq 'Environment: desktop' <<<"$output"
+	# No AI agents on a desktop: their items are left out, and AI setup is item 7.
+	[[ $output != *'Claude Code'* && $output != *'Codex CLI'* ]]
+	grep -Eq '\[x\]  7\) AI setup' <<<"$output"
+	grep -Eq '\[ \]  8\) Git identity and GitHub sign-in' <<<"$output"
+	grep -Eq '\[x\]  9\) System upgrade: apt upgrade and autoremove .*unknown' <<<"$output"
+	grep -Eq '\[x\] 10\) Firefox' <<<"$output"
+	# The items that remove parts of the system start unchecked.
+	grep -Eq '\[x\] 13\) LibreOffice' <<<"$output"
+	grep -Eq '\[ \] 15\) GNOME upstream' <<<"$output"
+	grep -Eq '\[x\] 16\) GNOME extensions' <<<"$output"
+	grep -Eq '\[ \] 18\) Updater cleanup' <<<"$output"
+	grep -Eq '\[ \] 19\) Desktop cleanup' <<<"$output"
+	[[ $output != *'AI tools installed'* ]]
+	# The upgrade is the first step; the GNOME look runs after the apps it pins to the dock.
+	grep -Fq '1/15 System upgrade' <<<"$output"
+	grep -Fq 'VS Code done' <<<"$output"
+	[[ $(grep -o 'Claude Desktop done\|GNOME look done' <<<"$output" | tr '\n' ' ') == 'Claude Desktop done GNOME look done ' ]]
+	[[ $output != *'Upstream GNOME Shell done'* ]]
+	# The menu asks the AI script and the desktop script for their states at once, so those two come in either
+	# order. Then the upgrade, the server steps, the seven other desktop steps, and the AI setup alone.
+	diff -u <(printf '%s 1\n' common/install-ai-tools.sh desktop/install-desktop.sh) <(head -n 2 "$root/desktop" | sort)
+	diff -u <(echo 'desktop/install-desktop.sh 1' && sed -n 2,7p "$root/expected" &&
+		printf 'desktop/install-desktop.sh 1\n%.0s' {1..7} &&
+		printf 'common/%s 1\n' install-ai-tools.sh install-shell-env.sh) <(tail -n +3 "$root/desktop")
+
+	# On a terminal the desktop question starts on Partial. A full desktop install (1, then Enter) is every item:
+	# the ones that remove parts of the system run too, the Ubuntu cleanup last.
+	output=$(printf '1\n' | "${run[@]}" MOCK_LOG="$root/desktop-full" LINUX_TOOLBOX_ENVIRONMENT=desktop \
+		timeout 20 script -qfec "bash <'$root/install.sh'" /dev/null)
+	grep -Fq 'Desktop install' <<<"$output"
+	[[ $output != *'Space or number toggles'* ]]
+	grep -Eq '\[x\] 15\) GNOME upstream' <<<"$output"
+	grep -Eq '\[x\] 18\) Updater cleanup' <<<"$output"
+	grep -Eq '\[x\] 19\) Desktop cleanup' <<<"$output"
+	grep -Eq '\[x\] 20\) Ubuntu cleanup' <<<"$output"
+	grep -Fq 'Upstream GNOME Shell done' <<<"$output"
+	grep -Fq 'Desktop cleanup done' <<<"$output"
+	grep -Fq 'Ubuntu cleanup complete' <<<"$output"
+	grep -q '^server/ubuntu-cleanup.sh ' "$root/desktop-full"
+	# Enter alone takes Partial, whose list starts with those items unchecked.
+	output=$(printf '\n\n' | "${run[@]}" MOCK_LOG="$root/desktop-partial" LINUX_TOOLBOX_ENVIRONMENT=desktop \
+		timeout 20 script -qfec "bash <'$root/install.sh'" /dev/null)
+	grep -Fq 'Space or number toggles' <<<"$output"
+	[[ $output != *'Upstream GNOME Shell done'* && $output != *'Ubuntu cleanup complete'* ]]
+	[[ $(grep -c ubuntu-cleanup.sh "$root/desktop-partial" || true) == 0 ]]
+
+	# A misspelt environment stops before any step.
+	if output=$("${run[@]}" MOCK_LOG="$root/stopped" LINUX_TOOLBOX_ENVIRONMENT=laptop \
+		LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh" 2>&1); then
+		return 1
+	fi
+	grep -Fq "LINUX_TOOLBOX_ENVIRONMENT is 'laptop'; use server or desktop." <<<"$output"
+
+	# A distribution with neither apt nor dnf stops in the preflight.
+	printf '%s\n' 'ID=arch' 'PRETTY_NAME="Arch Linux"' >"$root/arch-release"
+	if output=$("${run[@]}" MOCK_LOG="$root/stopped" LINUX_TOOLBOX_OS_RELEASE="$root/arch-release" \
+		LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh" 2>&1); then
+		return 1
+	fi
+	grep -Fq 'Unsupported distribution: Arch Linux.' <<<"$output"
+	grep -Fq 'open an issue at https://github.com/mordilloSan/linux-toolbox/issues' <<<"$output"
+	[[ $output != *'Components to install'* ]]
+
+	# --help prints the usage and any other option is refused.
+	output=$("${run[@]}" MOCK_LOG="$root/stopped" bash -s -- --help <"$root/install.sh")
+	grep -Fq 'Usage: bash install.sh' <<<"$output"
+	if output=$("${run[@]}" MOCK_LOG="$root/stopped" bash -s -- --yes <"$root/install.sh" 2>&1); then
+		return 1
+	fi
+	grep -Fq 'Unknown option: --yes' <<<"$output"
+	# A download cut off part-way runs nothing: inside main, inside one of the files that follow it, or just
+	# before the last line, which calls main.
+	# shellcheck disable=SC2016
+	for script in '/banner "Setup complete"/,$d' '/^require_commands() {$/,$d'; do
+		if sed "$script" "$root/install.sh" | "${run[@]}" MOCK_LOG="$root/stopped" bash 2>/dev/null; then
+			return 1
+		fi
+	done
+	output=$(sed '$d' "$root/install.sh" | "${run[@]}" MOCK_LOG="$root/stopped" bash 2>&1)
+	# None of these runs got as far as a script, and no run above downloaded anything.
+	[[ -z $output && ! -e $root/stopped && ! -e $root/downloads ]]
+	pass 'installer: release and checkout files, Go tools and Git setup selection, server or desktop, options, cut-off download'
+}
+
+test_bundle() {
+	local root="$test_dir/bundle" file output
+	mkdir -p "$root/empty" "$root/bad/common"
+	bash bundle >"$root/install.sh"
+	bash -n "$root/install.sh"
+	# The bundle holds every script, and every file install.sh asks for by name, byte for byte. Without its last
+	# line, which calls main, the bundle only defines its functions.
+	while read -r file; do
 		# shellcheck disable=SC2016
-		printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" %q "${LINUX_TOOLBOX_NONINTERACTIVE:-unset}" >> %q\n' \
-			"$script" "$root/local.log" >"$root/local/$script"
-	done <"$root/expected"
-	MOCK_CURL_LOG="$root/unexpected-curl" PATH="$root/bin:$PATH" HOME="$root/home" \
-		LINUX_TOOLBOX_NONINTERACTIVE=1 bash "$root/local/install.sh" >/dev/null
-	# The AI script runs three times: for the menu's state, for the agents and for their setup. The shell
-	# setup runs last; shell-env.sh is the text it writes, not a script that runs.
-	diff -u <(grep -vx -e install-shell-env.sh -e shell-env.sh "$root/expected" | sed 's/$/ 1/' &&
-		printf 'install-ai-tools.sh 1\n%.0s' 1 2 && echo 'install-shell-env.sh 1') "$root/local.log"
-	[[ ! -e $root/unexpected-curl ]]
+		bash -c 'source <(sed "\$d" "$1") && toolbox_file "$2"' -- "$root/install.sh" "$file" | cmp - "$file"
+	done < <({
+		printf '%s\n' common/*.sh desktop/*.sh server/*.sh
+		grep -oE '(load_script|toolbox_file) [a-z]+/[a-z.-]+' install.sh | cut -d' ' -f2
+	} | sort -u)
+	# From an empty folder it reads lib.sh from inside itself: the preflight's checks are lib.sh's.
+	printf '%s\n' 'ID=arch' 'PRETTY_NAME="Arch Linux"' >"$root/os-release"
+	if output=$(cd "$root/empty" && LINUX_TOOLBOX_OS_RELEASE="$root/os-release" LINUX_TOOLBOX_NONINTERACTIVE=1 \
+		bash <"$root/install.sh" 2>&1); then
+		return 1
+	fi
+	grep -Fq 'Unsupported distribution: Arch Linux.' <<<"$output"
+	# A file that would end early inside the bundle, or run into the line that ends it, is refused.
+	cp bundle install.sh "$root/bad/"
+	printf '%s\n' 'echo one' LINUX_TOOLBOX_END_OF_FILE 'echo two' >"$root/bad/common/lib.sh"
+	if output=$(bash "$root/bad/bundle" 2>&1 >/dev/null); then
+		return 1
+	fi
+	[[ $output == 'bundle: common/lib.sh has the line LINUX_TOOLBOX_END_OF_FILE, which ends a file in the bundle.' ]]
+	printf 'echo one' >"$root/bad/common/lib.sh"
+	if output=$(bash "$root/bad/bundle" 2>&1 >/dev/null); then
+		return 1
+	fi
+	[[ $output == 'bundle: common/lib.sh does not end with a newline.' ]]
+	pass 'bundle: every file inside, byte for byte, nothing read from outside, unsafe files refused'
+}
 
-	# A release copy (base_url pinned by release.yml) ignores same-named files next to it.
-	sed 's#^base_url=.*#base_url=https://example.invalid/releases/download/v9.9.9#' install.sh >"$root/local/install.sh"
-	MOCK_CURL_LOG="$root/pinned" PATH="$root/bin:$PATH" HOME="$root/home" \
-		LINUX_TOOLBOX_NONINTERACTIVE=1 bash "$root/local/install.sh" >/dev/null
-	diff -u "$root/expected" "$root/pinned"
-	pass 'installer: script sources, Go tools and Git setup selection'
+test_menu() {
+	local root="$test_dir/menu" output
+	mkdir -p "$root"
+	# A terminal of 10 lines has room for 4 of the 15 rows, between the lines that count the rows out of view.
+	cat >"$root/menu.sh" <<'EOF'
+set -euo pipefail
+source common/lib.sh
+stty rows 10
+menu_rows=() menu_picked=() menu_cursor=0
+for ((i = 1; i <= 15; i++)); do
+	menu_rows+=("Item $i") menu_picked+=(0)
+done
+open_terminal
+menu "$1" Title Hint
+exec 3>&-
+printf 'cursor %s, picked %s\n' "$menu_cursor" "${menu_picked[*]}"
+EOF
+	# Down four times scrolls one row and Space ticks row 5. Page Down goes to row 9. F5 (ESC [15~) types neither
+	# 1 nor 5. 0 ticks row 10, End goes to the last row and Up to the one before it.
+	output=$(printf '\033[B\033[B\033[B\033[B \033[6~\033[15~0\033[F\033[A\n' |
+		timeout 20 script -qfec "bash '$root/menu.sh' many" /dev/null)
+	grep -Fq '↓ 11 more' <<<"$output"
+	grep -Fq '↑ 1 more' <<<"$output"
+	grep -Fq '↑ 11 more' <<<"$output"
+	grep -Fq 'cursor 13, picked 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0' <<<"$output"
+	# One choice: a number moves to its row, Home and j move from there, and no row has a box to tick.
+	output=$(printf '7\033[Hjj \n' | timeout 20 script -qfec "bash '$root/menu.sh' one" /dev/null)
+	grep -Fq 'cursor 2, picked 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0' <<<"$output"
+	[[ $output != *'[ ]'* && $output != *'[x]'* ]]
+	pass 'Menu: scrolls on a short terminal, reads special keys, one choice or many'
+}
+
+test_download_helper() (
+	local log="$test_dir/fetch"
+	# shellcheck source=common/lib.sh
+	source common/lib.sh
+	# shellcheck disable=SC2317,SC2329
+	curl() { printf '%s\n' "$*" >>"$log"; }
+	# Saved to a file, a failed transfer is tried again. Printed, it is not: curl would print its start twice.
+	fetch_url https://example.test/file -o "$test_dir/file"
+	fetch_url https://example.test/text
+	diff -u "$log" <(printf -- "-fsSL --proto =https --tlsv1.2 --retry %s --speed-limit 1 --speed-time 60 %s\n" \
+		3 "https://example.test/file -o $test_dir/file" 0 https://example.test/text)
+	pass 'downloads: HTTPS only, retried when saved to a file'
+)
+
+test_lib_loading() {
+	local output repo=$PWD missing='lib.sh is missing. Run install.sh, or put lib.sh next to this script.'
+	# As the installer runs a script: lib.sh in front of it, piped into bash. The step is refused after the
+	# script has used lib.sh, and before it looks at the machine.
+	if output=$(cat common/lib.sh desktop/install-desktop.sh | bash -s -- firefx 2>&1); then
+		return 1
+	fi
+	[[ $output == 'Unknown step: firefx '* ]]
+	# On its own, from any folder, a script reads the lib.sh beside it: in the checkout's common folder, or in
+	# its own when the two were downloaded together.
+	if output=$(cd / && bash "$repo/common/install-go.sh" 2>&1); then
+		return 1
+	fi
+	[[ $output == *'Run as root, with sudo.' ]]
+	if output=$(cd / && bash "$repo/desktop/install-desktop.sh" firefx 2>&1); then
+		return 1
+	fi
+	[[ $output == 'Unknown step: firefx '* ]]
+	mkdir -p "$test_dir/downloaded"
+	cp common/lib.sh desktop/install-desktop.sh "$test_dir/downloaded/"
+	if output=$(cd / && bash "$test_dir/downloaded/install-desktop.sh" firefx 2>&1); then
+		return 1
+	fi
+	[[ $output == 'Unknown step: firefx '* ]]
+	# Without lib.sh, piped alone or saved alone, it stops with one line that says what is missing.
+	if output=$(bash <desktop/install-desktop.sh 2>&1); then
+		return 1
+	fi
+	[[ $output == "$missing" ]]
+	cp common/install-go.sh "$test_dir/alone.sh"
+	if output=$(bash "$test_dir/alone.sh" 2>&1); then
+		return 1
+	fi
+	[[ $output == "$missing" ]]
+	pass 'lib.sh: in front of a piped script, beside a script run alone, one line when missing'
+}
+
+test_desktop_firefox() {
+	local root="$test_dir/firefox" fs run output
+	fs="$root/fs"
+	mkdir -p "$root/bin" "$root/home" "$fs/etc/apt/sources.list.d"
+	# While MOCK_MOZILLA is set, apt has Firefox 150.0 and the language packs in MOCK_PACKS from Mozilla. Without
+	# it, as when the repository is out of reach, apt has only the distribution's installer for the Snap.
+	# apt-get records what it installs in MOCK_STATE, where dpkg-query reads it.
+	cat >"$root/bin/mock" <<'EOF'
+#!/usr/bin/env bash
+printf '%s %s\n' "${0##*/}" "$*" >>"$MOCK_LOG"
+last=${!#}
+case ${0##*/} in
+sudo) exec "$@" ;;
+curl) echo key >"$last" ;;
+gpg) echo 'fpr:::::::::35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3:' ;;
+dpkg-query)
+	version=$(awk -v package="$last" '$1 == package {print $2; exit}' "$MOCK_STATE" 2>/dev/null)
+	[[ -n $version ]] || exit 1
+	case $* in
+	*Status*) echo 'install ok installed' ;;
+	*Version*) echo "$version" ;;
+	esac
+	;;
+apt-cache)
+	# apt translates its output: this is a Portuguese system unless the caller asks for LC_ALL=C.
+	[[ ${LC_ALL:-} == C ]] && label=Candidate: || label=Candidato:
+	candidate=1:1snap1-0ubuntu11
+	[[ -z ${MOCK_MOZILLA:-} ]] || candidate=150.0~build1
+	case $1:$last in
+	policy:firefox) echo "  $label $candidate" ;;
+	policy:*)
+		# Mozilla's packs come from its repository; the others (LibreOffice's) from the distribution.
+		[[ " ${MOCK_PACKS:-} " == *" $last "* && (-n ${MOCK_MOZILLA:-} || $last != firefox-*) ]] || candidate='(none)'
+		echo "  $label $candidate"
+		;;
+	madison:firefox)
+		echo '   firefox | 1:1snap1-0ubuntu11 | http://archive.ubuntu.com/ubuntu stonking/main amd64 Packages'
+		[[ -z ${MOCK_MOZILLA:-} ]] ||
+			echo '   firefox | 150.0~build1 | https://packages.mozilla.org/apt mozilla/main amd64 Packages'
+		;;
+	esac
+	;;
+apt-get)
+	[[ " $* " == *' install '* ]] || exit 0
+	for package; do
+		case $package in
+		firefox*) echo "$package 150.0~build1" ;;
+		libreoffice-*) printf '%s 4:26.8.2.2-0ubuntu1\n' "$package" libreoffice-core ;;
+		gnome-software*) echo "$package 50.3-1" ;;
+		esac >>"$MOCK_STATE"
+	done
+	;;
+# Flathub is there once remote-add has run.
+flatpak)
+	case $1 in
+	remotes) [[ ! -e $MOCK_STATE.flathub ]] || echo flathub ;;
+	remote-add) touch "$MOCK_STATE.flathub" ;;
+	esac
+	;;
+esac
+EOF
+	chmod +x "$root/bin/mock"
+	for command in sudo curl gpg dpkg dpkg-query apt-cache apt-get gnome-shell gsettings flatpak; do
+		ln -s mock "$root/bin/$command"
+	done
+	# Run with the system's settings folder moved into the test folder; the fake sudo runs each command as it is.
+	sed "s#/etc/#$fs/etc/#g" desktop/install-desktop.sh >"$root/install-desktop.sh"
+	cp common/lib.sh "$root/"
+	run=(env -u LC_ALL -u LC_MESSAGES MOCK_LOG="$root/log" MOCK_STATE="$root/state" PATH="$root/bin:$PATH"
+		HOME="$root/home" MOCK_PACKS='firefox-l10n-pt-pt firefox-l10n-de')
+
+	# apt-get update succeeds without Mozilla's repository. The step stops before the Snap installer is installed.
+	if output=$("${run[@]}" LANG=pt_PT.UTF-8 bash "$root/install-desktop.sh" firefox 2>&1); then
+		return 1
+	fi
+	grep -Fq 'apt has no Firefox from packages.mozilla.org' <<<"$output"
+	grep -q '^apt-get .* update$' "$root/log"
+	if grep -q '^apt-get .* install ' "$root/log"; then
+		return 1
+	fi
+
+	# With the repository: Firefox, and the language pack for the region, which Mozilla makes for Portugal.
+	output=$("${run[@]}" MOCK_MOZILLA=1 LANG=pt_PT.UTF-8 bash "$root/install-desktop.sh" firefox)
+	grep -Fq 'Firefox 150.0 from Mozilla' <<<"$output"
+	grep -Fq 'firefox-l10n-pt-pt installed' <<<"$output"
+	grep -Fqx 'URIs: https://packages.mozilla.org/apt' "$fs/etc/apt/sources.list.d/mozilla.sources"
+	[[ $("${run[@]}" MOCK_MOZILLA=1 bash "$root/install-desktop.sh" --status firefox) == $'firefox\tMozilla 150.0' ]]
+	# Run again in German, nothing is installed but the pack for the language: there is none for Germany alone.
+	: >"$root/log"
+	"${run[@]}" MOCK_MOZILLA=1 LANG=de_DE.UTF-8 bash "$root/install-desktop.sh" firefox >/dev/null
+	[[ $(grep '^apt-get ' "$root/log") == 'apt-get '*' install -y firefox-l10n-de' ]]
+	# US English needs no pack, and a Firefox that is already Mozilla's needs no apt at all.
+	: >"$root/log"
+	"${run[@]}" MOCK_MOZILLA=1 LANG=en_US.UTF-8 bash "$root/install-desktop.sh" firefox >/dev/null
+	if grep -q '^apt-get ' "$root/log"; then
+		return 1
+	fi
+	# A Firefox whose version Mozilla's repository does not have is the distribution's.
+	echo 'firefox 140.0+linuxmint1' >"$root/state"
+	[[ $("${run[@]}" MOCK_MOZILLA=1 bash "$root/install-desktop.sh" --status firefox) == $'firefox\tdistribution 140.0' ]]
+
+	# A machine set up from Mozilla's own instructions has mozilla.list: it is kept, with no second source and no key.
+	rm -rf "${fs:?}/etc" "$root/state"
+	mkdir -p "$fs/etc/apt/sources.list.d"
+	echo 'deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main' \
+		>"$fs/etc/apt/sources.list.d/mozilla.list"
+	output=$("${run[@]}" MOCK_MOZILLA=1 LANG=en_US.UTF-8 bash "$root/install-desktop.sh" firefox)
+	grep -Fq 'Kept the Mozilla repository that is already configured' <<<"$output"
+	grep -Fq 'Firefox 150.0 from Mozilla' <<<"$output"
+	[[ ! -e $fs/etc/apt/sources.list.d/mozilla.sources && ! -e $fs/etc/apt/keyrings ]]
+
+	# LibreOffice: its three apps, the GNOME integration, and the pack for the language where there is none for
+	# the region.
+	: >"$root/log"
+	output=$("${run[@]}" MOCK_PACKS='libreoffice-l10n-pt' LANG=pt_PT.UTF-8 bash "$root/install-desktop.sh" libreoffice)
+	[[ $(grep '^apt-get ' "$root/log") == 'apt-get '*' install -y libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gnome libreoffice-l10n-pt' ]]
+	grep -Fq 'LibreOffice 26.8.2.2: Writer, Calc and Impress' <<<"$output"
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status libreoffice) == $'libreoffice\t26.8.2.2' ]]
+	# GNOME Software with the Flatpak plugin and Flathub. On Ubuntu, unattended-upgrades also takes Ubuntu's
+	# bug-fix updates, with the codename left for it to fill in.
+	output=$("${run[@]}" bash "$root/install-desktop.sh" software)
+	grep -Fq 'GNOME Software 50.3 with Flatpak and Flathub' <<<"$output"
+	grep -q '^apt-get .* install -y gnome-software gnome-software-plugin-flatpak$' "$root/log"
+	# shellcheck disable=SC2016 # the literal ${distro_codename}
+	grep -Fqx '  "origin=Ubuntu,archive=${distro_codename}-updates";' \
+		"$fs/etc/apt/apt.conf.d/51unattended-upgrades-ubuntu-updates"
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\t50.3' ]]
+	rm "$fs/etc/apt/apt.conf.d/51unattended-upgrades-ubuntu-updates"
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\t50.3, Ubuntu bug fixes not automatic' ]]
+	# Debian's default settings already take its point releases: no file, and nothing missing.
+	printf '%s\n' 'ID=debian' 'PRETTY_NAME="Debian 14"' >"$root/os-release"
+	output=$("${run[@]}" LINUX_TOOLBOX_OS_RELEASE="$root/os-release" bash "$root/install-desktop.sh" software)
+	[[ $output != *'bug-fix updates'* && ! -e $fs/etc/apt/apt.conf.d/51unattended-upgrades-ubuntu-updates ]]
+	output=$("${run[@]}" LINUX_TOOLBOX_OS_RELEASE="$root/os-release" bash "$root/install-desktop.sh" --status software)
+	[[ $output == $'software\t50.3' ]]
+	pass 'Firefox: unreachable repository refused, language pack, existing Mozilla source kept; LibreOffice; GNOME Software'
+}
+
+test_desktop_status() {
+	local root="$test_dir/desktop" output extension
+	mkdir -p "$root/bin" "$root/home"
+	# The packages in MOCK_INSTALLED are installed, each at version 1:1.2.3-4ubuntu1.
+	# Like dpkg-query -W, it takes several packages and prints a line for each it knows.
+	cat >"$root/bin/dpkg-query" <<'EOF'
+#!/usr/bin/env bash
+found=1
+for package; do
+	[[ $package != -* && " $MOCK_INSTALLED " == *" $package "* ]] || continue
+	found=0
+	case $* in
+	*Status*) echo 'install ok installed' ;;
+	*Version*) echo '1:1.2.3-4ubuntu1' ;;
+	esac
+done
+exit "$found"
+EOF
+	cat >"$root/bin/apt-get" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 != -s ]] || printf 'Inst libfoo [1] (2 Ubuntu)\nInst libbar [1] (2 Ubuntu)\nConf libfoo\n'
+EOF
+	printf '#!/usr/bin/env bash\nexit 1\n' >"$root/bin/snap"
+	printf '#!/usr/bin/env bash\n' >"$root/bin/dpkg"
+	printf '#!/usr/bin/env bash\necho "GNOME Shell 49.1"\n' >"$root/bin/gnome-shell"
+	printf '#!/usr/bin/env bash\necho %q\n' "'Yaru'" >"$root/bin/gsettings"
+	# dconf with its settings in $root/dconf, one "/full/path/key=value" a line, in place of the machine's own.
+	# shellcheck disable=SC2016 # the stub's own $1 and $2, and awk's $0
+	printf '#!/usr/bin/env bash\n[[ $1 == read ]] && awk -v key="$2=" %q %q\n' \
+		'index($0, key) == 1 {print substr($0, length(key) + 1); exit}' "$root/dconf" >"$root/bin/dconf"
+	: >"$root/dconf"
+	chmod +x "$root/bin/"*
+	output=$(MOCK_INSTALLED='code libreoffice-core libreoffice-writer libreoffice-calc gnome-software ubuntu-session apport yelp update-manager' PATH="$root/bin:$PATH" HOME="$root/home" \
+		bash desktop/install-desktop.sh --status)
+	diff -u - <(printf '%s\t%s\n' upgrade '2 to upgrade' firefox 'not installed' vscode '1.2.3, no Claude extension' \
+		claude-desktop 'not installed' libreoffice '1.2.3, no impress' software '1.2.3, no Flatpak plugin' gnome 'Ubuntu session' extensions '4 to install' look 'not applied' \
+		updaters '1 packages to remove' debloat '2 packages to remove') \
+		<<<"$output"
+	# Upstream GNOME once the Ubuntu session is gone and both extensions are in place.
+	mkdir -p "$root/home/.local/share/gnome-shell/extensions/dash-to-dock@micxgx.gmail.com" \
+		"$root/home/.local/share/gnome-shell/extensions/appindicatorsupport@rgcjonas.gmail.com"
+	output=$(MOCK_INSTALLED='' PATH="$root/bin:$PATH" HOME="$root/home" \
+		bash desktop/install-desktop.sh --status libreoffice gnome debloat)
+	[[ $output == $'libreoffice\tnot installed\ngnome\tupstream\ndebloat\tclean' ]]
+	# The extensions step's are installed once their folders are there and dconf has every setting it applies.
+	for extension in Bluetooth-Battery-Meter@maniacx.github.com media-controller@naimur Vitals@CoreCoding.com \
+		dock-glass@atarico.github.io; do
+		mkdir -p "$root/home/.local/share/gnome-shell/extensions/$extension"
+	done
+	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tsettings differ' ]]
+	sed -n '/^extension_settings=/,/^EOF$/p' desktop/install-desktop.sh | awk '
+		/^\[.*\]$/ {dir = "/org/gnome/shell/extensions/" substr($0, 2, length($0) - 2) "/"; next}
+		/=/ && dir != "" {print dir $0}' >"$root/dconf"
+	grep -Fqx "/org/gnome/shell/extensions/dash-to-dock/dock-position='BOTTOM'" "$root/dconf"
+	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tinstalled' ]]
+	# One setting changed since.
+	sed -i "s#/dash-to-dock/dock-position='BOTTOM'#/dash-to-dock/dock-position='LEFT'#" "$root/dconf"
+	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tsettings differ' ]]
+	# Ubuntu's updaters are removed only where GNOME Software shows the updates instead.
+	output=$(MOCK_INSTALLED='update-manager' PATH="$root/bin:$PATH" HOME="$root/home" \
+		bash desktop/install-desktop.sh --status updaters debloat)
+	[[ $output == $'updaters\tkept: no GNOME Software\ndebloat\tclean' ]]
+	# A misspelt step changes nothing and names the steps there are.
+	if output=$(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh firefx 2>&1); then
+		return 1
+	fi
+	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop libreoffice software gnome extensions look updaters debloat)' <<<"$output"
+	pass 'desktop: step states, unknown step refused'
 }
 
 test_node_installer() {
@@ -129,7 +578,7 @@ nvm() {
 }
 EOF
 	output=$(HOME="$home" NVM_DIR="$home/.nvm" PATH="$path" LINUX_TOOLBOX_NONINTERACTIVE=1 \
-		bash install-node.sh 2>&1)
+		bash common/install-node.sh 2>&1)
 	[[ $output == *'Node.js v24.20.0 installed'* ]]
 	[[ $(readlink "$home/.nvm/versions/node/current") == "$home/.nvm/versions/node/v24.20.0" ]]
 	grep -Fqx 'alias default lts/*' "$home/.nvm/calls"
@@ -142,7 +591,7 @@ EOF
 	echo v22.1.0 >"$home/.nvm/default-version"
 	rm "$home/.nvm/calls"
 	output=$(HOME="$home" NVM_DIR="$home/.nvm" PATH="$path" LINUX_TOOLBOX_NONINTERACTIVE=1 \
-		bash install-node.sh 2>&1)
+		bash common/install-node.sh 2>&1)
 	grep -Fq 'Kept the nvm default 22' <<<"$output"
 	if grep -Fq 'alias default' "$home/.nvm/calls"; then
 		return 1
@@ -157,7 +606,7 @@ EOF
 	echo v24.1.0 >"$home/.nvm/default-version"
 	rm "$home/.nvm/calls"
 	output=$(HOME="$home" NVM_DIR="$home/.nvm" PATH="$path" LINUX_TOOLBOX_NONINTERACTIVE=1 \
-		bash install-node.sh 2>&1)
+		bash common/install-node.sh 2>&1)
 	[[ $output != *'Kept the nvm default'* ]]
 	if grep -Fq 'alias default' "$home/.nvm/calls"; then
 		return 1
@@ -173,7 +622,7 @@ EOF
 		rm -f "$home/system/npx" "$home/.nvm/calls"
 		[[ ${version#*:} == none ]] || cp "$home/system/node" "$home/system/npx"
 		output=$(HOME="$home" NVM_DIR="$home/.nvm" PATH="$home/fake:$home/system:$PATH" LINUX_TOOLBOX_NONINTERACTIVE=1 \
-			bash install-node.sh 2>&1)
+			bash common/install-node.sh 2>&1)
 		if [[ $version == v24.0.0:npx ]]; then
 			grep -Fq 'Kept the existing Node.js' <<<"$output"
 		else
@@ -184,49 +633,44 @@ EOF
 }
 
 test_shell_env() {
-	local home="$test_dir/shell-env" nvm_dir output sh
+	local home="$test_dir/shell-env" nvm_dir output expected
 	nvm_dir="$home/.nvm"
-	mkdir -p "$home/fake" "$nvm_dir/versions/node/v24.1.0" "$nvm_dir/versions/node/v26.1.0"
-	# A zsh on PATH is what makes the setup add its line to ~/.zshenv.
-	printf '#!/bin/sh\n' >"$home/fake/zsh"
-	chmod +x "$home/fake/zsh"
+	mkdir -p "$nvm_dir/versions/node/v24.1.0" "$nvm_dir/versions/node/v26.1.0"
 	# The lines nvm's installer writes, after one of the user's own.
 	# shellcheck disable=SC2016
 	printf '%s\n' 'alias ll="ls -l"' '' 'export NVM_DIR="$HOME/.nvm"' \
 		'[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm' \
 		'[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"  # This loads nvm bash_completion' \
 		>"$home/.bashrc"
-	# shellcheck disable=SC2016
-	printf '%s\n' 'setopt autocd' 'export NVM_DIR="$HOME/.nvm"' \
-		'[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm' >"$home/.zshrc"
+	# The file earlier versions wrote goes.
+	mkdir -p "$home/.config/linux-toolbox"
+	: >"$home/.config/linux-toolbox/env.sh"
 
-	# Without a terminal nvm's lines are kept. The file is written as shell-env.sh holds it, and each
-	# shell's line is added once however often the setup runs.
-	output=$(HOME="$home" PATH="$home/fake:$PATH" LINUX_TOOLBOX_NONINTERACTIVE=1 \
-		bash install-shell-env.sh "$(<shell-env.sh)")
+	# Without a terminal nvm's lines are kept. The file is written as shell-env.sh holds it, and the
+	# ~/.bashrc line is added once however often the setup runs.
+	output=$(HOME="$home" LINUX_TOOLBOX_NONINTERACTIVE=1 bash common/install-shell-env.sh "$(<common/shell-env.sh)")
 	grep -Fq "Kept nvm's start-up lines in $home/.bashrc" <<<"$output"
-	grep -Fq "Kept nvm's start-up lines in $home/.zshrc" <<<"$output"
 	grep -Fq 'Open a new terminal' <<<"$output"
-	output=$(HOME="$home" PATH="$home/fake:$PATH" LINUX_TOOLBOX_NONINTERACTIVE=1 \
-		bash install-shell-env.sh "$(<shell-env.sh)")
+	output=$(HOME="$home" LINUX_TOOLBOX_NONINTERACTIVE=1 bash common/install-shell-env.sh "$(<common/shell-env.sh)")
 	[[ $output != *'Open a new terminal'* ]]
-	diff -u shell-env.sh "$home/.config/linux-toolbox/env.sh"
-	[[ $(grep -Fc 'linux-toolbox/env.sh' "$home/.bashrc") == 1 ]]
-	[[ $(grep -Fc 'linux-toolbox/env.sh' "$home/.zshenv") == 1 ]]
+	diff -u common/shell-env.sh "$home/.config/linux-toolbox/bashrc"
+	[[ $(grep -Fc 'linux-toolbox/bashrc' "$home/.bashrc") == 1 && ! -e $home/.config/linux-toolbox/env.sh ]]
 
 	# Answered yes, only nvm's lines go; the user's own stay.
 	# shellcheck disable=SC2016
-	output=$(printf 'y\ny\n' | HOME="$home" PATH="$home/fake:$PATH" SHELL=/bin/bash \
-		SHELL_ENV_TEXT="$(<shell-env.sh)" timeout 20 script -qfec 'bash install-shell-env.sh "$SHELL_ENV_TEXT"' /dev/null)
+	output=$(printf 'y\n' | HOME="$home" SHELL=/bin/bash \
+		SHELL_ENV_TEXT="$(<common/shell-env.sh)" timeout 20 script -qfec 'bash common/install-shell-env.sh "$SHELL_ENV_TEXT"' /dev/null)
 	grep -Fq "Removed nvm's start-up lines from $home/.bashrc" <<<"$output"
-	grep -Fq "Removed nvm's start-up lines from $home/.zshrc" <<<"$output"
-	[[ $(<"$home/.bashrc") != *NVM_DIR* && $(<"$home/.zshrc") != *NVM_DIR* ]]
+	[[ $(<"$home/.bashrc") != *NVM_DIR* ]]
+	# The file as it was is kept beside it.
+	grep -Fq "Kept the previous $home/.bashrc as $home/.bashrc.bak" <<<"$output"
+	grep -Fq 'NVM_DIR' "$home/.bashrc.bak"
 	grep -Fqx 'alias ll="ls -l"' "$home/.bashrc"
-	grep -Fqx 'setopt autocd' "$home/.zshrc"
-	grep -Fq 'linux-toolbox/env.sh' "$home/.bashrc"
+	grep -Fq 'linux-toolbox/bashrc' "$home/.bashrc"
 
-	# Read twice, the file puts each folder on PATH once. nvm loads on first use, and every nvm command
-	# moves the link to nvm's default; the second one shows the wrapper is back after nvm replaced it.
+	# Read twice by a shell that is not interactive, the file puts each folder on PATH once and sets no history.
+	# nvm loads on first use, and every nvm command moves the link to nvm's default; the second one shows the
+	# wrapper is back after nvm replaced it.
 	cat >"$nvm_dir/nvm.sh" <<'EOF'
 nvm() {
 	case $1 in
@@ -236,31 +680,41 @@ nvm() {
 }
 EOF
 	ln -sfn "$nvm_dir/versions/node/v24.1.0" "$nvm_dir/versions/node/current"
-	for sh in bash zsh; do
-		# zsh is optional on the test machine; the fake one above only marks it as installed.
-		command -v "$sh" >/dev/null || continue
-		# zsh also reads the file from the ~/.zshenv line, a third time.
+	# shellcheck disable=SC2016
+	output=$(env -i HOME="$home" PATH=/usr/bin:/bin bash -c '
+		. "$HOME/.config/linux-toolbox/bashrc"
+		. "$HOME/.config/linux-toolbox/bashrc"
+		printf "%s\n" "$PATH" "${HISTFILESIZE-unset}"
+		nvm alias default 26.1.0
+		readlink "$NVM_DIR/versions/node/current"
+		nvm alias default 24.1.0
+		readlink "$NVM_DIR/versions/node/current"')
+	diff -u <(printf '%s\n' \
+		"$home/.local/bin:$nvm_dir/versions/node/current/bin:$home/go/bin:/usr/local/go/bin:/usr/bin:/bin" unset \
+		"$nvm_dir/versions/node/v26.1.0" "$nvm_dir/versions/node/v24.1.0") <(printf '%s\n' "$output")
+
+	# An interactive shell gets the history settings, with history -a added once however often the file is read,
+	# and Starship only once the prompt item has written its settings. The fake starship marks it started.
+	mkdir -p "$home/.local/bin"
+	printf '#!/bin/sh\necho starship_started=1\n' >"$home/.local/bin/starship"
+	chmod +x "$home/.local/bin/starship"
+	for expected in '50000|history -a||' "50000|history -a|$home/.config/linux-toolbox/starship.toml|1"; do
 		# shellcheck disable=SC2016
-		output=$(env -i HOME="$home" PATH=/usr/bin:/bin "$sh" -c '
-			. "$HOME/.config/linux-toolbox/env.sh"
-			. "$HOME/.config/linux-toolbox/env.sh"
-			printf "%s\n" "$PATH"
-			nvm alias default 26.1.0
-			readlink "$NVM_DIR/versions/node/current"
-			nvm alias default 24.1.0
-			readlink "$NVM_DIR/versions/node/current"')
-		diff -u <(printf '%s\n' \
-			"$home/.local/bin:$nvm_dir/versions/node/current/bin:$home/go/bin:/usr/local/go/bin:/usr/bin:/bin" \
-			"$nvm_dir/versions/node/v26.1.0" "$nvm_dir/versions/node/v24.1.0") <(printf '%s\n' "$output")
+		output=$(env -i HOME="$home" PATH=/usr/bin:/bin bash --norc -ic '
+			. "$HOME/.config/linux-toolbox/bashrc"
+			. "$HOME/.config/linux-toolbox/bashrc"
+			printf "%s|%s|%s|%s\n" "$HISTSIZE" "$PROMPT_COMMAND" "${STARSHIP_CONFIG-}" "${starship_started-}"' 2>/dev/null)
+		[[ $output == "$expected" ]]
+		: >"$home/.config/linux-toolbox/starship.toml"
 	done
-	pass 'shell setup: one file for bash and zsh, nvm lines asked, nvm on first use'
+	pass 'shell setup: one file for bash, nvm lines asked, nvm on first use, history, Starship'
 }
 
 test_dependency_output() (
 	local output log="$test_dir/packages"
-	# shellcheck source=./install-dependencies.sh
-	source install-dependencies.sh
-	export PKG_MGR=apt
+	# shellcheck source=common/install-dependencies.sh
+	source common/install-dependencies.sh
+	export pkg_manager=apt
 	# shellcheck disable=SC2317,SC2329
 	apt-get() {
 		printf '%s\n' "${!#}" >>"$log"
@@ -296,12 +750,82 @@ test_dependency_output() (
 	# shellcheck disable=SC2317,SC2329
 	dnf() { printf 'dnf %s\n' "$*" >>"$log"; }
 	select_package_manager linuxmint 'ubuntu debian'
-	[[ $PKG_MGR == apt ]]
+	[[ $pkg_manager == apt ]]
 	select_package_manager rhel ''
-	[[ $PKG_MGR == dnf ]]
+	[[ $pkg_manager == dnf ]]
 	pkg_install make >/dev/null
 	[[ $(tail -n 1 "$log") == 'dnf install -y -q --best make' ]]
-	pass 'system packages: per-package report, apt lock wait, dnf'
+
+	# The GitHub CLI repository, with the system's settings folder moved into the test folder. The downloaded
+	# keyring holds the keys in gpg_keys; the fake gpg exports the one it is asked for when it is among them.
+	local fs="$test_dir/packages-fs" list keyring github_key gpg_keys rpm_status=0
+	list=$fs/etc/apt/sources.list.d/github-cli.list
+	keyring=$fs/etc/apt/keyrings/githubcli-archive-keyring.gpg
+	github_key=7F38BBB59D064DBCB3D84D725612B36462313325
+	# As GitHub serves it: the expired key, then the one that signs. A third key stands for one that is not GitHub's.
+	gpg_keys="2C6106201985B60E6C7AC87323F3D4EA75716059 $github_key 790BC7277767219C42C86F933B4FE6ACC0B21F32"
+	mkdir -p "${list%/*}"
+	echo 'deb https://cli.github.com/packages old main' >"$list"
+	# shellcheck source=common/install-dependencies.sh
+	source <(sed "s#/etc/#$fs/etc/#g" common/install-dependencies.sh)
+	# shellcheck disable=SC2317,SC2329
+	curl() {
+		if [[ " $* " == *' -o '* ]]; then echo keyring >"${!#}"; else echo '[gh-cli]'; fi
+	}
+	# shellcheck disable=SC2317,SC2329
+	gpg() {
+		[[ " $* " == *' --export '* && " $gpg_keys " == *" ${!#} "* ]] || return 0
+		if [[ " $* " == *' --armor '* ]]; then echo "armored key ${!#}"; else echo "key ${!#}"; fi
+	}
+	# shellcheck disable=SC2317,SC2329
+	dpkg() { echo amd64; }
+	# shellcheck disable=SC2317,SC2329
+	dpkg-query() { echo 'install ok installed'; }
+	# shellcheck disable=SC2317,SC2329
+	apt-get() { printf '%s\n' "$*" >>"$log.repo"; }
+	# shellcheck disable=SC2317,SC2329
+	rpm() {
+		[[ $1 == --import ]] || return 0
+		cat "${!#}" >>"$log.rpm"
+		return "$rpm_status"
+	}
+	pkg_manager=apt
+	# A source file with other content is kept when nobody can confirm.
+	output=$(LINUX_TOOLBOX_NONINTERACTIVE=1 install_packages)
+	grep -Fq 'Kept the existing GitHub CLI repository' <<<"$output"
+	[[ $(<"$list") == *' old main' && ! -e $keyring ]]
+	# After a yes, a keyring without GitHub's signing key stops the step before anything is written.
+	# shellcheck disable=SC2317,SC2329
+	confirm() { :; }
+	if (gpg_keys='2C6106201985B60E6C7AC87323F3D4EA75716059 790BC7277767219C42C86F933B4FE6ACC0B21F32' &&
+		install_packages) >"$log.refused" 2>&1; then
+		return 1
+	fi
+	grep -Fq 'does not hold the GitHub CLI signing key the toolbox knows' "$log.refused"
+	[[ $(<"$list") == *' old main' && ! -e $keyring && ! -e $list.bak ]]
+	# With it, that key alone is installed, not the expired one or any other the keyring holds. The source is
+	# replaced, and the one it replaces is kept beside it.
+	output=$(install_packages)
+	grep -Fq "Kept the previous $list as $list.bak" <<<"$output"
+	[[ $(<"$list.bak") == *' old main' && $(<"$keyring") == "key $github_key" ]]
+	[[ $(<"$list") == "deb [arch=amd64 signed-by=$keyring] https://cli.github.com/packages stable main" ]]
+	# The certificates are updated on every run, with the other packages.
+	grep -q '^update ' "$log.repo"
+	grep -q ' install .* ca-certificates$' "$log.repo"
+	# Run again, the source is the toolbox's own: no second copy.
+	rm "$list.bak"
+	(install_packages) >/dev/null
+	[[ ! -e $list.bak ]]
+	# On dnf the same key goes to rpm, as text, before the repository file is written. When rpm refuses it,
+	# the repository is still set up, and dnf imports the key itself.
+	pkg_manager=dnf
+	(install_packages) >/dev/null
+	[[ $(<"$log.rpm") == "armored key $github_key" && $(<"$fs/etc/yum.repos.d/gh-cli.repo") == '[gh-cli]' ]]
+	rm "$fs/etc/yum.repos.d/gh-cli.repo"
+	output=$(rpm_status=1 && install_packages 2>&1)
+	grep -Fq 'rpm did not import the GitHub CLI signing key' <<<"$output"
+	[[ -e $fs/etc/yum.repos.d/gh-cli.repo ]]
+	pass 'system packages: per-package report, apt lock wait, dnf, GitHub CLI key checked, replaced source kept'
 )
 
 test_go_installer() {
@@ -324,7 +848,8 @@ esac
 EOF
 	chmod +x "$root/bin/curl"
 	# Run as a regular user with the system paths moved into the test directory.
-	sed -e 's/EUID -ne 0/EUID -lt 0/' -e "s#/usr/#$root/usr/#g" -e "s#/etc/#$root/etc/#g" install-go.sh >"$root/install-go.sh"
+	sed -e '/^require_root$/d' -e "s#/usr/#$root/usr/#g" -e "s#/etc/#$root/etc/#g" common/install-go.sh >"$root/install-go.sh"
+	cp common/lib.sh "$root/"
 	# Hide every real go on PATH. Link the other commands instead of dropping their directories, since go can share /usr/bin with bash.
 	mkdir -p "$root/tools"
 	while read -r dir; do
@@ -361,14 +886,24 @@ EOF
 	output=$(GO_TARBALL="$root/go.tar.gz" PATH="$path" LINUX_TOOLBOX_NONINTERACTIVE=1 bash "$root/install-go.sh")
 	grep -Fq 'Kept the existing Go setup' <<<"$output"
 	[[ ! -e $root/usr/local/bin/go ]]
-	pass 'Go: latest linked, user install kept'
+	# After a yes, a profile file with other content is replaced, and kept beside the new one.
+	# shellcheck disable=SC2016
+	echo 'export PATH=/opt/go/bin:$PATH' >"$root/etc/profile.d/go.sh"
+	# shellcheck disable=SC2016
+	output=$(printf 'y\n' | GO_TARBALL="$root/go.tar.gz" PATH="$path" GO_SCRIPT="$root/install-go.sh" \
+		timeout 20 script -qfec 'bash "$GO_SCRIPT"' /dev/null)
+	grep -Fq "Kept the previous $root/etc/profile.d/go.sh as $root/etc/profile.d/go.sh.bak" <<<"$output"
+	grep -Fq '/opt/go/bin' "$root/etc/profile.d/go.sh.bak"
+	grep -Fq "$root/usr/local/go/bin" "$root/etc/profile.d/go.sh"
+	[[ $("$root/usr/local/bin/go") == go1.2.3 ]]
+	pass 'Go: latest linked, user install kept, replaced profile file kept as .bak'
 }
 
 test_shell_tools() {
-	local root="$test_dir/shell-tools" command status
+	local root="$test_dir/shell-tools" command status output
 	mkdir -p "$root/bin" "$root/assets/sc/shellcheck-v1" "$root/assets/rg/ripgrep-1" "$root/assets/al"
 	# Only the commands the script needs, so tools already on this machine are not found.
-	for command in awk bash cat chmod gzip install mkdir mktemp rm sha256sum tar; do
+	for command in awk bash cat chmod dirname gzip install mkdir mktemp rm sha256sum tar; do
 		ln -s "$(command -v "$command")" "$root/bin/$command"
 	done
 	printf '#!/usr/bin/env bash\necho x86_64\n' >"$root/bin/uname"
@@ -412,18 +947,25 @@ https://api.github.com/repos/*)
 esac
 EOF
 	chmod +x "$root/bin/curl" "$root/bin/uname"
-	MOCK_ASSETS="$root/assets" LINUX_TOOLBOX_BIN_DIR="$root/out" LINUX_TOOLBOX_NONINTERACTIVE=1 \
-		PATH="$root/bin" HOME="$root/home" bash install-shell-tools.sh >/dev/null
+	# Earlier versions installed the tools in ~/.local/bin. Those copies count as the toolbox's own, with nobody to
+	# ask, and go once the new ones are in place.
+	mkdir -p "$root/home/.local/bin"
+	printf '#!/bin/sh\necho old\n' | tee "$root/home/.local/bin/jq" >"$root/home/.local/bin/rg"
+	chmod +x "$root/home/.local/bin/"*
+	output=$(MOCK_ASSETS="$root/assets" LINUX_TOOLBOX_BIN_DIR="$root/out" LINUX_TOOLBOX_NONINTERACTIVE=1 \
+		PATH="$root/bin:$root/home/.local/bin" HOME="$root/home" bash common/install-shell-tools.sh)
 	for command in jq shellcheck rg shfmt actionlint; do
 		[[ -x $root/out/$command ]]
 	done
+	[[ ! -e $root/home/.local/bin/jq && ! -e $root/home/.local/bin/rg ]]
+	grep -Fq "Removed the old copy in $root/home/.local/bin/rg" <<<"$output"
 	[[ $("$root/out/shfmt") == shfmt_v1_linux_amd64 ]]
 	# A download that does not match its checksum stops the script and installs nothing.
 	for command in jq-linux-amd64 shfmt_v1_linux_amd64; do
 		status=0
 		MOCK_ASSETS="$root/assets" MOCK_TAMPER=$command LINUX_TOOLBOX_BIN_DIR="$root/bad" \
 			LINUX_TOOLBOX_NONINTERACTIVE=1 PATH="$root/bin" HOME="$root/home" \
-			bash install-shell-tools.sh >/dev/null 2>&1 || status=$?
+			bash common/install-shell-tools.sh >/dev/null 2>&1 || status=$?
 		[[ $status != 0 && ! -e $root/bad/${command%%[-_]*} ]]
 	done
 	pass 'shell tools: GitHub releases, checksum enforced'
@@ -434,7 +976,6 @@ test_ubuntu_cleanup() {
 	fs="$root/fs"
 	mkdir -p "$root/bin" "$fs/etc/update-motd.d" "$fs/etc/apt/preferences.d" "$fs/etc/cloud" \
 		"$fs/home/u/snap" "$fs/home/u/keep" "$fs/root/snap" "$fs/snap/core" "$fs/var/lib/snapd"
-	echo 'ID=ubuntu' >"$fs/etc/os-release"
 	touch "$fs/etc/update-motd.d/50-motd-news" "$fs/etc/update-motd.d/00-header"
 	cat >"$root/bin/mock" <<'EOF'
 #!/usr/bin/env bash
@@ -458,8 +999,9 @@ EOF
 		ln -s mock "$root/bin/$command"
 	done
 	# Run as a regular user, with every system path moved into the test folder in one pass.
-	sed -E -e 's/EUID -ne 0/EUID -lt 0/' -e "s#(^|[[:space:]\">(])/(etc|var|home|root|snap)\b#\1$fs/\2#g" \
-		ubuntu-cleanup.sh >"$root/cleanup.sh"
+	sed -E -e '/^require_root$/d' -e "s#(^|[[:space:]\">(])/(etc|var|home|root|snap)\b#\1$fs/\2#g" \
+		server/ubuntu-cleanup.sh >"$root/cleanup.sh"
+	cp common/lib.sh "$root/"
 	# A system path the rewrite missed would hit the real machine.
 	if sed "s#$fs/##g" "$root/cleanup.sh" | grep -En '(^|[^[:alnum:]_}.-])/(etc|var|home|root|snap)\b'; then
 		return 1
@@ -509,8 +1051,8 @@ esac
 EOF
 	chmod +x "$root/bin/gh"
 	make_config=$root/home/.config/make/release-flow.mk
-	first=$(GH_LOG="$root/gh.log" PATH="$root/bin:$PATH" HOME="$root/home" bash install-release-flow.sh)
-	second=$(GH_LOG="$root/gh.log" PATH="$root/bin:$PATH" HOME="$root/home" bash install-release-flow.sh)
+	first=$(GH_LOG="$root/gh.log" PATH="$root/bin:$PATH" HOME="$root/home" bash common/install-release-flow.sh)
+	second=$(GH_LOG="$root/gh.log" PATH="$root/bin:$PATH" HOME="$root/home" bash common/install-release-flow.sh)
 	grep -Fq 'Open a new terminal' <<<"$first"
 	[[ -z $second ]]
 	if grep -Fq 'hidden gh output' <<<"$first"; then
@@ -524,57 +1066,31 @@ EOF
 	printf '%s\n' '.PHONY: start-dev open-pr merge-release' '' 'start-dev open-pr merge-release:' \
 		$'\t@gh release-flow "$@"' >"$make_config"
 	GH_LOG="$root/gh.log" PATH="$root/bin:$PATH" HOME="$root/home" LINUX_TOOLBOX_NONINTERACTIVE=1 \
-		bash install-release-flow.sh >/dev/null
+		bash common/install-release-flow.sh >/dev/null
 	grep -Fq 'Written by gh release-flow setup-make' "$make_config"
 	# A file with other content is kept, and setup-make is not run.
 	printf 'custom:\n' >"$make_config"
 	output=$(GH_LOG="$root/gh.log" PATH="$root/bin:$PATH" HOME="$root/home" \
-		LINUX_TOOLBOX_NONINTERACTIVE=1 bash install-release-flow.sh)
+		LINUX_TOOLBOX_NONINTERACTIVE=1 bash common/install-release-flow.sh)
 	grep -Fq 'Kept the existing' <<<"$output"
 	[[ $(<"$make_config") == custom: && $(grep -Fxc 'release-flow setup-make' "$root/gh.log") == 3 ]]
 	# make cannot load files from a home with a space, so the targets are skipped with a notice.
-	output=$(GH_LOG="$root/gh.log" PATH="$root/bin:$PATH" HOME="$root/my home" bash install-release-flow.sh)
+	output=$(GH_LOG="$root/gh.log" PATH="$root/bin:$PATH" HOME="$root/my home" bash common/install-release-flow.sh)
 	grep -Fq 'skipped the Make targets' <<<"$output"
 	[[ ! -e "$root/my home/.config/make/release-flow.mk" ]]
 	pass 'release-flow: extension, Make targets, custom file kept'
 }
 
-test_zsh_setup() {
-	local root="$test_dir/zsh" home config command output status run
+test_prompt_setup() {
+	local root="$test_dir/prompt" home config command output status run
 	home="$root/home"
 	config="$home/.config/linux-toolbox"
 	mkdir -p "$root/bin" "$root/assets/release" "$home"
-	# Only the commands the script needs, so a Starship already on this machine is not found. A fake zsh stands
-	# in when the test machine has none; the checks that need the real one are skipped then.
-	for command in awk bash cat chmod cp cut date grep gzip id install mkdir mktemp mv rm script sha256sum tar timeout \
-		touch; do
+	# Only the commands the script needs, so a Starship already on this machine is not found.
+	for command in bash cat cut dirname grep gzip install mkdir mktemp mv rm sha256sum tar; do
 		ln -s "$(command -v "$command")" "$root/bin/$command"
 	done
-	if command -v zsh >/dev/null; then
-		ln -s "$(command -v zsh)" "$root/bin/zsh"
-	else
-		printf '#!/bin/sh\n' >"$root/bin/zsh"
-	fi
 	printf '#!/bin/sh\necho x86_64\n' >"$root/bin/uname"
-	# shellcheck disable=SC2016
-	printf '#!/bin/sh\necho "$2:x:1000:1000::/home/$2:$MOCK_LOGIN_SHELL"\n' >"$root/bin/getent"
-	# shellcheck disable=SC2016
-	printf '#!/bin/sh\necho "sudo $*" >>"$ZSH_TEST_LOG"\n' >"$root/bin/sudo"
-	# The fake git clones an antidote whose bundle logs the list it gets and prints a line that marks the plugins loaded.
-	cat >"$root/bin/git" <<'EOF'
-#!/usr/bin/env bash
-echo "git $*" >>"$ZSH_TEST_LOG"
-mkdir -p "${!#}"
-cat >"${!#}/antidote.zsh" <<'EOS'
-antidote() {
-	print -r -- "antidote $*" >>$ZSH_TEST_LOG
-	if [[ $1 == bundle ]]; then
-		cat >$ZSH_TEST_LOG.list
-		print 'linux_toolbox_test_plugins=loaded'
-	fi
-}
-EOS
-EOF
 	cat >"$root/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 out=/dev/stdout
@@ -595,104 +1111,24 @@ case $url in
 	;;
 esac
 EOF
-	chmod +x "$root/bin/"{uname,getent,sudo,git,curl}
+	chmod +x "$root/bin/"{uname,curl}
 	printf '#!/bin/sh\necho starship\n' >"$root/assets/release/starship"
 	tar -czf "$root/assets/starship-x86_64-unknown-linux-musl.tar.gz" -C "$root/assets/release" starship
-	run=(env ZSH_TEST_LOG="$root/log" MOCK_ASSETS="$root/assets" MOCK_LOGIN_SHELL=/bin/bash
-		LINUX_TOOLBOX_BIN_DIR="$root/out" PATH="$root/bin" HOME="$home" SHELL=/bin/bash)
-	echo 'alias own=1' >"$home/.bashrc"
+	run=(env MOCK_ASSETS="$root/assets" LINUX_TOOLBOX_BIN_DIR="$root/out" PATH="$root/bin" HOME="$home"
+		LINUX_TOOLBOX_NONINTERACTIVE=1)
 
-	# A fresh home: Starship checked and installed, antidote cloned, the files written, a ~/.zshrc made that
-	# reads the toolbox's file, and the login shell kept without a terminal.
-	output=$("${run[@]}" LINUX_TOOLBOX_NONINTERACTIVE=1 bash install-zsh.sh)
-	[[ $("$root/out/starship") == starship ]]
-	grep -Fqx "git clone --quiet --depth 1 https://github.com/mattmc3/antidote.git $home/.antidote" "$root/log"
-	for command in zshrc bashrc starship.toml zsh_plugins.txt; do
-		[[ -s $config/$command ]]
-	done
-	# shellcheck disable=SC2016
-	[[ $(tail -n 1 "$home/.zshrc") == *'. "$HOME/.config/linux-toolbox/zshrc"; fi' ]]
-	# That ~/.zshrc runs compinit, so ~/.zshenv skips the one Ubuntu's /etc/zsh/zshrc runs before it.
-	grep -Fqx 'skip_global_compinit=1' "$home/.zshenv"
-	grep -Fq 'Kept /bin/bash as your login shell' <<<"$output"
+	# A fresh home: Starship checked and installed, and its settings written. Run again, there is nothing new to open.
+	output=$("${run[@]}" bash common/install-prompt.sh)
+	[[ $("$root/out/starship") == starship && -s $config/starship.toml ]]
 	grep -Fq 'Open a new terminal' <<<"$output"
-	if grep -q '^sudo' "$root/log"; then
-		return 1
-	fi
-	if [[ -L $root/bin/zsh ]]; then
-		grep -Fqx 'antidote update' "$root/log"
-		diff -u "$config/zsh_plugins.txt" "$root/log.list"
-	fi
-
-	# Run again, each shell's line is there once and an unchanged plugin list keeps its time, so zsh does
-	# not rebuild its bundle.
-	touch -d @946684800 "$config/zsh_plugins.txt"
-	output=$("${run[@]}" LINUX_TOOLBOX_NONINTERACTIVE=1 bash install-zsh.sh)
+	output=$("${run[@]}" bash common/install-prompt.sh)
 	[[ $output != *'Open a new terminal'* ]]
-	[[ $(grep -Fc 'linux-toolbox/zshrc' "$home/.zshrc") == 1 && $(grep -Fc 'linux-toolbox/bashrc' "$home/.bashrc") == 1 ]]
-	[[ $(grep -Fxc 'skip_global_compinit=1' "$home/.zshenv") == 1 ]]
-	grep -Fqx 'alias own=1' "$home/.bashrc"
-	[[ $(date -r "$config/zsh_plugins.txt" +%s) == 946684800 ]]
-
-	# Answered yes, a ~/.zshrc of the user's own is kept as a backup and replaced, gh release-flow's line
-	# stays, and zsh becomes the login shell.
-	# shellcheck disable=SC2016
-	printf '%s\n' 'setopt autocd' '[ ! -f "$HOME/.config/make/release-flow.sh" ] || . "$HOME/.config/make/release-flow.sh"' \
-		>"$home/.zshrc"
-	cp "$home/.zshrc" "$root/own-zshrc"
-	# Kept without a terminal, it runs no toolbox compinit, so Ubuntu's is not skipped.
-	: >"$home/.zshenv"
-	"${run[@]}" LINUX_TOOLBOX_NONINTERACTIVE=1 bash install-zsh.sh >/dev/null
-	diff -u "$root/own-zshrc" "$home/.zshrc"
-	[[ ! -s $home/.zshenv ]]
-	output=$(printf 'y\ny\n' | "${run[@]}" timeout 20 script -qfec 'bash install-zsh.sh' /dev/null)
-	grep -Fqx 'skip_global_compinit=1' "$home/.zshenv"
-	diff -u "$root/own-zshrc" "$home/.zshrc.bak"
-	grep -Fq 'linux-toolbox/zshrc' "$home/.zshrc"
-	# shellcheck disable=SC2016
-	grep -Fqx '[ ! -f "$HOME/.config/make/release-flow.sh" ] || . "$HOME/.config/make/release-flow.sh"' "$home/.zshrc"
-	if grep -Fq autocd "$home/.zshrc"; then
-		return 1
-	fi
-	grep -Fqx "sudo chsh -s $root/bin/zsh $(id -un)" "$root/log"
 
 	# A download that does not match its checksum stops the script and installs nothing.
 	status=0
-	"${run[@]}" MOCK_TAMPER=1 LINUX_TOOLBOX_BIN_DIR="$root/bad" LINUX_TOOLBOX_NONINTERACTIVE=1 \
-		bash install-zsh.sh >/dev/null 2>&1 || status=$?
+	"${run[@]}" MOCK_TAMPER=1 LINUX_TOOLBOX_BIN_DIR="$root/bad" bash common/install-prompt.sh >/dev/null 2>&1 || status=$?
 	[[ $status != 0 && ! -e $root/bad/starship ]]
-
-	# The files as the shells read them. Run twice, zsh builds the plugin bundle once from both lists, with a
-	# plugin they share loaded once, asks make for its targets, and points Starship at the toolbox's file.
-	if [[ -L $root/bin/zsh ]]; then
-		printf '%s\n' 'zsh-users/zsh-autosuggestions    kind:defer' 'someone/extra' >"$home/.zsh_plugins.txt"
-		touch -d @946684800 "$config/zsh_plugins.txt" "$home/.zsh_plugins.txt"
-		# A fresh completion cache takes the daily-cached compinit -C, as most starts do. A full compinit would run
-		# compaudit, which on a machine with a completion folder it finds insecure (as GitHub's runners have) asks on
-		# the terminal whether to continue and waits until the test times out.
-		: >"$home/.zcompdump"
-		: >"$root/log"
-		# shellcheck disable=SC2016
-		output=$(env -i HOME="$home" PATH="$root/bin" ZSH_TEST_LOG="$root/log" zsh -fc '
-			. "$HOME/.config/linux-toolbox/zshrc"
-			. "$HOME/.config/linux-toolbox/zshrc"
-			print -r -- "$linux_toolbox_test_plugins $HISTSIZE $STARSHIP_CONFIG"
-			zstyle -t ":completion::complete:make::targets" call-command && print make' </dev/null)
-		diff -u <(printf '%s\n' "loaded 50000 $config/starship.toml" make) <(printf '%s\n' "$output")
-		[[ $(grep -c '^antidote bundle' "$root/log") == 1 ]]
-		diff -u <(printf '%s\n' 'zsh-users/zsh-autosuggestions kind:defer' 'zsh-users/zsh-syntax-highlighting kind:defer' \
-			someone/extra) "$root/log.list"
-	fi
-	# bash reads its file only when interactive, and adds history -a once however often it is read.
-	# shellcheck disable=SC2016
-	output=$(env -i HOME="$home" PATH="$root/bin" bash --norc -ic '
-		. "$HOME/.config/linux-toolbox/bashrc"
-		. "$HOME/.config/linux-toolbox/bashrc"
-		printf "%s|%s|%s\n" "$HISTSIZE" "$PROMPT_COMMAND" "$STARSHIP_CONFIG"' 2>/dev/null)
-	[[ $output == "50000|history -a|$config/starship.toml" ]]
-	# shellcheck disable=SC2016
-	[[ $(env -i HOME="$home" PATH="$root/bin" bash --norc -c '. "$HOME/.config/linux-toolbox/bashrc"; echo "${HISTFILESIZE-unset}"') == unset ]]
-	pass 'zsh: Starship checked, antidote, own ~/.zshrc asked, both shells read their files'
+	pass 'prompt: Starship checked, its settings written'
 }
 
 test_ai_tools() {
@@ -754,7 +1190,7 @@ EOF
 	ln -s "$(command -v jq)" "$root/bin/jq"
 
 	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
-		PATH="$path" HOME="$root/home" bash install-ai-tools.sh)
+		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh)
 	for tool in 'bubblewrap and socat' 'Claude Code 1.2.3' 'Codex 1.2.3'; do
 		grep -Fq "$tool installed" <<<"$output"
 	done
@@ -765,7 +1201,7 @@ EOF
 	if grep -Fqv -- '--global' "$root/npx.log"; then
 		return 1
 	fi
-	if grep -Fv context-handoff "$root/npx.log" | grep -Fqv -- '--agent codex claude-code'; then
+	if grep -Fqv -- '--agent codex claude-code' < <(grep -Fv context-handoff "$root/npx.log"); then
 		return 1
 	fi
 	grep -Eq -- 'context-handoff#[0-9a-f]{40} --global --agent codex --skill' "$root/npx.log"
@@ -787,7 +1223,7 @@ EOF
 	[[ $(jq -c '.attribution' "$settings") == '{"commit":"","pr":""}' ]]
 	[[ $(jq -r '.env.CLAUDE_CODE_TMPDIR' "$settings") == "$root/home/.cache/claude-tmp" ]]
 	# --status reads skills and plugins from the files their own tools keep, which the fakes do not write.
-	status_of() { PATH="$path" HOME="$root/home" bash install-ai-tools.sh --status "$@"; }
+	status_of() { PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh --status "$@"; }
 	[[ $(status_of) == 'to update: skills, plugins' ]]
 	mkdir -p "$root/home/.agents" "$root/home/.claude/plugins"
 	sed -E 's/.*#([0-9a-f]{40}) .* --skill (.*) --yes$/\1 \2/' "$root/npx.log" |
@@ -836,7 +1272,7 @@ EOF
 	# Settings that are not valid JSON are left alone.
 	printf 'not json\n' >"$settings"
 	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
-		PATH="$path" HOME="$root/home" bash install-ai-tools.sh claude 2>&1)
+		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh claude 2>&1)
 	grep -Fq 'settings.json is not valid JSON; Claude Code settings left unchanged' <<<"$output"
 	[[ $(<"$settings") == 'not json' ]]
 	pass 'AI tools: theme, global install, guidance, settings'
@@ -854,9 +1290,9 @@ EOF
 		'- When spawning a subagent, name the exact files or line ranges and one deliverable; do quick lookups inline instead of delegating them.' \
 		"$begin" '- stale rule' "$end" '# More notes' >"$claude_md"
 	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
-		PATH="$path" HOME="$root/home" bash install-ai-tools.sh claude)
+		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh claude)
 	grep -Fq 'Claude Code 1.2.3 installed' <<<"$output"
-	if cat - "$root/agents.log" "$root/npx.log" <<<"$output" | grep -Eiq 'codex|context-handoff'; then
+	if grep -Eiq 'codex|context-handoff' - "$root/agents.log" "$root/npx.log" <<<"$output"; then
 		return 1
 	fi
 	if grep -Fqv -- '--agent claude-code' "$root/npx.log"; then
@@ -873,21 +1309,21 @@ EOF
 	mkdir -p "$root/home/.codex"
 	printf '%s\n' "$begin" '- keep me' >"$root/home/.codex/AGENTS.md"
 	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
-		PATH="$path" HOME="$root/home" bash install-ai-tools.sh codex >/dev/null 2>&1
+		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh codex >/dev/null 2>&1
 	rm -f "$root/installers.log"
 	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
-		PATH="$path" HOME="$root/home" bash install-ai-tools.sh claude codex 2>&1)
+		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh claude codex 2>&1)
 	grep -Fq 'AGENTS.md has a linux-toolbox start marker but no end marker' <<<"$output"
 	[[ $(<"$root/home/.codex/AGENTS.md") == "$begin"$'\n- keep me' ]]
 	# A start marker after the last end marker is unclosed too.
 	printf '%s\n' "$begin" "$end" "$begin" '- keep me too' >"$root/home/.codex/AGENTS.md"
 	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
-		PATH="$path" HOME="$root/home" bash install-ai-tools.sh codex >/dev/null 2>&1
+		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh codex >/dev/null 2>&1
 	grep -Fqx -- '- keep me too' "$root/home/.codex/AGENTS.md"
 	# A file with Windows line endings keeps a single block and the user's notes, and is saved with LF.
 	printf '%s\r\n' '# my notes' "$begin" '- old rule' "$end" >"$root/home/.codex/AGENTS.md"
 	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
-		PATH="$path" HOME="$root/home" bash install-ai-tools.sh codex >/dev/null 2>&1
+		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh codex >/dev/null 2>&1
 	[[ $(grep -Fcx -- "$begin" "$root/home/.codex/AGENTS.md") == 1 && $(head -n 1 "$root/home/.codex/AGENTS.md") == '# my notes' ]]
 	if grep -q $'\r' "$root/home/.codex/AGENTS.md"; then
 		return 1
@@ -910,7 +1346,7 @@ EOF
 		"$settings" >"$root/settings.json"
 	mv "$root/settings.json" "$settings"
 	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
-		PATH="$path" HOME="$root/home" bash install-ai-tools.sh claude >/dev/null
+		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh claude >/dev/null
 	[[ $(jq -c '[.hooks[][].hooks[].command | select(test("mine"))] | length' "$settings") == 2 ]]
 	[[ $(jq -c '[.hooks[][].hooks[].command | select(test("lint\\.sh|linux-toolbox: commits"))] | length' "$settings") == 1 ]]
 	# A Claude Code from the native installer is replaced by the package, even when it is up to date.
@@ -919,7 +1355,7 @@ EOF
 	ln -s "$root/bin/agent" "$root/home/.local/share/claude/versions/1.2.3"
 	ln -sf "$root/home/.local/share/claude/versions/1.2.3" "$root/home/.local/bin/claude"
 	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
-		PATH="$path" HOME="$root/home" bash install-ai-tools.sh claude)
+		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh claude)
 	grep -Fq 'Removed the Claude Code copy from the native installer' <<<"$output"
 	[[ ! -e $root/home/.local/bin/claude && ! -e $root/home/.local/share/claude && -x $root/bin/claude ]]
 	# A signing key with another fingerprint stops the install before anything is configured.
@@ -928,7 +1364,7 @@ EOF
 		rm -f "$root/bin/claude" "$root/agents.log"
 		status=0
 		output=$(GPG_FINGERPRINT=0000 AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
-			PATH="$path" HOME="$root/home" bash install-ai-tools.sh claude 2>&1) || status=$?
+			PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh claude 2>&1) || status=$?
 		[[ $status != 0 && ! -e $root/bin/claude ]]
 		grep -Fq 'does not match its published fingerprint' <<<"$output"
 		if grep -Fqs 'sudo' "$root/agents.log"; then
@@ -938,12 +1374,12 @@ EOF
 	# The documented opt-out leaves every agent file alone.
 	rm -rf "${root:?}/home" "$root/bin/claude"
 	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" LINUX_TOOLBOX_SKIP_AGENT_GUIDANCE=1 \
-		PATH="$path" HOME="$root/home" bash install-ai-tools.sh >/dev/null
+		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh >/dev/null
 	[[ ! -e $root/home/.claude && ! -e $root/home/.codex ]]
 	# --cli installs only the agents.
 	rm -rf "${root:?}/home" "$root/bin/claude" "$root/agents.log" "$root/npx.log"
 	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
-		PATH="$path" HOME="$root/home" bash install-ai-tools.sh --cli >/dev/null
+		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh --cli >/dev/null
 	[[ -x $root/bin/claude && -x $root/home/.local/bin/codex && ! -e $root/npx.log ]]
 	[[ ! -e $root/home/.claude && ! -e $root/home/.codex ]]
 	if grep -Fq 'claude plugin' "$root/agents.log"; then
@@ -952,7 +1388,7 @@ EOF
 	# --setup configures an installed agent without installing anything, and refuses a missing one.
 	: >"$root/agents.log"
 	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
-		PATH="$path" HOME="$root/home" bash install-ai-tools.sh --setup claude >/dev/null
+		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh --setup claude >/dev/null
 	[[ -s $root/npx.log && -s $root/home/.claude/CLAUDE.md && ! -e $root/home/.codex ]]
 	grep -Fq 'claude plugin install superpowers@claude-plugins-official --yes' "$root/agents.log"
 	if grep -Fq 'sudo' "$root/agents.log"; then
@@ -960,11 +1396,32 @@ EOF
 	fi
 	rm -f "$root/bin/claude"
 	if output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
-		PATH="$path" HOME="$root/home" bash install-ai-tools.sh --setup claude 2>&1); then
+		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh --setup claude 2>&1); then
 		return 1
 	fi
-	grep -Fq 'claude is not installed' <<<"$output"
-	pass 'AI tools: selected agent only, skipped when current, agents and setup apart'
+	grep -Fq 'Claude Code is not installed (no CLI, VS Code extension or Claude Desktop)' <<<"$output"
+	# Without the CLI, the Claude Code inside the VS Code extension or Claude Desktop runs the plugin commands:
+	# the newest copy of the two. Both read ~/.claude, so the status names them.
+	local copy vscode_copy="$root/home/.vscode/extensions/anthropic.claude-code-2.1.300-linux-x64/resources/native-binary/claude"
+	local desktop_copy="$root/home/.config/Claude/claude-code/2.1.353/95c3acaccb36/claude"
+	for copy in "$vscode_copy" "$desktop_copy"; do
+		mkdir -p "${copy%/*}"
+		# shellcheck disable=SC2016
+		printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "$0" "$*" >>"$AI_LOG"\n' >"$copy"
+		chmod +x "$copy"
+	done
+	: >"$root/agents.log"
+	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh --setup claude)
+	grep -Fq "No Claude Code CLI; using the copy at $desktop_copy" <<<"$output"
+	grep -Fqx "$desktop_copy plugin install superpowers@claude-plugins-official --yes" "$root/agents.log"
+	if grep -Fq "$vscode_copy" "$root/agents.log"; then
+		return 1
+	fi
+	output=$(PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh --status claude)
+	# The mocks record no plugins or skills, so only the apps it names are checked.
+	[[ $output == *' (VS Code, Claude Desktop)' ]]
+	pass 'AI tools: selected agent only, skipped when current, agents and setup apart, bundled Claude Code'
 }
 
 test_git_setup_modes() {
@@ -986,11 +1443,11 @@ EOF
 	chmod +x "$root/bin/git" "$root/bin/gh" "$root/bin/explorer.exe"
 	# The prompts read the terminal, not stdin (as when piped): answers go through a pseudo-terminal.
 	printf 'Test User\ntest@example.com\n' | SETUP_LOG="$root/identity.log" PATH="$root/bin:$PATH" HOME="$root/home" \
-		timeout 20 script -qfec 'bash setup-git.sh identity </dev/null' /dev/null >/dev/null
+		timeout 20 script -qfec 'bash common/setup-git.sh identity </dev/null' /dev/null >/dev/null
 	grep -Fqx 'git config --global user.name Test User' "$root/identity.log"
 	grep -Fqx 'git config --global user.email test@example.com' "$root/identity.log"
 	SETUP_LOG="$root/github.log" PATH="$root/bin:$PATH" HOME="$root/home" WSL_INTEROP=1 \
-		bash setup-git.sh github >/dev/null
+		bash common/setup-git.sh github >/dev/null
 	grep -Fqx 'gh config set browser explorer.exe' "$root/github.log"
 	grep -Fqx 'gh auth setup-git --hostname github.com' "$root/github.log"
 	if grep -Fq 'git config --global user.' "$root/github.log"; then
@@ -999,8 +1456,9 @@ EOF
 	pass 'Git setup: identity and GitHub auth independent'
 }
 
-tests=(test_installer_orchestration test_node_installer test_shell_env test_dependency_output test_go_installer
-	test_shell_tools test_ubuntu_cleanup test_release_flow test_zsh_setup test_ai_tools test_git_setup_modes)
+tests=(test_installer_orchestration test_bundle test_menu test_download_helper test_lib_loading test_desktop_status test_desktop_firefox test_node_installer
+	test_shell_env test_dependency_output test_go_installer test_shell_tools test_ubuntu_cleanup test_release_flow
+	test_prompt_setup test_ai_tools test_git_setup_modes)
 for run in "${tests[@]}"; do
 	"$run"
 done

@@ -9,14 +9,15 @@ An opinionated installer for turning a fresh Linux environment into a ready-to-u
 
 | Area | Tools |
 | --- | --- |
-| System | Git, GitHub CLI, Make, zsh, archive utilities, and `awk` when missing |
+| System | Git, GitHub CLI from GitHub's own package repository, Make, archive utilities, current CA certificates, and `awk` when missing. From GitHub's keyring only the key that signs the repository is installed, picked by the fingerprint GitHub publishes; when GitHub signs with a newer key, the step stops until this toolbox lists it |
 | Runtimes | Latest Go with its editor and lint tools (gopls, Delve, impl, goplay, golangci-lint, deadcode, modernize, govulncheck), and latest Node.js LTS through NVM with `typescript-language-server` |
-| Shell | ShellCheck, shfmt, jq, ripgrep, and actionlint |
-| Prompt | zsh with antidote plugins (autosuggestions, syntax highlighting), cached completion and a long shared history, and the Starship prompt in zsh and bash; see [zsh and prompt](#zsh-and-prompt) |
+| Shell | ShellCheck, shfmt, jq, ripgrep, and actionlint, from their latest releases into `/usr/local/bin` for every user. Earlier versions put them, and Starship, in `~/.local/bin`; the installer removes those copies, which would otherwise run first |
+| Prompt | The Starship prompt in bash; see [Prompt](#prompt), and [Shell setup](#shell-setup) for history |
 | AI (optional) | Claude Code and/or Codex CLI, with Bubblewrap and socat for the agent sandbox (on Ubuntu 24.04 it also needs [an AppArmor profile](https://code.claude.com/docs/en/sandboxing#add-an-apparmor-profile-for-bubblewrap); the installer says so when it does), interface skills, `find-skills`, and selected Go skills for each selected agent. On apt and dnf systems Claude Code comes from Anthropic's signed package repository (the `latest` channel, or `stable` when `autoUpdatesChannel` is `stable` in `~/.claude/settings.json`), so system upgrades update it; a copy from the native installer is replaced. Other systems get the native installer. `context-handoff` is installed only with Codex. Claude Code also gets Anthropic's official `gopls-lsp` and `typescript-lsp` plugins (not pinned), which give it Go and TypeScript code intelligence, and the `superpowers`, `frontend-design` and `claude-code-setup` plugins from the same marketplace (not pinned either). The skills are pinned to reviewed commits. Claude Code also gets git guardrails (deny rules for the usual `git push`, `git tag` and `gh release create` commands, approval before `git commit` and `gh pr merge`, no Co-Authored-By trailers and no Claude Code footer on pull requests; other spellings such as `git -C dir push` are not matched), a hook that lints shell scripts and workflows after each edit, and `CLAUDE_CODE_TMPDIR` set to `~/.cache/claude-tmp` (unless you set it already), so its temporary files go to disk rather than to `/tmp`, which many systems keep in memory. |
 | Releases | `gh-release-flow` and user-wide `make` targets |
+| Desktop (optional) | Firefox, VS Code and Claude Desktop from their makers' apt repositories, LibreOffice, GNOME Software, upstream GNOME Shell, more GNOME extensions with their settings, the Adwaita look and a desktop cleanup; see [Desktop](#desktop) |
 
-The installer supports x86-64 and ARM64 on Ubuntu, Debian, Fedora, and RHEL 8 or newer (and compatible) distributions using `apt` or `dnf`.
+The installer supports x86-64 and ARM64 on Ubuntu, Debian, Fedora, and RHEL 8 or newer (and compatible) distributions using `apt` or `dnf`. It checks both the processor and the distribution before the menu, and stops on any other without changing anything, with the address to ask for it.
 
 ## Install
 
@@ -32,16 +33,47 @@ With `wget`:
 wget -qO- https://setup.engmariz.com | bash
 ```
 
-The installer asks for `sudo` before making system changes. It starts with a menu that shows what is already installed:
+That address is the latest release's `install.sh`, the release's only file: every script the installer runs is inside it, so it downloads no other part of the toolbox. Piped into bash, it runs nothing until it has arrived whole, so a download cut off part-way changes nothing. The downloads its steps make use HTTPS only, redirects included.
+
+The installer asks for `sudo` before making system changes. It first asks what the machine is:
+
+```text
+ [?] Environment
+     Up/Down or 1/2 choose, Enter confirms
+   > 1) Server   command-line tools
+     2) Desktop  the same, plus desktop apps and GNOME setup
+```
+
+Desktop is suggested when the installer runs inside a graphical session, and Server otherwise (over SSH, for example). Server shows the items below. Desktop leaves out the Claude Code and Codex CLI items (AI setup applies to the Claude Code inside VS Code and Claude Desktop instead; see [Desktop](#desktop)) and adds the [desktop items](#desktop) after the others. Desktop needs `apt`: elsewhere the installer says so and shows the server items.
+
+Then it asks how much of that environment to install:
+
+```text
+ [?] Server install
+     Up/Down or 1/2 choose, Enter confirms
+   > 1) Full     every suggested item, listed before it runs
+     2) Partial  choose the items from the list
+```
+
+Full prints the list below and installs it without asking which items. On a server that is every suggested item: all but the Ubuntu cleanup, which needs Partial. On a desktop it is every item, including the ones that remove parts of the system (GNOME upstream, Updater cleanup, Desktop cleanup and the Ubuntu cleanup, which deletes all Snap data with no backup), so its row says so and the question starts on Partial:
+
+```text
+ [?] Desktop install
+     Up/Down or 1/2 choose, Enter confirms
+     1) Full     every item, the ones that remove parts of the system too
+   > 2) Partial  choose the items from the list
+```
+
+Partial shows the same list as a menu of what is already installed:
 
 ```text
  [?] Components to install or update
      Up/Down move, Space or number toggles, Enter installs
-   > [x]  1) System packages: git, gh, make, tar, zsh        installed
+   > [x]  1) System packages: git, gh, make, tar             installed
      [x]  2) Go                                              go1.27.2
      [x]  3) Node.js LTS through nvm                         v24.21.0
      [x]  4) Shell tools: jq, ShellCheck, rg, shfmt          installed
-     [x]  5) zsh: Starship prompt, plugins, history          missing: starship
+     [x]  5) Prompt: Starship and history in bash            missing: starship
      [x]  6) GitHub release flow                             not installed
      [x]  7) Claude Code                                     2.1.296
      [x]  8) Codex CLI                                       not installed
@@ -50,9 +82,9 @@ The installer asks for `sudo` before making system changes. It starts with a men
      [ ] 11) Ubuntu cleanup: remove Snaps and all Snap data  Snap present
 ```
 
-Components 1 to 9 start checked. Move with the arrow keys and toggle with Space, or press an item's number to toggle it (0 for item 10; item 11 by arrow keys and Space). Enter installs the checked items.
+Components 1 to 9 start checked. Move with the arrow keys and toggle with Space, or press an item's number to toggle it (0 for item 10; later items by arrow keys and Space). Enter installs the checked items. A list longer than the terminal scrolls as you move: a line above and a line below count the items out of view, and Page Up, Page Down, Home and End move through it too.
 
-Items 7 and 8 install or update only the agents. Item 9 sets up the agents that are installed: their skills, the Claude Code plugins, the guidance block and the Claude Code settings. Its state reads `current`, or `to update:` with the parts that are missing or differ from what this version installs; ticking it brings them up to date without reinstalling an agent. Skills are compared with their pinned commits, the guidance and settings with what the installer would write. Plugins are not pinned, so they count as current once installed. The state is `no agent installed` when neither agent is present, and `unknown` when it could not be read. Git setup starts checked only when the Git name or email is missing or the GitHub CLI is not signed in; when checked, it runs both parts of [Git and GitHub setup](#git-and-github-setup) after the installs. The cleanup appears only on Ubuntu and starts unchecked. Without a terminal, the installer prints the list and uses the default selection, with Git setup unchecked.
+Items 7 and 8 install or update only the agents. Item 9 sets up the agents that are installed: their skills, the Claude Code plugins, the guidance block and the Claude Code settings. Its state reads `current`, or `to update:` with the parts that are missing or differ from what this version installs; ticking it brings them up to date without reinstalling an agent. Skills are compared with their pinned commits, the guidance and settings with what the installer would write. Plugins are not pinned, so they count as current once installed. Claude Code counts as installed when the CLI, the VS Code extension or Claude Desktop has it; when one of the apps does, the state names them, for example `current (VS Code, Claude Desktop)`. The state is `no agent installed` when neither agent is present, and `unknown` when it could not be read. Git setup starts checked only when the Git name or email is missing or the GitHub CLI is not signed in; when checked, it runs both parts of [Git and GitHub setup](#git-and-github-setup) after the installs. The cleanup appears only on Ubuntu and starts unchecked. Without a terminal, the installer asks nothing and installs the suggested items of either environment, with Git setup unchecked: the items that remove parts of the system never run unasked.
 
 Installed components are updated in place. Before a step replaces something you may have set up yourself, it asks first, and the default answer keeps what you have:
 
@@ -61,12 +93,14 @@ Installed components are updated in place. Before a step replaces something you 
 | System packages | Replacing a GitHub CLI package source that has different content |
 | Go | Replacing another Go installation or a different `/etc/profile.d/go.sh` |
 | Node.js | Installing next to a Node.js that nvm does not manage (one without `npx`, or older than 22.20, is not kept), or changing a custom nvm default |
-| Shell tools | Adding a copy in `~/.local/bin` when the tool already exists elsewhere (a Snap copy does not count) |
-| zsh and prompt | Adding a Starship in `~/.local/bin` when one exists elsewhere, replacing a `~/.zshrc` of your own (it keeps a backup), or making zsh your login shell |
+| Shell tools | Adding a copy in `/usr/local/bin` when the tool already exists elsewhere (a Snap copy, or the toolbox's own in `~/.local/bin` from earlier versions, does not count) |
+| Prompt | Adding a Starship in `/usr/local/bin` when one exists elsewhere |
 | Release flow | Replacing a `~/.config/make/release-flow.mk` that has different content |
-| Shell setup | Removing the lines nvm's installer added to `~/.bashrc` or `~/.zshrc`, which load nvm at every shell start |
+| Shell setup | Removing the lines nvm's installer added to `~/.bashrc`, which load nvm at every shell start |
 
-To review the entrypoint first:
+When you answer yes, a settings file is first copied beside itself as `NAME.bak`: the GitHub CLI package source, `/etc/profile.d/go.sh`, `release-flow.mk`, and `~/.bashrc`. Nothing reads these copies, and a later replacement of the same file overwrites its copy. A Go installation that is replaced is not copied.
+
+To review the installer first, every script it runs included:
 
 ```bash
 curl -fsSL https://setup.engmariz.com -o install.sh
@@ -76,11 +110,46 @@ bash install.sh
 
 The Go step builds its tools from source with `go install`, as you, into Go's tools folder (`~/go/bin` unless you set `GOBIN` or `GOPATH`), the folder VS Code's Go extension uses too; the first run takes a few minutes. A tool that fails to build is reported with the command to retry, and the others still install.
 
+## Desktop
+
+Choosing Desktop adds these items to the menu, after Git setup and before the Ubuntu cleanup. They run as you (GNOME settings belong to each user) through `install-desktop.sh`, which uses `sudo` for system changes. They were made on Ubuntu 26.10 with GNOME; on Debian, steps that need Ubuntu's own packages (its wallpaper, Yaru icons) skip those parts, and the GNOME items do nothing without GNOME Shell.
+
+| Item | What it does | Starts |
+| --- | --- | --- |
+| System upgrade | `apt upgrade`, then `autoremove --purge` and `autoclean`. Runs before every other step. Also adds `libssl3t64` where the release has a newer OpenSSL, for programs built against OpenSSL 3 | checked |
+| Firefox | Firefox from Mozilla's apt repository, its key checked against Mozilla's fingerprint, preferred over Ubuntu's Snap-installer package and updated by unattended-upgrades, with Mozilla's language pack when the system's language is not US English. When apt has no Firefox from Mozilla (its repository out of reach), the step stops before installing anything, rather than fall back to the Snap installer. Copies the Snap profile (bookmarks, passwords, add-ons) to `~/.mozilla/firefox` when there is no profile there; close Firefox first | checked |
+| VS Code | VS Code from Microsoft's apt repository, its key checked against Microsoft's fingerprint, updated by unattended-upgrades, with the Claude Code extension (`anthropic.claude-code`; one already installed is left to VS Code's own updates) | checked |
+| Claude Desktop | Claude Desktop from Anthropic's apt repository, updated by unattended-upgrades | checked |
+| LibreOffice | LibreOffice Writer, Calc and Impress as `.deb` packages from the distribution, which updates them with the rest of the system, with the language pack for the system's language (the region's, such as `libreoffice-l10n-pt-br`, where there is one) and, on GNOME, `libreoffice-gnome` for the GTK look and GNOME's network places. Its state names any of the three that is missing, for example `26.8.2.2, no impress` | checked |
+| GNOME Software | GNOME Software, the app store, with its plugins for apt packages and Flatpak, and the Flathub repository added for every user. On Ubuntu it takes the place of the App Center, a Snap that the Ubuntu cleanup removes. On Ubuntu it also lets unattended-upgrades install Ubuntu's bug-fix updates (the `-updates` pocket) in the background, not only its security fixes: GNOME Software would install them only on a restart. Updates then land while you work, and a few (GNOME Shell, graphics drivers) take effect at the next login. This goes away once the toolbox has its own app store that installs `.deb` updates without a restart | checked |
+| GNOME upstream | Dash to Dock and AppIndicator from extensions.gnome.org, Extension Manager, and the GNOME session as the default. Then removes Ubuntu's Shell extensions and the Ubuntu session, with the `ubuntu-desktop` metapackages they take along; the packages those installed are marked as installed by hand first, so a later `apt autoremove` keeps the desktop. Log out and back in afterwards | unchecked |
+| GNOME extensions | Bluetooth Battery Meter, Media Controls and Vitals from extensions.gnome.org (Extension Manager updates them), and Dock Glass, which is not there yet, from its GitHub releases: each run installs its latest release when that is not the one installed. All but Vitals are turned on; Vitals is installed off, until you turn it on in Extension Manager. Then applies the toolbox's settings for these and for Dash to Dock and AppIndicator: a bottom dock with the theme's look and dynamic transparency on every monitor, a click that focuses or minimizes, battery levels as text, and the media controls' layout. Settings that belong to one machine, such as Bluetooth Battery Meter's paired devices, are left alone. Without the GNOME upstream item, the dock settings apply to Ubuntu Dock, which reads the same ones. Its state reads `installed`, how many extensions are left to install, or `settings differ` when one of the settings was changed since. Log out and back in to start extensions it just installed | checked |
+| GNOME look | Adwaita in every app (a user service switches GTK 3 apps between Adwaita and Adwaita-dark with the light/dark style), Yaru icons, orange accent, Ubuntu's wallpaper, minimize and maximize buttons, and Firefox, Claude and VS Code pinned to the dock. Removes Yaru's GTK theme and sounds, and its Shell theme once the Ubuntu session is gone | checked |
+| Updater cleanup | Removes Ubuntu's updaters, `update-manager`, `update-notifier` and `ubuntu-release-upgrader-gtk`, then `autoremove --purge`; GNOME Software shows the updates instead. Only when GNOME Software is installed: otherwise the updaters stay, and the state reads `kept: no GNOME Software`. `sudo do-release-upgrade` still upgrades the release | unchecked |
+| Desktop cleanup | Removes whoopsie, ubuntu-insights, apport, kdump-tools and other crash-dump tools, the Help app and its manuals, `spice-vdagent` (not on a virtual machine) and cloud-init (only when it found no datasource), then `autoremove --purge` | unchecked |
+
+The desktop apps run before the AI setup, so it finds the Claude Code extension the VS Code item just installed. The extension and Claude Desktop's Code tab each run their own copy of Claude Code, and both read `~/.claude`: the AI setup's skills, plugins, `CLAUDE.md` guidance and `settings.json` guardrails apply to both. Without the Claude Code CLI, the setup installs the plugins with the newest of those copies, found afresh on each run since its folder names its version. Claude Desktop's chat does not read `~/.claude`: its skills are added in your Claude account, and its MCP servers in `~/.config/Claude/claude_desktop_config.json`.
+
+An apt source for Mozilla, VS Code or Claude Desktop that another file already holds (Mozilla's own instructions write `mozilla.list`) is kept, and no second one is added: apt warns about a repository listed twice, and refuses to read its sources when the two name different keys.
+
+Removed packages are pinned in `/etc/apt/preferences.d/linux-toolbox-*.pref` so that no other package brings them back; delete a file to allow its packages again. A `~/.config/gtk-4.0/gtk.css` of your own is replaced only after you agree, and kept as `gtk.css.bak`.
+
+The menu shows each item's state: for example `Snap` or `Mozilla 146.0` for Firefox, `Ubuntu session` or `upstream` for GNOME, and how many packages are left to upgrade or remove. When Firefox's Snap profile has not been copied, the Ubuntu cleanup asks before deleting it, and is skipped if you say no.
+
+Run single steps without the menu, or print their states:
+
+```bash
+./desktop/install-desktop.sh --status
+./desktop/install-desktop.sh firefox vscode
+```
+
 ## Shell setup
 
-Every run ends by writing one file, `~/.config/linux-toolbox/env.sh`, that bash and zsh both read: one line in `~/.bashrc` loads it, and one in `~/.zshenv` when zsh is installed (`~/.zshenv` rather than `~/.zshrc`, so the zsh an editor starts to read PATH gets it too). It puts the installed tools on PATH: `~/.local/bin`, Go and the programs `go install` builds, and Node.js. It runs nothing else at start, so a new terminal opens as fast as without it. Open a new terminal after the first run.
+Every run ends by writing one file, `~/.config/linux-toolbox/bashrc`, that one line in `~/.bashrc` loads; put your own settings below that line, so they win. The file is the installer's and is replaced on every run. Open a new terminal after the first run. It holds:
 
-The file is the installer's and is replaced on every run: keep your own settings in your shell's own files.
+- **PATH**, for every shell that reads `~/.bashrc`: `~/.local/bin` (where Claude Code's own installer puts `claude`), Go and the programs `go install` builds, and Node.js.
+- **History**, in shells you type in: 50,000 lines in memory and 10,000 on disk, with their times. Each command is saved as it ends, and an open shell reads other shells' commands at its next start.
+- **The Starship prompt**, once [item 5](#prompt) has installed it.
 
 Node.js comes from `~/.nvm/versions/node/current`, a link to the version nvm's default names. nvm itself loads the first time you type `nvm` in a shell, not at every start, and after a command that can change the default (`nvm alias`, `nvm unalias`, `nvm install`, `nvm uninstall`) it moves the link, so the default applies at once to every shell and editor:
 
@@ -89,28 +158,17 @@ nvm alias default 24   # every shell, including those already open
 nvm use 24             # this shell only
 ```
 
-nvm's installer adds lines to `~/.bashrc` or `~/.zshrc` that load nvm in full at every start, which delays each new terminal; the installer no longer lets it add them, and asks before removing ones that are there.
+nvm's installer adds lines to `~/.bashrc` that load nvm in full at every start, which delays each new terminal; the installer no longer lets it add them, and asks before removing ones that are there.
 
-Known limits: nvm's tab completion is not loaded in bash. A `GOBIN` set only with `go env -w` is not on PATH. If zsh is installed after a run, run the installer again to add its line.
+Known limits: nvm's tab completion is not loaded in bash. A `GOBIN` set only with `go env -w` is not on PATH.
 
-## zsh and prompt
+## Prompt
 
-Item 5 installs [Starship](https://starship.rs) in `~/.local/bin` from its latest release, checked against the checksum published with it, and [antidote](https://github.com/mattmc3/antidote) in `~/.antidote`, which fetches the zsh plugins. Then it writes four files to `~/.config/linux-toolbox`, replaced on every run like `env.sh`:
-
-| File | What it holds |
-| --- | --- |
-| `zshrc` | History (50,000 lines in memory, 10,000 on disk, shared by every open shell), the plugins, completion from a cache checked in full once a day, the aliases Ubuntu's `~/.bashrc` has, and the Starship prompt |
-| `zsh_plugins.txt` | zsh-autosuggestions and zsh-syntax-highlighting, loaded just after the first prompt so a new terminal opens without waiting for them |
-| `bashrc` | For bash: the same prompt, and the same history sizes; each command is saved as it ends, and an open shell reads other shells' commands at its next start |
-| `starship.toml` | The prompt shows your user name everywhere, not only over SSH, and the path from your home folder |
-
-One line in `~/.zshrc` and one in `~/.bashrc` read them; put your own settings below that line, so they win. A `~/.zshrc` that has its own setup is replaced only after you agree: the old one is kept as `~/.zshrc.bak`, and the lines gh release-flow added to it are carried over. When `~/.zshrc` reads the toolbox's file, the step also adds `skip_global_compinit=1` to `~/.zshenv`: on Ubuntu, `/etc/zsh/zshrc` would otherwise run its own, slower completion setup before yours, and skipping it nearly halves the time zsh takes to start. Remove that line too if you remove the toolbox's line from `~/.zshrc`, or Tab completion stops working. Your own `~/.zsh_plugins.txt` adds plugins to the toolbox's list, and your own `~/.config/starship.toml` replaces the toolbox's prompt settings.
-
-Suggestions appear in grey as you type, taken from your history: Right arrow or End accepts one, and Tab still completes. Tab after `make` asks `make` for the targets, as bash does, so it also offers the [release flow's](#releases) `start-dev` and the others that `MAKEFILES` adds.
-
-When your login shell is not zsh, the step asks whether to make it zsh (with `sudo chsh`); it applies from your next login.
+Item 5 installs [Starship](https://starship.rs) in `/usr/local/bin` from its latest release, checked against the checksum published with it, and writes `~/.config/linux-toolbox/starship.toml`, replaced on every run of the item: the prompt shows your user name everywhere, not only over SSH, and the path from your home folder. The toolbox's `bashrc` starts Starship once that file is there. Your own `~/.config/starship.toml` replaces the toolbox's prompt settings.
 
 ## Options
+
+The installer takes no options of its own; `bash install.sh --help` lists the environment variables below, and any other option is refused before anything runs.
 
 Skip the linux-toolbox guidance block in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`, and its permission rules and hooks in `~/.claude/settings.json`:
 
@@ -126,18 +184,24 @@ Skip the menu and the installer's own questions (sudo may still ask for your pas
 LINUX_TOOLBOX_NONINTERACTIVE=1 bash install.sh
 ```
 
+Choose the environment without being asked. Without a terminal, or with `LINUX_TOOLBOX_NONINTERACTIVE=1`, the environment is `server` unless this says otherwise:
+
+```bash
+LINUX_TOOLBOX_ENVIRONMENT=desktop bash install.sh
+```
+
 Install the AI tools for a single agent directly (Node.js and jq must already be installed, for example by components 3 and 4):
 
 ```bash
-./install-ai-tools.sh claude
-./install-ai-tools.sh codex
+./common/install-ai-tools.sh claude
+./common/install-ai-tools.sh codex
 ```
 
 Add `--cli` to install only the agent, `--setup` to set up an agent that is already installed, or `--status` to print the setup state that the menu shows without changing anything:
 
 ```bash
-./install-ai-tools.sh --status
-./install-ai-tools.sh --setup claude
+./common/install-ai-tools.sh --status
+./common/install-ai-tools.sh --setup claude
 ```
 
 ## Git and GitHub setup
@@ -145,27 +209,28 @@ Add `--cli` to install only the agent, `--setup` to set up an agent that is alre
 Configure both Git identity and GitHub authentication:
 
 ```bash
-./setup-git.sh
+./common/setup-git.sh
 ```
 
 Configure them separately:
 
 ```bash
-./setup-git.sh identity
-./setup-git.sh github
+./common/setup-git.sh identity
+./common/setup-git.sh github
 ```
 
 Existing Git name and email values are kept when you press Enter. GitHub CLI authenticates over HTTPS and becomes Git's credential helper.
 
 ## Ubuntu cleanup
 
-Choose option 8 in the installer menu to run the cleanup. It removes Snap applications together with every user's Snap app data, with no backup: on Ubuntu Desktop that includes the Firefox and Thunderbird profiles, so back them up first. It also blocks `snapd` from being reinstalled, disables Ubuntu MOTD news, and purges `apport` (crash reporter), `multipath-tools` (SAN-only, spams the journal), `kdump-tools` (reserves crashkernel RAM) and `landscape-common` (the login sysinfo block; kept on hosts managed by Landscape). Tools that exist only as Snaps, for example a Snap Go or Node.js, are removed too, so keep their menu items checked to get the installer's own copies. On bare-metal installs where cloud-init has no datasource it also disables cloud-init (`/etc/cloud/cloud-init.disabled`); cloud, Proxmox and WSL hosts are left alone. This is destructive and intended only for Ubuntu hosts.
+Tick the Ubuntu cleanup item in the installer menu to run the cleanup. It removes Snap applications together with every user's Snap app data, with no backup: on Ubuntu Desktop that includes the Firefox and Thunderbird profiles, so back them up first. It also blocks `snapd` from being reinstalled, disables Ubuntu MOTD news, and purges `apport` (crash reporter), `multipath-tools` (SAN-only, spams the journal), `kdump-tools` (reserves crashkernel RAM) and `landscape-common` (the login sysinfo block; kept on hosts managed by Landscape). Tools that exist only as Snaps, for example a Snap Go or Node.js, are removed too, so keep their menu items checked to get the installer's own copies. On bare-metal installs where cloud-init has no datasource it also disables cloud-init (`/etc/cloud/cloud-init.disabled`); cloud, Proxmox and WSL hosts are left alone. This is destructive and intended only for Ubuntu hosts.
 
-To review and run it on its own:
+To review and run it on its own, download `lib.sh` with it. The script reads it from its own folder:
 
 ```bash
-curl -fLO https://raw.githubusercontent.com/mordilloSan/linux-toolbox/main/ubuntu-cleanup.sh
-less ubuntu-cleanup.sh
+curl -fLO https://raw.githubusercontent.com/mordilloSan/linux-toolbox/main/server/ubuntu-cleanup.sh
+curl -fLO https://raw.githubusercontent.com/mordilloSan/linux-toolbox/main/common/lib.sh
+less ubuntu-cleanup.sh lib.sh
 sudo bash ubuntu-cleanup.sh
 ```
 
@@ -177,7 +242,17 @@ Run the local installer from the repository root:
 ./install.sh
 ```
 
-Local runs use the sibling scripts in the checkout. Piped installs download child scripts from the entrypoint's configured remote source.
+Local runs use the scripts in the checkout, which sit in three folders beside `install.sh`:
+
+| Folder | Holds |
+| --- | --- |
+| `common/` | `lib.sh` and the scripts both environments run: system packages, Go, Node.js, shell tools, the prompt, release flow, AI tools, the shell setup and Git setup |
+| `desktop/` | `install-desktop.sh`, the desktop items |
+| `server/` | `ubuntu-cleanup.sh`, offered on any Ubuntu, a desktop included |
+
+A release is one file. `make bundle` builds it as `dist/install.sh`: the checkout's `install.sh` with the files of those three folders inside it, which it runs in place of any beside it. The checkout's `install.sh` is not an installer on its own: without the folders beside it, it stops and names the address above.
+
+The scripts share one file, `lib.sh`: the colours, the status lines (`ok`, `info`, `notice`, `fail`, `unsupported`), the yes/no question (`confirm`) and the checks (`require_user`, `require_root`, `require_commands`, `require_arch`, `require_distro`), plus the download helper (`fetch_url`), the copy kept of a file that a step replaces (`backup_file`) and a few lookups that more than one script needs (`pkg_installed`, `proxy_env`, `bundled_claude`). The installer reads it once and puts it in front of every script it runs. A script that you run on its own, such as `./desktop/install-desktop.sh --status`, reads the `lib.sh` in its own folder or else the checkout's `common/lib.sh`, so a downloaded script needs `lib.sh` beside it.
 
 ## Releases
 
@@ -200,7 +275,7 @@ The targets and this `make` behaviour belong to gh-release-flow: the installer r
 
 Open a new terminal after first installing the targets, or when the installer or `make rf-upgrade` says so. Release branches use the `dev/v*` naming convention. If a project Makefile already defines `start-dev`, `open-pr` or `merge-release`, make warns "overriding recipe" on every run there; delete those targets from the project Makefile.
 
-Run `make check` for syntax and style checks, and `make test` for the isolated installer behavior tests. Pull requests run both targets, and a release is published only when the PR's Check workflow passed. Merging a release PR then creates the tag, publishes all scripts as release assets, and pins the entrypoint to that release.
+Run `make check` for syntax and style checks, and `make test` for the isolated installer behavior tests. Pull requests run both targets, and a release is published only when the PR's Check workflow passed. Merging a release PR then creates the tag and publishes the bundled `install.sh` as the release's one file.
 
 ## Security and privacy
 

@@ -2,35 +2,15 @@
 # Install gh-release-flow and user-wide Make targets.
 set -euo pipefail
 
-if ((EUID == 0)); then
-	echo "Run as your regular user, not with sudo." >&2
-	exit 1
-fi
-
-# Ask on the terminal. No terminal or LINUX_TOOLBOX_NONINTERACTIVE=1 answers No.
-confirm() {
-	local answer
-	[[ ${LINUX_TOOLBOX_NONINTERACTIVE:-0} != 1 ]] || return 1
-	{ exec 3<>/dev/tty; } 2>/dev/null || return 1
-	printf '\n \033[33m[?]\033[0m %s [y/N] ' "$1" >&3
-	IFS= read -r answer <&3 || answer=
-	exec 3>&-
-	[[ $answer == [yY] ]]
-}
-
-notice() {
-	printf ' \033[90m[\033[33mNOTICE\033[90m]\033[0m %s\n' "$1"
-}
-
-for command in gh make; do
-	command -v "$command" >/dev/null || {
-		echo "$command is required. Run the complete installer first." >&2
-		exit 1
-	}
-done
+# install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
+# shellcheck source=common/lib.sh
+declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/lib.sh" 2>/dev/null ||
+	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
+require_user
+require_commands gh make
 
 # install --force reports an upgrade of an installed extension without moving its checkout, so upgrade it instead.
-if gh extension list 2>/dev/null | grep -Fq 'mordilloSan/gh-release-flow'; then
+if [[ $(gh extension list 2>/dev/null) == *mordilloSan/gh-release-flow* ]]; then
 	extension_command=(upgrade release-flow)
 else
 	extension_command=(install mordilloSan/gh-release-flow)
@@ -64,10 +44,12 @@ if [[ -e $make_config && $(head -n 1 "$make_config") != '# Written by gh release
 		'' \
 		'# Keep project Makefiles that read MAKEFILE_LIST unaware of this file.' \
 		'MAKEFILE_LIST :=')
-	if [[ $(<"$make_config") != "$old_targets" && $(<"$make_config") != "$current_targets" ]] &&
-		! confirm "$make_config has different content. Replace it with the release-flow targets?"; then
-		notice "Kept the existing $make_config; skipped the Make targets."
-		exit 0
+	if [[ $(<"$make_config") != "$old_targets" && $(<"$make_config") != "$current_targets" ]]; then
+		if ! confirm "$make_config has different content. Replace it with the release-flow targets?"; then
+			notice "Kept the existing $make_config; skipped the Make targets."
+			exit 0
+		fi
+		backup_file "$make_config"
 	fi
 	replace_answer=y
 fi

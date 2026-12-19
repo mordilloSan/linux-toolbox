@@ -7,23 +7,11 @@
 #   --status   print in one line whether that setup is current; changes nothing
 set -euo pipefail
 
-if [[ $EUID -eq 0 ]]; then
-	echo "Run as your regular user, not with sudo." >&2
-	exit 1
-fi
-
-readonly RESET=$'\033[0m'
-readonly GREEN=$'\033[38;5;154m'
-readonly GREY=$'\033[90m'
-readonly BOLD=$'\033[1m'
-
-info() {
-	printf ' %s[%s INFO %s]%s %s\n' "$GREY" "$BOLD" "$GREY" "$RESET" "$1"
-}
-
-ok() {
-	printf ' %s[%s  OK  %s]%s %s\n' "$GREY" "$GREEN" "$GREY" "$RESET" "$1"
-}
+# install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
+# shellcheck source=common/lib.sh
+declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/lib.sh" 2>/dev/null ||
+	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
+require_user
 
 run_quiet() {
 	local output
@@ -36,7 +24,7 @@ run_quiet() {
 run_installer() {
 	local url=$1 output
 	shift
-	if ! output=$({ curl -fsSL --speed-limit 1 --speed-time 60 "$url" | "$@"; } 2>&1); then
+	if ! output=$({ fetch_url "$url" | "$@"; } 2>&1); then
 		[[ -z $output ]] || printf '%s\n' "$output" >&2
 		return 1
 	fi
@@ -52,10 +40,7 @@ esac
 agents=("$@")
 ((${#agents[@]})) || agents=(claude codex)
 for agent in "${agents[@]}"; do
-	[[ $agent == claude || $agent == codex ]] || {
-		echo "Unknown agent: $agent (expected claude or codex)" >&2
-		exit 1
-	}
+	[[ $agent == claude || $agent == codex ]] || fail "Unknown agent: $agent (expected claude or codex)"
 done
 selected() { [[ " ${agents[*]} " == *" $1 "* ]]; }
 
@@ -65,6 +50,13 @@ export PATH="$HOME/.local/bin:$PATH"
 cd "$HOME" 2>/dev/null || cd /
 claude_dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 codex_dir=${CODEX_HOME:-$HOME/.codex}
+
+# Set claude_cmd to the Claude Code that runs the plugin commands: the CLI, or else the newest bundled copy.
+# Its folder holds the version, so it is looked up on every run.
+find_claude() {
+	claude_cmd=$(command -v claude || true)
+	[[ -n $claude_cmd ]] || claude_cmd=$(bundled_claude | sort -t $'\t' -k1,1V | tail -n 1 | cut -f 3)
+}
 
 # What the setup installs. --status compares the machine with these, so they are defined before any step runs.
 plugins=(gopls-lsp typescript-lsp superpowers frontend-design claude-code-setup)
@@ -232,10 +224,20 @@ print_status() {
 			fi
 		fi
 	fi
+	# Name the Claude apps the setup reaches when a bundled copy is among them.
+	local apps=() where=''
+	if selected claude; then
+		mapfile -t apps < <(bundled_claude | cut -f 2 | sort -ru)
+		if ((${#apps[@]})); then
+			! command -v claude >/dev/null || where='CLI, '
+			where=" ($where$(printf '%s, ' "${apps[@]}"))"
+			where=${where%, )}')'
+		fi
+	fi
 	if [[ -n $stale ]]; then
-		printf 'to update: %s\n' "${stale#, }"
+		printf 'to update: %s%s\n' "${stale#, }" "$where"
 	else
-		echo current
+		echo "current$where"
 	fi
 }
 
@@ -244,39 +246,22 @@ if [[ $mode == status ]]; then
 	exit 0
 fi
 
-for command in curl jq npx; do
-	command -v "$command" >/dev/null || {
-		echo "$command is required. Run the complete installer first." >&2
-		exit 1
-	}
-done
-if command -v apt-get >/dev/null && command -v dpkg >/dev/null; then
-	pkg_manager=apt
-elif command -v dnf >/dev/null && command -v rpm >/dev/null; then
-	pkg_manager=dnf
-else
-	pkg_manager=
-fi
+require_commands curl jq npx
+# pkg_manager is empty on a distribution without apt or dnf: Claude Code then comes from its own installer.
+detect_distro
 # sudo resets the environment, so pass any proxy settings on explicitly.
-root_env=()
-for var in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do
-	[[ -z ${!var:-} ]] || root_env+=("$var=${!var}")
-done
+mapfile -t root_env < <(proxy_env)
 if [[ $mode != setup ]]; then
 	# Claude Code's sandbox needs both bubblewrap and socat on Linux.
 	info "Installing or updating bubblewrap and socat..."
 	if ! command -v bwrap >/dev/null || ! command -v socat >/dev/null; then
-		command -v sudo >/dev/null || {
-			echo "sudo is required to install bubblewrap and socat." >&2
-			exit 1
-		}
+		command -v sudo >/dev/null || fail "sudo is required to install bubblewrap and socat."
 		if [[ $pkg_manager == apt ]]; then
 			run_quiet sudo env "${root_env[@]}" apt-get -o DPkg::Lock::Timeout=300 install -y -qq bubblewrap socat
 		elif [[ $pkg_manager == dnf ]]; then
 			run_quiet sudo env "${root_env[@]}" dnf install -y -q bubblewrap socat
 		else
-			echo "Install bubblewrap and socat with your system package manager." >&2
-			exit 1
+			fail "Install bubblewrap and socat with your system package manager."
 		fi
 	fi
 	# Ubuntu 23.10+ blocks unprivileged user namespaces, and bwrap then needs an AppArmor profile.
@@ -306,10 +291,7 @@ install_agent() {
 	info "Installing or updating $name${before:+ (found $before)}..."
 	"$@"
 	hash -r
-	command -v "$command" >/dev/null || {
-		echo "$name installation failed." >&2
-		exit 1
-	}
+	command -v "$command" >/dev/null || fail "$name installation failed."
 	after=$(version_of "$command")
 	if [[ -n $before && $before == "$after" ]]; then
 		ok "$name $after is already up to date"
@@ -332,7 +314,7 @@ install_claude_package() {
 	if ! grep -qsE '^[^#]*downloads\.claude\.ai/claude-code/(apt|rpm)/' \
 		/etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources /etc/yum.repos.d/*.repo; then
 		tmp=$(mktemp -d)
-		curl -fsSL --speed-limit 1 --speed-time 60 https://downloads.claude.ai/keys/claude-code.asc -o "$tmp/claude-code.asc"
+		fetch_url https://downloads.claude.ai/keys/claude-code.asc -o "$tmp/claude-code.asc"
 		if ! command -v gpg >/dev/null; then
 			if [[ $pkg_manager == apt ]]; then
 				run_quiet sudo env "${root_env[@]}" apt-get -o DPkg::Lock::Timeout=300 install -y -qq gpg
@@ -379,7 +361,7 @@ if [[ $mode != setup ]] && selected claude; then
 	stable | rc) channel=stable ;;
 	*) channel=latest ;;
 	esac
-	latest=$(curl -fsSL --speed-limit 1 --speed-time 60 "https://downloads.claude.ai/claude-code-releases/$channel" 2>/dev/null || true)
+	latest=$(fetch_url "https://downloads.claude.ai/claude-code-releases/$channel" 2>/dev/null || true)
 	if [[ -n $pkg_manager ]]; then
 		# A copy from the native installer is replaced by the package even when it is up to date.
 		! native_claude || latest=
@@ -390,7 +372,7 @@ if [[ $mode != setup ]] && selected claude; then
 fi
 
 if [[ $mode != setup ]] && selected codex; then
-	latest=$(curl -fsSL --speed-limit 1 --speed-time 60 https://releases.openai.com/codex/channels/latest 2>/dev/null |
+	latest=$(fetch_url https://releases.openai.com/codex/channels/latest 2>/dev/null |
 		sed -n 's/.*"tag_name": *"rust-v\([^"]*\)".*/\1/p' || true)
 	install_agent Codex codex "$latest" run_installer https://chatgpt.com/codex/install.sh env CODEX_NON_INTERACTIVE=1 sh
 fi
@@ -400,21 +382,20 @@ fi
 skill_agents=()
 ! selected codex || skill_agents+=(codex)
 ! selected claude || skill_agents+=(claude-code)
-for agent in "${agents[@]}"; do
-	command -v "$agent" >/dev/null || {
-		echo "$agent is not installed. Install it first, or run without --setup." >&2
-		exit 1
-	}
-done
-
+! selected codex || command -v codex >/dev/null || fail "codex is not installed. Install it first, or run without --setup."
 if selected claude; then
+	find_claude
+	[[ -n $claude_cmd ]] || fail "Claude Code is not installed (no CLI, VS Code extension or Claude Desktop). Install it first, or run without --setup."
+	if ! command -v claude >/dev/null; then
+		info "No Claude Code CLI; using the copy at $claude_cmd"
+	fi
 	info "Installing the Claude Code plugins..."
 	# Anthropic's official marketplace; Claude Code normally has it already.
-	claude plugin marketplace update claude-plugins-official >/dev/null 2>&1 ||
-		run_quiet claude plugin marketplace add anthropics/claude-plugins-official
+	"$claude_cmd" plugin marketplace update claude-plugins-official >/dev/null 2>&1 ||
+		run_quiet "$claude_cmd" plugin marketplace add anthropics/claude-plugins-official
 	# The two LSP plugins run gopls and typescript-language-server, which the Go and Node.js steps install.
 	for plugin in "${plugins[@]}"; do
-		run_quiet claude plugin install "$plugin@claude-plugins-official" --yes
+		run_quiet "$claude_cmd" plugin install "$plugin@claude-plugins-official" --yes
 		ok "$plugin installed"
 	done
 fi

@@ -1,7 +1,6 @@
 # shellcheck shell=bash
-# Written by linux-toolbox to ~/.config/linux-toolbox/env.sh, and replaced on every run: keep your own
-# settings in your shell's own files. Bash reads it from ~/.bashrc and zsh from ~/.zshenv, so both shells
-# find the same tools. It runs nothing at start, so a new shell opens as fast as without it.
+# Written by linux-toolbox to ~/.config/linux-toolbox/bashrc, and replaced on every run. Keep your own settings
+# in ~/.bashrc, after the line that reads this file, so they win over these.
 
 # Put a folder first on PATH, unless it is already there.
 linux_toolbox_path() {
@@ -56,3 +55,24 @@ linux_toolbox_nvm() {
 	}
 }
 linux_toolbox_nvm
+
+# The rest only for shells you type in.
+case $- in *i*) ;; *) return ;; esac
+
+# History: 50,000 lines in memory and 10,000 on disk, with their times. Each command is saved as it ends, so
+# every shell's commands reach the file; a shell that is open reads the others' at its next start.
+# shellcheck disable=SC2034
+HISTSIZE=50000 HISTFILESIZE=10000 HISTCONTROL=ignoreboth HISTTIMEFORMAT='%F %T '
+shopt -s histappend histverify
+case "${PROMPT_COMMAND-} ${STARSHIP_PROMPT_COMMAND-}" in
+*'history -a'*) ;;
+*) PROMPT_COMMAND="history -a${PROMPT_COMMAND:+; $PROMPT_COMMAND}" ;;
+esac
+
+# Prompt: Starship once the toolbox's prompt item has set it up, with your ~/.config/starship.toml when you have one.
+if command -v starship >/dev/null && [ -r "$HOME/.config/linux-toolbox/starship.toml" ]; then
+	if [ -z "${STARSHIP_CONFIG-}" ] && [ ! -e "$HOME/.config/starship.toml" ]; then
+		export STARSHIP_CONFIG="$HOME/.config/linux-toolbox/starship.toml"
+	fi
+	eval "$(starship init bash)"
+fi

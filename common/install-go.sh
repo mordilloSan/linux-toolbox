@@ -1,46 +1,18 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Install the current stable Go system-wide.
 # Usage: sudo bash install-go.sh
 set -euo pipefail
 
-if [[ $EUID -ne 0 ]]; then
-	echo "Run as root: sudo bash $0" >&2
-	exit 1
-fi
+# install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
+# shellcheck source=common/lib.sh
+declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/lib.sh" 2>/dev/null ||
+	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
+require_root
 
-# Ask on the terminal. No terminal or LINUX_TOOLBOX_NONINTERACTIVE=1 answers No.
-confirm() {
-	local answer
-	[[ ${LINUX_TOOLBOX_NONINTERACTIVE:-0} != 1 ]] || return 1
-	{ exec 3<>/dev/tty; } 2>/dev/null || return 1
-	printf '\n \033[33m[?]\033[0m %s [y/N] ' "$1" >&3
-	IFS= read -r answer <&3 || answer=
-	exec 3>&-
-	[[ $answer == [yY] ]]
-}
+version=$(fetch_url 'https://go.dev/VERSION?m=text' | sed -n '1s/^go//p')
+[[ $version =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || fail "Invalid Go version returned by go.dev: $version"
 
-notice() {
-	printf ' \033[90m[\033[33mNOTICE\033[90m]\033[0m %s\n' "$1"
-}
-
-ok() {
-	printf ' \033[90m[\033[38;5;154m  OK  \033[90m]\033[0m %s\n' "$1"
-}
-
-version=$(curl -fsSL --speed-limit 1 --speed-time 60 'https://go.dev/VERSION?m=text' | sed -n '1s/^go//p')
-[[ $version =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || {
-	echo "Invalid Go version returned by go.dev: $version" >&2
-	exit 1
-}
-
-case $(uname -m) in
-x86_64 | amd64) goarch=amd64 ;;
-aarch64 | arm64) goarch=arm64 ;;
-*)
-	echo "Unsupported architecture: $(uname -m)" >&2
-	exit 1
-	;;
-esac
+require_arch
 
 # Go's official location. Other versions per project come from Go itself (GOTOOLCHAIN, go.mod).
 go_root=/usr/local/go
@@ -82,13 +54,14 @@ if [[ $installed != "$version" ]]; then
 	# so a failed download or unpack never leaves the machine without a working Go.
 	tmp_dir=$(mktemp -d "$go_root.new.XXXXXX")
 	trap 'rm -rf "$tmp_dir"' EXIT
-	curl -fsSL --speed-limit 1 --speed-time 60 "https://go.dev/dl/go$version.linux-$goarch.tar.gz" \
-		-o "$tmp_dir/go.tar.gz"
+	fetch_url "https://go.dev/dl/go$version.linux-$go_arch.tar.gz" -o "$tmp_dir/go.tar.gz"
 	tar -C "$tmp_dir" -xzf "$tmp_dir/go.tar.gz"
 	[[ ! -e $go_root && ! -L $go_root ]] || mv "$go_root" "$tmp_dir/old"
 	mv "$tmp_dir/go" "$go_root"
 fi
 
+# A profile file with other content is replaced only after a yes to the question above.
+[[ ! -e /etc/profile.d/go.sh || -n $owned ]] || backup_file /etc/profile.d/go.sh
 printf '%s\n' "$profile_line" >/etc/profile.d/go.sh
 chmod 644 /etc/profile.d/go.sh
 ln -sfn "$go_root/bin/go" /usr/local/bin/go

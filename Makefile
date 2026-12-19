@@ -1,9 +1,9 @@
-.PHONY: help check test
+.PHONY: help check test bundle
 .DEFAULT_GOAL := help
 
 # Read here, before any include, so it names this file even when MAKEFILES loads others.
 THIS_MAKEFILE := $(lastword $(MAKEFILE_LIST))
-SHELL_FILES := $(wildcard *.sh) test
+SHELL_FILES := $(wildcard *.sh common/*.sh desktop/*.sh server/*.sh) bundle test
 
 # The installer's status tag, coloured only on a terminal and never with NO_COLOR set.
 ifeq ($(NO_COLOR)$(if $(MAKE_TERMOUT),,plain),)
@@ -26,3 +26,8 @@ check: ## Lint the shell scripts and workflows (shellcheck, shfmt, actionlint)
 
 test: ## Run the test suite
 	@bash test
+
+bundle: ## Build a release's single-file installer, dist/install.sh
+	@mkdir -p dist
+	@bash bundle >dist/install.sh
+	@echo ' $(ok) dist/install.sh: $(words $(wildcard common/*.sh desktop/*.sh server/*.sh)) files inside'
