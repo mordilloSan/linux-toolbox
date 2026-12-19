@@ -35,9 +35,8 @@ for step; do
 		exit 2
 	}
 done
-if ! command -v apt-get >/dev/null || ! command -v dpkg-query >/dev/null; then
-	fail "The desktop setup needs apt (Debian, Ubuntu and their derivatives)."
-fi
+detect_distro
+[[ $pkg_manager == apt ]] || fail "The desktop setup needs apt (Debian, Ubuntu and their derivatives)."
 
 # What the steps remove. The status reads these lists too, so they come before any step.
 telemetry_packages=(

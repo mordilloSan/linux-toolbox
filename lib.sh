@@ -72,9 +72,48 @@ require_arch() {
 	esac
 }
 
-# Succeeds when the package is installed: dpkg answers on apt systems, rpm on the others.
+# Set pkg_manager to apt or dnf when the distribution's family (its ID, then its ID_LIKE) uses one of them and
+# its commands are there. Empty otherwise.
+select_package_manager() {
+	local family=" $1 ${2:-} "
+	pkg_manager=
+	if command -v apt-get >/dev/null && command -v dpkg >/dev/null &&
+		[[ $family == *" debian "* || $family == *" ubuntu "* ]]; then
+		pkg_manager=apt
+	elif command -v dnf >/dev/null && command -v rpm >/dev/null &&
+		[[ $family == *" fedora "* || $family == *" rhel "* ]]; then
+		pkg_manager=dnf
+	fi
+}
+
+# Set distro (the ID in /etc/os-release, such as ubuntu), distro_name (as people write it, such as
+# "Ubuntu 26.10") and pkg_manager. LINUX_TOOLBOX_OS_RELEASE names another file to read; the tests use it.
+detect_distro() {
+	local ID='' ID_LIKE='' PRETTY_NAME='' file=${LINUX_TOOLBOX_OS_RELEASE:-/etc/os-release}
+	if [[ -r $file ]]; then
+		# shellcheck source=/dev/null
+		. "$file"
+	elif [[ -f /etc/debian_version ]]; then
+		ID=debian
+	elif [[ -f /etc/redhat-release ]]; then
+		ID=rhel
+	fi
+	# shellcheck disable=SC2034
+	distro=${ID:-unknown}
+	distro_name=${PRETTY_NAME:-${ID:-unknown}}
+	select_package_manager "${ID:-unknown}" "$ID_LIKE"
+}
+
+# Stop unless the toolbox installs packages on this distribution.
+require_distro() {
+	detect_distro
+	[[ -n $pkg_manager ]] ||
+		fail "Unsupported distribution: $distro_name. The toolbox needs apt (Debian, Ubuntu) or dnf (Fedora, RHEL)."
+}
+
+# Succeeds when the package is installed. detect_distro comes first: it sets pkg_manager.
 pkg_installed() {
-	if command -v apt-get >/dev/null && command -v dpkg-query >/dev/null; then
+	if [[ $pkg_manager == apt ]]; then
 		[[ $(dpkg-query -W -f='${Status}' "$1" 2>/dev/null) == 'install ok installed' ]]
 	else
 		rpm -q "$1" &>/dev/null

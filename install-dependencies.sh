@@ -11,36 +11,6 @@ export DEBIAN_FRONTEND=noninteractive
 declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/lib.sh" 2>/dev/null ||
 	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 
-# ---------- Distro Detection ----------
-distro=""
-pkg_manager=""
-select_package_manager() {
-	local family=" $1 ${2:-} "
-	pkg_manager=""
-
-	if command -v apt-get >/dev/null 2>&1 && command -v dpkg >/dev/null 2>&1 &&
-		[[ "$family" == *" debian "* || "$family" == *" ubuntu "* ]]; then
-		pkg_manager=apt
-	elif command -v dnf >/dev/null 2>&1 && command -v rpm >/dev/null 2>&1 &&
-		[[ "$family" == *" fedora "* || "$family" == *" rhel "* ]]; then
-		pkg_manager=dnf
-	fi
-}
-
-detect_distro() {
-	local ID="" ID_LIKE=""
-	if [[ -f /etc/os-release ]]; then
-		# shellcheck disable=SC1091
-		. /etc/os-release
-	elif [[ -f /etc/debian_version ]]; then
-		ID=debian
-	elif [[ -f /etc/redhat-release ]]; then
-		ID=rhel
-	fi
-	distro="${ID:-unknown}"
-	select_package_manager "$distro" "$ID_LIKE"
-}
-
 # ---------- Package helpers ----------
 pkg_install() {
 	local package output
@@ -77,10 +47,6 @@ apt_update() {
 
 # ---------- Packages ----------
 install_packages() {
-	if [[ -z "$pkg_manager" ]]; then
-		fail "Unsupported distribution: ${distro}"
-	fi
-
 	local packages=(git gh make tar gzip)
 	# Node.js 25 and newer need libatomic.
 	[[ "$pkg_manager" == apt ]] && packages+=(xz-utils libatomic1) || packages+=(xz libatomic)
@@ -140,8 +106,8 @@ install_packages() {
 # In a function that only a direct run calls: the tests read this file to try its functions one by one.
 main() {
 	require_root
-	detect_distro
-	info "Detected distribution: $BOLD$distro$RESET"
+	require_distro
+	info "Detected distribution: $BOLD$distro_name$RESET"
 
 	install_packages
 }

@@ -114,7 +114,7 @@ choose_environment() {
 		;;
 	*) fail "LINUX_TOOLBOX_ENVIRONMENT is '$LINUX_TOOLBOX_ENVIRONMENT'; use server or desktop." ;;
 	esac
-	if [[ $environment == desktop ]] && ! command -v apt-get >/dev/null; then
+	if [[ $environment == desktop && $pkg_manager != apt ]]; then
 		notice "The desktop items need apt; showing the server items only."
 		environment=server
 	fi
@@ -267,7 +267,7 @@ choose_components() {
 			states+=("${desktop_state[$name]:-unknown}")
 		done
 	fi
-	if grep -Eq '^ID="?ubuntu"?$' /etc/os-release 2>/dev/null; then
+	if [[ $distro == ubuntu ]]; then
 		keys+=(cleanup)
 		labels+=('Ubuntu cleanup: remove Snaps and all Snap data')
 		if command -v snap >/dev/null; then states+=('Snap present'); else states+=('Snap not present'); fi
@@ -415,9 +415,11 @@ main() {
 	step "Preflight checks"
 	[[ $(uname -s) == Linux ]] || fail "This installer supports Linux only."
 	require_arch
+	ok "$(uname -m) is supported"
+	require_distro
+	ok "$distro_name ($pkg_manager) is supported"
 	command -v sudo >/dev/null || fail "sudo is required."
 	sudo -v || fail "Unable to authenticate with sudo."
-	ok "Linux $(uname -m) is supported"
 
 	# Detect tools from earlier runs that are not on the default PATH yet.
 	export PATH="${NVM_DIR:-$HOME/.nvm}/versions/node/current/bin:$HOME/.local/bin:$PATH"

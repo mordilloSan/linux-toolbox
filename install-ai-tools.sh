@@ -247,13 +247,8 @@ if [[ $mode == status ]]; then
 fi
 
 require_commands curl jq npx
-if command -v apt-get >/dev/null && command -v dpkg >/dev/null; then
-	pkg_manager=apt
-elif command -v dnf >/dev/null && command -v rpm >/dev/null; then
-	pkg_manager=dnf
-else
-	pkg_manager=
-fi
+# pkg_manager is empty on a distribution without apt or dnf: Claude Code then comes from its own installer.
+detect_distro
 # sudo resets the environment, so pass any proxy settings on explicitly.
 mapfile -t root_env < <(proxy_env)
 if [[ $mode != setup ]]; then

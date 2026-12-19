@@ -9,9 +9,8 @@ declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/li
 	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_root
 
-[[ -r /etc/os-release ]] || fail "Cannot determine the operating system (/etc/os-release is unreadable)"
-os_id=$(sed -n 's/^ID=//p' /etc/os-release | head -n1 | tr -d '"')
-[[ $os_id == ubuntu ]] || fail "This script supports Ubuntu only (detected: ${os_id:-unknown})"
+detect_distro
+[[ $distro == ubuntu ]] || fail "This script supports Ubuntu only (detected: $distro_name)"
 
 # ========== 1. MOTD cleanup ==========
 info "Removing Ubuntu MOTD noise scripts..."

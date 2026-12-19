@@ -17,7 +17,7 @@ An opinionated installer for turning a fresh Linux environment into a ready-to-u
 | Releases | `gh-release-flow` and user-wide `make` targets |
 | Desktop (optional) | Firefox, VS Code and Claude Desktop from their makers' apt repositories, upstream GNOME Shell, the Adwaita look and a desktop cleanup; see [Desktop](#desktop) |
 
-The installer supports x86-64 and ARM64 on Ubuntu, Debian, Fedora, and RHEL 8 or newer (and compatible) distributions using `apt` or `dnf`.
+The installer supports x86-64 and ARM64 on Ubuntu, Debian, Fedora, and RHEL 8 or newer (and compatible) distributions using `apt` or `dnf`. It checks both the processor and the distribution before the menu, and stops on any other without changing anything.
 
 ## Install
 
@@ -220,7 +220,7 @@ Run the local installer from the repository root:
 
 Local runs use the sibling scripts in the checkout. Piped installs download child scripts from the entrypoint's configured remote source.
 
-The scripts share one file, `lib.sh`: the colours, the status lines (`ok`, `info`, `notice`, `fail`), the yes/no question (`confirm`) and the checks (`require_user`, `require_root`, `require_commands`, `require_arch`), plus the download helper (`fetch_url`) and a few lookups that more than one script needs (`pkg_installed`, `proxy_env`, `bundled_claude`). The installer reads it once and puts it in front of every script it runs. A script that you run on its own, such as `./install-desktop.sh --status`, reads the `lib.sh` in its own folder, so keep the two together.
+The scripts share one file, `lib.sh`: the colours, the status lines (`ok`, `info`, `notice`, `fail`), the yes/no question (`confirm`) and the checks (`require_user`, `require_root`, `require_commands`, `require_arch`, `require_distro`), plus the download helper (`fetch_url`) and a few lookups that more than one script needs (`pkg_installed`, `proxy_env`, `bundled_claude`). The installer reads it once and puts it in front of every script it runs. A script that you run on its own, such as `./install-desktop.sh --status`, reads the `lib.sh` in its own folder, so keep the two together.
 
 ## Releases
 
