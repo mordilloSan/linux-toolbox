@@ -159,6 +159,37 @@ require_root() {
 	((EUID == 0)) || fail "Run as root, with sudo."
 }
 
+# The folder for the programs the toolbox downloads: /usr/local/bin, for every user, where dpkg never writes and
+# sudo finds them. LINUX_TOOLBOX_BIN_DIR puts them in another folder, which must be yours: no sudo then.
+bin_dir=${LINUX_TOOLBOX_BIN_DIR:-/usr/local/bin}
+
+# Install a downloaded program as $bin_dir/$2. Earlier versions of the toolbox put it in ~/.local/bin, which comes
+# before /usr/local/bin on PATH: that copy goes, so this one is the one that runs.
+install_bin() {
+	local old=$HOME/.local/bin/$2
+	if [[ -n ${LINUX_TOOLBOX_BIN_DIR:-} ]]; then
+		install -Dm755 "$1" "$bin_dir/$2"
+	else
+		sudo install -Dm755 "$1" "$bin_dir/$2"
+	fi
+	if [[ $bin_dir != "$HOME/.local/bin" && -e $old ]]; then
+		rm -f -- "$old"
+		notice "Removed the old copy in $old"
+	fi
+}
+
+# Succeeds when the toolbox should install $1: it is missing, or the copy on PATH is its own, from a Snap
+# (sandboxed away from home files, and the Ubuntu cleanup deletes it), or the user wants the latest beside another.
+wanted() {
+	local existing
+	existing=$(command -v "$1" || true)
+	[[ -z $existing || $existing == "$bin_dir/$1" || $existing == "$HOME/.local/bin/$1" || $existing == /snap/* ]] &&
+		return 0
+	confirm "$1 found at $existing. Also install the latest $1 in $bin_dir?" && return 0
+	notice "Kept $existing"
+	return 1
+}
+
 # curl for every download, with curl's own arguments: HTTPS only, redirects included, and no more than a minute
 # without data. A download saved to a file (-o) is tried again when the transfer fails. One that is printed is
 # not: curl would print the part it already had a second time.

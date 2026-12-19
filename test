@@ -900,7 +900,7 @@ EOF
 }
 
 test_shell_tools() {
-	local root="$test_dir/shell-tools" command status
+	local root="$test_dir/shell-tools" command status output
 	mkdir -p "$root/bin" "$root/assets/sc/shellcheck-v1" "$root/assets/rg/ripgrep-1" "$root/assets/al"
 	# Only the commands the script needs, so tools already on this machine are not found.
 	for command in awk bash cat chmod dirname gzip install mkdir mktemp rm sha256sum tar; do
@@ -947,11 +947,18 @@ https://api.github.com/repos/*)
 esac
 EOF
 	chmod +x "$root/bin/curl" "$root/bin/uname"
-	MOCK_ASSETS="$root/assets" LINUX_TOOLBOX_BIN_DIR="$root/out" LINUX_TOOLBOX_NONINTERACTIVE=1 \
-		PATH="$root/bin" HOME="$root/home" bash common/install-shell-tools.sh >/dev/null
+	# Earlier versions installed the tools in ~/.local/bin. Those copies count as the toolbox's own, with nobody to
+	# ask, and go once the new ones are in place.
+	mkdir -p "$root/home/.local/bin"
+	printf '#!/bin/sh\necho old\n' | tee "$root/home/.local/bin/jq" >"$root/home/.local/bin/rg"
+	chmod +x "$root/home/.local/bin/"*
+	output=$(MOCK_ASSETS="$root/assets" LINUX_TOOLBOX_BIN_DIR="$root/out" LINUX_TOOLBOX_NONINTERACTIVE=1 \
+		PATH="$root/bin:$root/home/.local/bin" HOME="$root/home" bash common/install-shell-tools.sh)
 	for command in jq shellcheck rg shfmt actionlint; do
 		[[ -x $root/out/$command ]]
 	done
+	[[ ! -e $root/home/.local/bin/jq && ! -e $root/home/.local/bin/rg ]]
+	grep -Fq "Removed the old copy in $root/home/.local/bin/rg" <<<"$output"
 	[[ $("$root/out/shfmt") == shfmt_v1_linux_amd64 ]]
 	# A download that does not match its checksum stops the script and installs nothing.
 	for command in jq-linux-amd64 shfmt_v1_linux_amd64; do

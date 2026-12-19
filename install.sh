@@ -497,6 +497,8 @@ main() {
 	fi
 
 	step "Verifying installation"
+	# Forget where commands were found: the steps may have removed an old copy in ~/.local/bin.
+	hash -r
 	for command in "${commands[@]}"; do
 		command -v "$command" >/dev/null || fail "$command was not found after installation."
 	done

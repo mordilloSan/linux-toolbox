@@ -11,7 +11,7 @@ An opinionated installer for turning a fresh Linux environment into a ready-to-u
 | --- | --- |
 | System | Git, GitHub CLI from GitHub's own package repository, Make, archive utilities, current CA certificates, and `awk` when missing. From GitHub's keyring only the key that signs the repository is installed, picked by the fingerprint GitHub publishes; when GitHub signs with a newer key, the step stops until this toolbox lists it |
 | Runtimes | Latest Go with its editor and lint tools (gopls, Delve, impl, goplay, golangci-lint, deadcode, modernize, govulncheck), and latest Node.js LTS through NVM with `typescript-language-server` |
-| Shell | ShellCheck, shfmt, jq, ripgrep, and actionlint |
+| Shell | ShellCheck, shfmt, jq, ripgrep, and actionlint, from their latest releases into `/usr/local/bin` for every user. Earlier versions put them, and Starship, in `~/.local/bin`; the installer removes those copies, which would otherwise run first |
 | Prompt | The Starship prompt in bash; see [Prompt](#prompt), and [Shell setup](#shell-setup) for history |
 | AI (optional) | Claude Code and/or Codex CLI, with Bubblewrap and socat for the agent sandbox (on Ubuntu 24.04 it also needs [an AppArmor profile](https://code.claude.com/docs/en/sandboxing#add-an-apparmor-profile-for-bubblewrap); the installer says so when it does), interface skills, `find-skills`, and selected Go skills for each selected agent. On apt and dnf systems Claude Code comes from Anthropic's signed package repository (the `latest` channel, or `stable` when `autoUpdatesChannel` is `stable` in `~/.claude/settings.json`), so system upgrades update it; a copy from the native installer is replaced. Other systems get the native installer. `context-handoff` is installed only with Codex. Claude Code also gets Anthropic's official `gopls-lsp` and `typescript-lsp` plugins (not pinned), which give it Go and TypeScript code intelligence, and the `superpowers`, `frontend-design` and `claude-code-setup` plugins from the same marketplace (not pinned either). The skills are pinned to reviewed commits. Claude Code also gets git guardrails (deny rules for the usual `git push`, `git tag` and `gh release create` commands, approval before `git commit` and `gh pr merge`, no Co-Authored-By trailers and no Claude Code footer on pull requests; other spellings such as `git -C dir push` are not matched), a hook that lints shell scripts and workflows after each edit, and `CLAUDE_CODE_TMPDIR` set to `~/.cache/claude-tmp` (unless you set it already), so its temporary files go to disk rather than to `/tmp`, which many systems keep in memory. |
 | Releases | `gh-release-flow` and user-wide `make` targets |
@@ -93,8 +93,8 @@ Installed components are updated in place. Before a step replaces something you 
 | System packages | Replacing a GitHub CLI package source that has different content |
 | Go | Replacing another Go installation or a different `/etc/profile.d/go.sh` |
 | Node.js | Installing next to a Node.js that nvm does not manage (one without `npx`, or older than 22.20, is not kept), or changing a custom nvm default |
-| Shell tools | Adding a copy in `~/.local/bin` when the tool already exists elsewhere (a Snap copy does not count) |
-| Prompt | Adding a Starship in `~/.local/bin` when one exists elsewhere |
+| Shell tools | Adding a copy in `/usr/local/bin` when the tool already exists elsewhere (a Snap copy, or the toolbox's own in `~/.local/bin` from earlier versions, does not count) |
+| Prompt | Adding a Starship in `/usr/local/bin` when one exists elsewhere |
 | Release flow | Replacing a `~/.config/make/release-flow.mk` that has different content |
 | Shell setup | Removing the lines nvm's installer added to `~/.bashrc`, which load nvm at every shell start |
 
@@ -147,7 +147,7 @@ Run single steps without the menu, or print their states:
 
 Every run ends by writing one file, `~/.config/linux-toolbox/bashrc`, that one line in `~/.bashrc` loads; put your own settings below that line, so they win. The file is the installer's and is replaced on every run. Open a new terminal after the first run. It holds:
 
-- **PATH**, for every shell that reads `~/.bashrc`: `~/.local/bin`, Go and the programs `go install` builds, and Node.js.
+- **PATH**, for every shell that reads `~/.bashrc`: `~/.local/bin` (where Claude Code's own installer puts `claude`), Go and the programs `go install` builds, and Node.js.
 - **History**, in shells you type in: 50,000 lines in memory and 10,000 on disk, with their times. Each command is saved as it ends, and an open shell reads other shells' commands at its next start.
 - **The Starship prompt**, once [item 5](#prompt) has installed it.
 
@@ -164,7 +164,7 @@ Known limits: nvm's tab completion is not loaded in bash. A `GOBIN` set only wit
 
 ## Prompt
 
-Item 5 installs [Starship](https://starship.rs) in `~/.local/bin` from its latest release, checked against the checksum published with it, and writes `~/.config/linux-toolbox/starship.toml`, replaced on every run of the item: the prompt shows your user name everywhere, not only over SSH, and the path from your home folder. The toolbox's `bashrc` starts Starship once that file is there. Your own `~/.config/starship.toml` replaces the toolbox's prompt settings.
+Item 5 installs [Starship](https://starship.rs) in `/usr/local/bin` from its latest release, checked against the checksum published with it, and writes `~/.config/linux-toolbox/starship.toml`, replaced on every run of the item: the prompt shows your user name everywhere, not only over SSH, and the path from your home folder. The toolbox's `bashrc` starts Starship once that file is there. Your own `~/.config/starship.toml` replaces the toolbox's prompt settings.
 
 ## Options
 

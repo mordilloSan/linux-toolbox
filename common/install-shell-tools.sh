@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the latest shell tools for the current user.
+# Install the latest shell tools in /usr/local/bin, for every user.
 set -euo pipefail
 
 # install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
@@ -15,18 +15,6 @@ require_arch
 mkdir -p "$HOME/.cache"
 tmp_dir=$(mktemp -d "$HOME/.cache/linux-toolbox.XXXXXX")
 trap 'rm -rf "$tmp_dir"' EXIT
-install_dir=${LINUX_TOOLBOX_BIN_DIR:-$HOME/.local/bin}
-
-# Install a tool unless a copy outside install_dir exists and the user keeps it.
-wanted() {
-	local existing
-	existing=$(command -v "$1" || true)
-	# A Snap copy is sandboxed away from home files, and the Ubuntu cleanup deletes it: treat it as missing.
-	[[ -z $existing || $existing == "$install_dir/$1" || $existing == /snap/* ]] && return 0
-	confirm "$1 found at $existing. Also install the latest $1 in $install_dir?" && return 0
-	notice "Kept $existing"
-	return 1
-}
 
 # jq is always downloaded because it resolves the other release assets.
 jq_asset="jq-linux-$go_arch"
@@ -38,7 +26,7 @@ printf '%s  %s\n' "$jq_checksum" "$tmp_dir/jq" | sha256sum --check --quiet
 chmod 755 "$tmp_dir/jq"
 if wanted jq; then
 	info "Installing or updating jq..."
-	install -Dm755 "$tmp_dir/jq" "$install_dir/jq"
+	install_bin "$tmp_dir/jq" jq
 	ok "jq installed"
 fi
 
@@ -69,7 +57,7 @@ if wanted shellcheck; then
 	shellcheck_archive="$tmp_dir/shellcheck.tar.gz"
 	download koalaman/shellcheck "\\.linux\\.${machine_arch}\\.tar\\.gz$" "$shellcheck_archive"
 	tar -xzf "$shellcheck_archive" -C "$tmp_dir/shellcheck" --strip-components=1
-	install -Dm755 "$tmp_dir/shellcheck/shellcheck" "$install_dir/shellcheck"
+	install_bin "$tmp_dir/shellcheck/shellcheck" shellcheck
 	ok "ShellCheck installed"
 fi
 
@@ -78,14 +66,14 @@ if wanted rg; then
 	ripgrep_archive="$tmp_dir/ripgrep.tar.gz"
 	download BurntSushi/ripgrep "-${machine_arch}-unknown-linux-musl\\.tar\\.gz$" "$ripgrep_archive"
 	tar -xzf "$ripgrep_archive" -C "$tmp_dir/ripgrep" --strip-components=1
-	install -Dm755 "$tmp_dir/ripgrep/rg" "$install_dir/rg"
+	install_bin "$tmp_dir/ripgrep/rg" rg
 	ok "ripgrep installed"
 fi
 
 if wanted shfmt; then
 	info "Installing or updating shfmt..."
 	download mvdan/sh "_linux_${go_arch}$" "$tmp_dir/shfmt"
-	install -Dm755 "$tmp_dir/shfmt" "$install_dir/shfmt"
+	install_bin "$tmp_dir/shfmt" shfmt
 	ok "shfmt installed"
 fi
 
@@ -94,6 +82,6 @@ if wanted actionlint; then
 	actionlint_archive="$tmp_dir/actionlint.tar.gz"
 	download rhysd/actionlint "_linux_${go_arch}\\.tar\\.gz$" "$actionlint_archive"
 	tar -xzf "$actionlint_archive" -C "$tmp_dir/actionlint"
-	install -Dm755 "$tmp_dir/actionlint/actionlint" "$install_dir/actionlint"
+	install_bin "$tmp_dir/actionlint/actionlint" actionlint
 	ok "actionlint installed"
 fi

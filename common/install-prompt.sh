@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Install the Starship prompt and its settings in ~/.config/linux-toolbox/starship.toml. The toolbox's bashrc, which
-# the shell setup writes, starts Starship once that file is there.
+# Install the Starship prompt in /usr/local/bin, and its settings in ~/.config/linux-toolbox/starship.toml. The
+# toolbox's bashrc, which the shell setup writes, starts Starship once that file is there.
 set -euo pipefail
 
 # install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
@@ -13,16 +13,12 @@ require_commands curl install sha256sum tar
 require_arch
 
 config_dir=$HOME/.config/linux-toolbox
-install_dir=${LINUX_TOOLBOX_BIN_DIR:-$HOME/.local/bin}
 mkdir -p "$HOME/.cache" "$config_dir"
 tmp_dir=$(mktemp -d "$HOME/.cache/linux-toolbox.XXXXXX")
 trap 'rm -rf "$tmp_dir"' EXIT
 
-# Starship from its latest release, checked against the checksum published beside it. A Snap copy does not
-# count, as with the shell tools.
-existing=$(command -v starship || true)
-if [[ -z $existing || $existing == "$install_dir/starship" || $existing == /snap/* ]] ||
-	confirm "starship found at $existing. Also install the latest starship in $install_dir?"; then
+# Starship from its latest release, checked against the checksum published beside it.
+if wanted starship; then
 	info "Installing or updating Starship..."
 	url=https://github.com/starship/starship/releases/latest/download/starship-$machine_arch-unknown-linux-musl.tar.gz
 	checksum=$(fetch_url "$url.sha256")
@@ -31,10 +27,8 @@ if [[ -z $existing || $existing == "$install_dir/starship" || $existing == /snap
 	fetch_url "$url" -o "$tmp_dir/starship.tar.gz"
 	printf '%s  %s\n' "$checksum" "$tmp_dir/starship.tar.gz" | sha256sum --check --quiet
 	tar -xzf "$tmp_dir/starship.tar.gz" -C "$tmp_dir" starship
-	install -Dm755 "$tmp_dir/starship" "$install_dir/starship"
+	install_bin "$tmp_dir/starship" starship
 	ok "Starship installed"
-else
-	notice "Kept $existing"
 fi
 
 toml=$config_dir/starship.toml
