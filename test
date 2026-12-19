@@ -595,13 +595,14 @@ test_dependency_output() (
 	pkg_install make >/dev/null
 	[[ $(tail -n 1 "$log") == 'dnf install -y -q --best make' ]]
 
-	# The GitHub CLI repository, with the system's settings folder moved into the test folder. The fake gpg
-	# reports the primary keys in gpg_keys, each with a subkey that is not compared.
-	local fs="$test_dir/packages-fs" list keyring github_keys gpg_keys rpm_status=0
+	# The GitHub CLI repository, with the system's settings folder moved into the test folder. The downloaded
+	# keyring holds the keys in gpg_keys; the fake gpg exports the one it is asked for when it is among them.
+	local fs="$test_dir/packages-fs" list keyring github_key gpg_keys rpm_status=0
 	list=$fs/etc/apt/sources.list.d/github-cli.list
 	keyring=$fs/etc/apt/keyrings/githubcli-archive-keyring.gpg
-	github_keys='2C6106201985B60E6C7AC87323F3D4EA75716059 7F38BBB59D064DBCB3D84D725612B36462313325'
-	gpg_keys=$github_keys
+	github_key=7F38BBB59D064DBCB3D84D725612B36462313325
+	# As GitHub serves it: the expired key, then the one that signs. A third key stands for one that is not GitHub's.
+	gpg_keys="2C6106201985B60E6C7AC87323F3D4EA75716059 $github_key 790BC7277767219C42C86F933B4FE6ACC0B21F32"
 	mkdir -p "${list%/*}"
 	echo 'deb https://cli.github.com/packages old main' >"$list"
 	# shellcheck source=./install-dependencies.sh
@@ -612,10 +613,8 @@ test_dependency_output() (
 	}
 	# shellcheck disable=SC2317,SC2329
 	gpg() {
-		local key
-		for key in $gpg_keys; do
-			printf 'pub:-:\nfpr:::::::::%s:\nsub:-:\nfpr:::::::::0000:\n' "$key"
-		done
+		[[ " $* " == *' --export '* && " $gpg_keys " == *" ${!#} "* ]] || return 0
+		if [[ " $* " == *' --armor '* ]]; then echo "armored key ${!#}"; else echo "key ${!#}"; fi
 	}
 	# shellcheck disable=SC2317,SC2329
 	dpkg() { echo amd64; }
@@ -626,7 +625,7 @@ test_dependency_output() (
 	# shellcheck disable=SC2317,SC2329
 	rpm() {
 		[[ $1 == --import ]] || return 0
-		echo "$*" >>"$log.rpm"
+		cat "${!#}" >>"$log.rpm"
 		return "$rpm_status"
 	}
 	pkg_manager=apt
@@ -634,18 +633,20 @@ test_dependency_output() (
 	output=$(LINUX_TOOLBOX_NONINTERACTIVE=1 install_packages)
 	grep -Fq 'Kept the existing GitHub CLI repository' <<<"$output"
 	[[ $(<"$list") == *' old main' && ! -e $keyring ]]
-	# After a yes, a keyring with a key that is not GitHub's stops the step before anything is written.
+	# After a yes, a keyring without GitHub's signing key stops the step before anything is written.
 	# shellcheck disable=SC2317,SC2329
 	confirm() { :; }
-	if (gpg_keys="$github_keys 790BC7277767219C42C86F933B4FE6ACC0B21F32" && install_packages) >"$log.refused" 2>&1; then
+	if (gpg_keys='2C6106201985B60E6C7AC87323F3D4EA75716059 790BC7277767219C42C86F933B4FE6ACC0B21F32' &&
+		install_packages) >"$log.refused" 2>&1; then
 		return 1
 	fi
-	grep -Fq 'The GitHub CLI signing key from https://cli.github.com/packages is not one the toolbox knows' "$log.refused"
+	grep -Fq 'does not hold the GitHub CLI signing key the toolbox knows' "$log.refused"
 	[[ $(<"$list") == *' old main' && ! -e $keyring && ! -e $list.bak ]]
-	# With GitHub's keys the source is replaced, and the one it replaces is kept beside it.
+	# With it, that key alone is installed, not the expired one or any other the keyring holds. The source is
+	# replaced, and the one it replaces is kept beside it.
 	output=$(install_packages)
 	grep -Fq "Kept the previous $list as $list.bak" <<<"$output"
-	[[ $(<"$list.bak") == *' old main' && $(<"$keyring") == keyring ]]
+	[[ $(<"$list.bak") == *' old main' && $(<"$keyring") == "key $github_key" ]]
 	[[ $(<"$list") == "deb [arch=amd64 signed-by=$keyring] https://cli.github.com/packages stable main" ]]
 	# The certificates are updated on every run, with the other packages.
 	grep -q '^update ' "$log.repo"
@@ -654,11 +655,11 @@ test_dependency_output() (
 	rm "$list.bak"
 	(install_packages) >/dev/null
 	[[ ! -e $list.bak ]]
-	# On dnf the checked key goes to rpm before the repository file is written. When rpm refuses the key,
+	# On dnf the same key goes to rpm, as text, before the repository file is written. When rpm refuses it,
 	# the repository is still set up, and dnf imports the key itself.
 	pkg_manager=dnf
 	(install_packages) >/dev/null
-	[[ $(<"$log.rpm") == '--import '*/keyring.asc && $(<"$fs/etc/yum.repos.d/gh-cli.repo") == '[gh-cli]' ]]
+	[[ $(<"$log.rpm") == "armored key $github_key" && $(<"$fs/etc/yum.repos.d/gh-cli.repo") == '[gh-cli]' ]]
 	rm "$fs/etc/yum.repos.d/gh-cli.repo"
 	output=$(rpm_status=1 && install_packages 2>&1)
 	grep -Fq 'rpm did not import the GitHub CLI signing key' <<<"$output"

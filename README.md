@@ -9,7 +9,7 @@ An opinionated installer for turning a fresh Linux environment into a ready-to-u
 
 | Area | Tools |
 | --- | --- |
-| System | Git, GitHub CLI from GitHub's own package repository, Make, archive utilities, current CA certificates, and `awk` when missing. The repository's signing keys are checked against the fingerprints GitHub publishes; a key that GitHub adds later stops the step until this toolbox lists it |
+| System | Git, GitHub CLI from GitHub's own package repository, Make, archive utilities, current CA certificates, and `awk` when missing. From GitHub's keyring only the key that signs the repository is installed, picked by the fingerprint GitHub publishes; when GitHub signs with a newer key, the step stops until this toolbox lists it |
 | Runtimes | Latest Go with its editor and lint tools (gopls, Delve, impl, goplay, golangci-lint, deadcode, modernize, govulncheck), and latest Node.js LTS through NVM with `typescript-language-server` |
 | Shell | ShellCheck, shfmt, jq, ripgrep, and actionlint |
 | Prompt | The Starship prompt in bash; see [Prompt](#prompt), and [Shell setup](#shell-setup) for history |
