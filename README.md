@@ -15,7 +15,7 @@ An opinionated installer for turning a fresh Linux environment into a ready-to-u
 | Prompt | The Starship prompt in bash; see [Prompt](#prompt), and [Shell setup](#shell-setup) for history |
 | AI (optional) | Claude Code and/or Codex CLI, with Bubblewrap and socat for the agent sandbox (on Ubuntu 24.04 it also needs [an AppArmor profile](https://code.claude.com/docs/en/sandboxing#add-an-apparmor-profile-for-bubblewrap); the installer says so when it does), interface skills, `find-skills`, and selected Go skills for each selected agent. On apt and dnf systems Claude Code comes from Anthropic's signed package repository (the `latest` channel, or `stable` when `autoUpdatesChannel` is `stable` in `~/.claude/settings.json`), so system upgrades update it; a copy from the native installer is replaced. Other systems get the native installer. `context-handoff` is installed only with Codex. Claude Code also gets Anthropic's official `gopls-lsp` and `typescript-lsp` plugins (not pinned), which give it Go and TypeScript code intelligence, and the `superpowers`, `frontend-design` and `claude-code-setup` plugins from the same marketplace (not pinned either). The skills are pinned to reviewed commits. Claude Code also gets git guardrails (deny rules for the usual `git push`, `git tag` and `gh release create` commands, approval before `git commit` and `gh pr merge`, no Co-Authored-By trailers and no Claude Code footer on pull requests; other spellings such as `git -C dir push` are not matched), a hook that lints shell scripts and workflows after each edit, and `CLAUDE_CODE_TMPDIR` set to `~/.cache/claude-tmp` (unless you set it already), so its temporary files go to disk rather than to `/tmp`, which many systems keep in memory. |
 | Releases | `gh-release-flow` and user-wide `make` targets |
-| Desktop (optional) | Firefox, VS Code and Claude Desktop from their makers' apt repositories, upstream GNOME Shell, the Adwaita look and a desktop cleanup; see [Desktop](#desktop) |
+| Desktop (optional) | Firefox, VS Code and Claude Desktop from their makers' apt repositories, GNOME Software, upstream GNOME Shell, the Adwaita look and a desktop cleanup; see [Desktop](#desktop) |
 
 The installer supports x86-64 and ARM64 on Ubuntu, Debian, Fedora, and RHEL 8 or newer (and compatible) distributions using `apt` or `dnf`. It checks both the processor and the distribution before the menu, and stops on any other without changing anything, with the address to ask for it.
 
@@ -46,7 +46,25 @@ The installer asks for `sudo` before making system changes. It first asks what t
 
 Desktop is suggested when the installer runs inside a graphical session, and Server otherwise (over SSH, for example). Server shows the items below. Desktop leaves out the Claude Code and Codex CLI items (AI setup applies to the Claude Code inside VS Code and Claude Desktop instead; see [Desktop](#desktop)) and adds the [desktop items](#desktop) after the others. Desktop needs `apt`: elsewhere the installer says so and shows the server items.
 
-Then it shows a menu of what is already installed:
+Then it asks how much of that environment to install:
+
+```text
+ [?] Server install
+     Up/Down or 1/2 choose, Enter confirms
+   > 1) Full     every suggested item, listed before it runs
+     2) Partial  choose the items from the list
+```
+
+Full prints the list below and installs it without asking which items. On a server that is every suggested item: all but the Ubuntu cleanup, which needs Partial. On a desktop it is every item, including the ones that remove parts of the system (GNOME upstream, Desktop cleanup and the Ubuntu cleanup, which deletes all Snap data with no backup), so its row says so and the question starts on Partial:
+
+```text
+ [?] Desktop install
+     Up/Down or 1/2 choose, Enter confirms
+     1) Full     every item, the ones that remove parts of the system too
+   > 2) Partial  choose the items from the list
+```
+
+Partial shows the same list as a menu of what is already installed:
 
 ```text
  [?] Components to install or update
@@ -66,7 +84,7 @@ Then it shows a menu of what is already installed:
 
 Components 1 to 9 start checked. Move with the arrow keys and toggle with Space, or press an item's number to toggle it (0 for item 10; later items by arrow keys and Space). Enter installs the checked items. A list longer than the terminal scrolls as you move: a line above and a line below count the items out of view, and Page Up, Page Down, Home and End move through it too.
 
-Items 7 and 8 install or update only the agents. Item 9 sets up the agents that are installed: their skills, the Claude Code plugins, the guidance block and the Claude Code settings. Its state reads `current`, or `to update:` with the parts that are missing or differ from what this version installs; ticking it brings them up to date without reinstalling an agent. Skills are compared with their pinned commits, the guidance and settings with what the installer would write. Plugins are not pinned, so they count as current once installed. Claude Code counts as installed when the CLI, the VS Code extension or Claude Desktop has it; when one of the apps does, the state names them, for example `current (VS Code, Claude Desktop)`. The state is `no agent installed` when neither agent is present, and `unknown` when it could not be read. Git setup starts checked only when the Git name or email is missing or the GitHub CLI is not signed in; when checked, it runs both parts of [Git and GitHub setup](#git-and-github-setup) after the installs. The cleanup appears only on Ubuntu and starts unchecked. Without a terminal, the installer prints the list and uses the default selection, with Git setup unchecked.
+Items 7 and 8 install or update only the agents. Item 9 sets up the agents that are installed: their skills, the Claude Code plugins, the guidance block and the Claude Code settings. Its state reads `current`, or `to update:` with the parts that are missing or differ from what this version installs; ticking it brings them up to date without reinstalling an agent. Skills are compared with their pinned commits, the guidance and settings with what the installer would write. Plugins are not pinned, so they count as current once installed. Claude Code counts as installed when the CLI, the VS Code extension or Claude Desktop has it; when one of the apps does, the state names them, for example `current (VS Code, Claude Desktop)`. The state is `no agent installed` when neither agent is present, and `unknown` when it could not be read. Git setup starts checked only when the Git name or email is missing or the GitHub CLI is not signed in; when checked, it runs both parts of [Git and GitHub setup](#git-and-github-setup) after the installs. The cleanup appears only on Ubuntu and starts unchecked. Without a terminal, the installer asks nothing and installs the suggested items of either environment, with Git setup unchecked: the items that remove parts of the system never run unasked.
 
 Installed components are updated in place. Before a step replaces something you may have set up yourself, it asks first, and the default answer keeps what you have:
 
@@ -102,6 +120,7 @@ Choosing Desktop adds these items to the menu, after Git setup and before the Ub
 | Firefox | Firefox from Mozilla's apt repository, its key checked against Mozilla's fingerprint, preferred over Ubuntu's Snap-installer package and updated by unattended-upgrades, with Mozilla's language pack when the system's language is not US English. When apt has no Firefox from Mozilla (its repository out of reach), the step stops before installing anything, rather than fall back to the Snap installer. Copies the Snap profile (bookmarks, passwords, add-ons) to `~/.mozilla/firefox` when there is no profile there; close Firefox first | checked |
 | VS Code | VS Code from Microsoft's apt repository, its key checked against Microsoft's fingerprint, updated by unattended-upgrades, with the Claude Code extension (`anthropic.claude-code`; one already installed is left to VS Code's own updates) | checked |
 | Claude Desktop | Claude Desktop from Anthropic's apt repository | checked |
+| GNOME Software | GNOME Software, the app store, with its plugin for apt packages. On Ubuntu it takes the place of the App Center, a Snap that the Ubuntu cleanup removes | checked |
 | GNOME upstream | Dash to Dock and AppIndicator from extensions.gnome.org, Extension Manager, and the GNOME session as the default. Then removes Ubuntu's Shell extensions and the Ubuntu session, with the `ubuntu-desktop` metapackages they take along; the packages those installed are marked as installed by hand first, so a later `apt autoremove` keeps the desktop. Log out and back in afterwards | unchecked |
 | GNOME look | Adwaita in every app (a user service switches GTK 3 apps between Adwaita and Adwaita-dark with the light/dark style), Yaru icons, orange accent, Ubuntu's wallpaper, minimize and maximize buttons, and Firefox, Claude and VS Code pinned to the dock. Removes Yaru's GTK theme and sounds, and its Shell theme once the Ubuntu session is gone | checked |
 | Desktop cleanup | Removes whoopsie, ubuntu-insights, apport, kdump-tools and other crash-dump tools, the Help app and its manuals, `spice-vdagent` (not on a virtual machine) and cloud-init (only when it found no datasource), then `autoremove --purge` | unchecked |

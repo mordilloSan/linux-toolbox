@@ -14,7 +14,9 @@ usage() {
 Usage: bash install.sh [-h | --help]
    or: curl -fsSL https://setup.engmariz.com | bash
 
-Shows what is installed, asks which components to install or update, then runs them.
+Asks for a full or a partial install, shows what is installed, then installs or updates the
+components: the suggested ones on a server and every one on a desktop (full), or the ones you
+choose (partial).
 Run it as your regular user; it uses sudo where it needs root.
 
 The installer takes no options. These environment variables answer its questions:
@@ -58,11 +60,12 @@ step() {
 selected() { [[ " $components " == *" $1 "* ]]; }
 
 # The desktop items, in the order they run: apps before the dock pins them, Firefox before the Ubuntu cleanup.
-desktop_keys=(upgrade firefox vscode claude-desktop gnome look debloat)
+desktop_keys=(upgrade firefox vscode claude-desktop software gnome look debloat)
 desktop_labels=('System upgrade: apt upgrade and autoremove' 'Firefox .deb from Mozilla, auto-updated'
-	'VS Code .deb from Microsoft, auto-updated' 'Claude Desktop' 'GNOME upstream: session, dock, AppIndicator'
+	'VS Code .deb from Microsoft, auto-updated' 'Claude Desktop' 'GNOME Software: the app store'
+	'GNOME upstream: session, dock, AppIndicator'
 	'GNOME look: Adwaita, Yaru icons, dock pins' 'Desktop cleanup: telemetry, crash reports, Help')
-desktop_titles=('System upgrade' Firefox 'VS Code' 'Claude Desktop' 'Upstream GNOME Shell' 'GNOME look'
+desktop_titles=('System upgrade' Firefox 'VS Code' 'Claude Desktop' 'GNOME Software' 'Upstream GNOME Shell' 'GNOME look'
 	'Desktop cleanup')
 desktop_script=
 
@@ -89,6 +92,25 @@ choose_environment() {
 		environment=server
 	fi
 	ok "Environment: $environment"
+}
+
+# Set scope to full or partial. A full server install is every suggested item; a full desktop install is every
+# item. A partial one asks which. With no terminal, or LINUX_TOOLBOX_NONINTERACTIVE=1, scope is suggested: the
+# suggested items of either environment, with nothing asked.
+choose_scope() {
+	local names=(full partial) menu_rows menu_cursor=0
+	menu_rows=('Full     every suggested item, listed before it runs' 'Partial  choose the items from the list')
+	# Every desktop item includes the ones that remove parts of the system, so Enter alone does not take it.
+	if [[ $environment == desktop ]]; then
+		menu_rows[0]='Full     every item, the ones that remove parts of the system too'
+		menu_cursor=1
+	fi
+	scope=suggested
+	if open_terminal; then
+		menu one "${environment^} install" 'Up/Down or 1/2 choose, Enter confirms'
+		exec 3>&-
+		scope=${names[menu_cursor]}
+	fi
 }
 
 # Succeeds when the agent is installed. Claude Code also comes inside the VS Code extension and Claude Desktop,
@@ -148,7 +170,7 @@ read_git_state() {
 	[[ -z $name || -z $email ]] || ((! signed_in)) || git_ready=1
 }
 
-# Show every component with its detected state, then read the selection.
+# Show every component with its detected state. A partial install then reads the selection.
 choose_components() {
 	local keys labels states i agent ai_agents=() git_state='' git_ready=0 interactive=1 state_dir
 	keys=(packages go node shell prompt release claude codex aisetup git)
@@ -244,12 +266,13 @@ choose_components() {
 	fi
 	rm -rf -- "$state_dir"
 	# One row an item, for the menu and for the printed list. Items that remove parts of the system start
-	# unchecked.
-	local menu_rows=() menu_picked=() menu_cursor=0
+	# unchecked, except in a full desktop install, which is every item.
+	local menu_rows=() menu_picked=() menu_cursor=0 removals=0
+	[[ $environment != desktop || $scope != full ]] || removals=1
 	for i in "${!keys[@]}"; do
 		printf -v 'menu_rows[i]' '%-47s %s%s%s' "${labels[i]}" "$GREY" "${states[i]}" "$RESET"
 		case ${keys[i]} in
-		gnome | debloat | cleanup) menu_picked[i]=0 ;;
+		gnome | debloat | cleanup) menu_picked[i]=$removals ;;
 		*) menu_picked[i]=1 ;;
 		esac
 	done
@@ -261,15 +284,17 @@ choose_components() {
 		done
 	fi
 
-	if ((interactive)); then
+	if ((interactive)) && [[ $scope == partial ]]; then
 		menu many 'Components to install or update' 'Up/Down move, Space or number toggles, Enter installs'
-		exec 3>&-
 	else
+		# A full install, and a run with nobody to ask, take the items as ticked above.
 		printf '\n %s[?]%s Components to install or update:\n' "$YELLOW" "$RESET"
 		for i in "${!keys[@]}"; do
 			printf '     %s %2d) %s\n' "$( ((menu_picked[i])) && echo '[x]' || echo '[ ]')" $((i + 1)) "${menu_rows[i]}"
 		done
 	fi
+	# Without a terminal nothing is open, and closing it is no error.
+	exec 3>&-
 	components=
 	for i in "${!keys[@]}"; do
 		((menu_picked[i] == 0)) || components+="${keys[i]} "
@@ -343,6 +368,7 @@ main() {
 	# Detect tools from earlier runs that are not on the default PATH yet.
 	export PATH="${NVM_DIR:-$HOME/.nvm}/versions/node/current/bin:$HOME/.local/bin:$PATH"
 	choose_environment
+	choose_scope
 	choose_components
 	agents=()
 	for agent in claude codex; do

@@ -7,6 +7,7 @@
 #                   unattended-upgrades; copies the Snap profile
 #   vscode          VS Code .deb from Microsoft, updated by unattended-upgrades, with the Claude Code extension
 #   claude-desktop  Claude Desktop from Anthropic's apt repository
+#   software        GNOME Software, the app store, with its plugin for apt packages
 #   gnome           Dash to Dock and AppIndicator from extensions.gnome.org, Extension Manager, and the GNOME
 #                   session in place of the Ubuntu session and Ubuntu's extensions
 #   look            Adwaita in every app (following light/dark), Yaru icons, orange accent, Ubuntu wallpaper,
@@ -22,7 +23,7 @@ declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/li
 	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_user
 
-all_steps=(upgrade firefox vscode claude-desktop gnome look debloat)
+all_steps=(upgrade firefox vscode claude-desktop software gnome look debloat)
 status=0
 if [[ ${1:-} == --status ]]; then
 	status=1
@@ -285,6 +286,10 @@ state_claude_desktop() {
 	deb_version claude-desktop
 }
 
+state_software() {
+	deb_version gnome-software
+}
+
 state_gnome() {
 	local extension
 	have_gnome || {
@@ -440,6 +445,13 @@ step_claude_desktop() {
 	fi
 	apt_install claude-desktop
 	ok "Claude Desktop $(deb_version claude-desktop)"
+}
+
+# GNOME Software from the distribution: on Ubuntu it takes the place of the App Center, a Snap that the Ubuntu
+# cleanup removes. Its Recommends bring the plugin that lists and updates apt packages.
+step_software() {
+	apt_install gnome-software
+	ok "GNOME Software $(deb_version gnome-software)"
 }
 
 # Ubuntu's additions to GNOME Shell give way to GNOME's own: Dash to Dock and AppIndicator from

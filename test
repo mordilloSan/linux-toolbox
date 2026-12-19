@@ -78,15 +78,26 @@ EOF
 	grep -Fq 'Could not install impl; run: go install github.com/josharian/impl@latest' <<<"$output"
 	diff -u "$root/expected" "$root/remote"
 
-	# On a terminal, Enter takes the suggested environment (server, with no graphical session) and then the
-	# menu as shown. With no Git identity the Git item starts checked and runs both Git steps.
+	# On a terminal, Enter takes the suggested environment (server, with no graphical session) and then a full
+	# install: the items as listed, with no list to tick. With no Git identity the Git item starts checked and
+	# runs both Git steps.
 	output=$(printf '\n\n' | MOCK_CURL_LOG="$root/interactive" PATH="$root/bin:$PATH" HOME="$root/home" \
 		timeout 20 script -qfec 'bash <install.sh' /dev/null)
-	grep -Fq '10) Git identity and GitHub sign-in' <<<"$output"
+	grep -Fq 'Server install' <<<"$output"
+	grep -Eq '\[x\] 10\) Git identity and GitHub sign-in' <<<"$output"
+	[[ $output != *'Space or number toggles'* ]]
 	grep -Fq 'Environment: server' <<<"$output"
 	grep -Fq 'Git identity configured' <<<"$output"
 	grep -Fq 'GitHub authentication configured' <<<"$output"
 	diff -u <(cat "$root/expected" && echo setup-git.sh) "$root/interactive"
+
+	# A partial install (2, then Enter) shows the list to tick: Space unticks the first item, the system packages.
+	output=$(printf '\n2\n \n' | MOCK_CURL_LOG="$root/partial" PATH="$root/bin:$PATH" HOME="$root/home" \
+		timeout 20 script -qfec 'bash <install.sh' /dev/null)
+	grep -Fq 'Space or number toggles' <<<"$output"
+	[[ $output != *'System dependencies installed'* ]]
+	grep -Fq 'Shell tools installed' <<<"$output"
+	diff -u <(grep -vx install-dependencies.sh "$root/expected" && echo setup-git.sh) "$root/partial"
 
 	# A failed download stops the run with a FAILED line, before any later step.
 	if output=$(MOCK_CURL_FAIL=install-node.sh MOCK_CURL_LOG="$root/failed" PATH="$root/bin:$PATH" \
@@ -129,15 +140,35 @@ EOF
 	grep -Eq '\[x\]  9\) System upgrade: apt upgrade and autoremove .*unknown' <<<"$output"
 	grep -Eq '\[x\] 10\) Firefox' <<<"$output"
 	# The items that remove parts of the system start unchecked.
-	grep -Eq '\[ \] 13\) GNOME upstream' <<<"$output"
-	grep -Eq '\[ \] 15\) Desktop cleanup' <<<"$output"
+	grep -Eq '\[ \] 14\) GNOME upstream' <<<"$output"
+	grep -Eq '\[ \] 16\) Desktop cleanup' <<<"$output"
 	[[ $output != *'AI tools installed'* ]]
 	# The upgrade is the first step; the GNOME look runs after the apps it pins to the dock.
-	grep -Fq '1/12 System upgrade' <<<"$output"
+	grep -Fq '1/13 System upgrade' <<<"$output"
 	grep -Fq 'VS Code done' <<<"$output"
 	[[ $(grep -o 'Claude Desktop done\|GNOME look done' <<<"$output" | tr '\n' ' ') == 'Claude Desktop done GNOME look done ' ]]
 	[[ $output != *'Upstream GNOME Shell done'* ]]
 	diff -u <(sed '2a install-desktop.sh' "$root/expected") "$root/desktop"
+
+	# On a terminal the desktop question starts on Partial. A full desktop install (1, then Enter) is every item:
+	# the ones that remove parts of the system run too, the Ubuntu cleanup last.
+	output=$(printf '1\n' | MOCK_CURL_LOG="$root/desktop-full" PATH="$root/bin:$PATH" HOME="$root/home" \
+		LINUX_TOOLBOX_ENVIRONMENT=desktop timeout 20 script -qfec 'bash <install.sh' /dev/null)
+	grep -Fq 'Desktop install' <<<"$output"
+	[[ $output != *'Space or number toggles'* ]]
+	grep -Eq '\[x\] 14\) GNOME upstream' <<<"$output"
+	grep -Eq '\[x\] 16\) Desktop cleanup' <<<"$output"
+	grep -Eq '\[x\] 17\) Ubuntu cleanup' <<<"$output"
+	grep -Fq 'Upstream GNOME Shell done' <<<"$output"
+	grep -Fq 'Desktop cleanup done' <<<"$output"
+	grep -Fq 'Ubuntu cleanup complete' <<<"$output"
+	grep -Fxq ubuntu-cleanup.sh "$root/desktop-full"
+	# Enter alone takes Partial, whose list starts with those items unchecked.
+	output=$(printf '\n\n' | MOCK_CURL_LOG="$root/desktop-partial" PATH="$root/bin:$PATH" HOME="$root/home" \
+		LINUX_TOOLBOX_ENVIRONMENT=desktop timeout 20 script -qfec 'bash <install.sh' /dev/null)
+	grep -Fq 'Space or number toggles' <<<"$output"
+	[[ $output != *'Upstream GNOME Shell done'* && $output != *'Ubuntu cleanup complete'* ]]
+	[[ $(grep -c ubuntu-cleanup.sh "$root/desktop-partial" || true) == 0 ]]
 
 	# A server needs no desktop script, and a misspelt environment stops before any step.
 	[[ $(grep -c install-desktop.sh "$root/remote" || true) == 0 ]]
@@ -378,7 +409,7 @@ EOF
 	output=$(MOCK_INSTALLED='code ubuntu-session apport yelp' PATH="$root/bin:$PATH" HOME="$root/home" \
 		bash install-desktop.sh --status)
 	diff -u - <(printf '%s\t%s\n' upgrade '2 to upgrade' firefox 'not installed' vscode '1.2.3, no Claude extension' \
-		claude-desktop 'not installed' gnome 'Ubuntu session' look 'not applied' debloat '2 packages to remove') \
+		claude-desktop 'not installed' software 'not installed' gnome 'Ubuntu session' look 'not applied' debloat '2 packages to remove') \
 		<<<"$output"
 	# Upstream GNOME once the Ubuntu session is gone and both extensions are in place.
 	mkdir -p "$root/home/.local/share/gnome-shell/extensions/dash-to-dock@micxgx.gmail.com" \
@@ -389,7 +420,7 @@ EOF
 	if output=$(PATH="$root/bin:$PATH" HOME="$root/home" bash install-desktop.sh firefx 2>&1); then
 		return 1
 	fi
-	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop gnome look debloat)' <<<"$output"
+	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop software gnome look debloat)' <<<"$output"
 	pass 'desktop: step states, unknown step refused'
 }
 
