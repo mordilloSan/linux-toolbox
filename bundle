@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Print a release's install.sh: the checkout's install.sh with every file it reads inside it, so that one
+# download is the whole installer. Usage: bash bundle >dist/install.sh
+set -euo pipefail
+shopt -s nullglob
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+# The line that ends each file inside the bundle, so no file may have it as a line of its own.
+readonly END=LINUX_TOOLBOX_END_OF_FILE
+readonly LAST='main "$@"'
+
+refuse() {
+	echo "bundle: $1" >&2
+	exit 1
+}
+
+# install.sh calls main on its last line, so that a download cut off part-way runs nothing. The files go in
+# before that line, in a toolbox_file that takes the place of the checkout's.
+[[ $(tail -n 1 install.sh) == "$LAST" ]] || refuse "install.sh must end with the line: $LAST"
+files=(common/*.sh desktop/*.sh server/*.sh)
+for file in "${files[@]}"; do
+	! grep -Fxq -- "$END" "$file" || refuse "$file has the line $END, which ends a file in the bundle."
+	[[ -z $(tail -c 1 -- "$file") ]] || refuse "$file does not end with a newline."
+done
+
+sed '$d' install.sh
+# shellcheck disable=SC2016
+printf '%s\n' '' "# Added by the bundle script: the toolbox's files, in place of the ones beside a checkout's install.sh." \
+	'toolbox_file() {' '	case $1 in'
+for file in "${files[@]}"; do
+	printf "\t%q)\n\t\tcat <<'%s'\n" "$file" "$END"
+	cat -- "$file"
+	printf '%s\n\t\t;;\n' "$END"
+done
+printf '%s\n' '	*) return 1 ;;' '	esac' '}' '' "$LAST"

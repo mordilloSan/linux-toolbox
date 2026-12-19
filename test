@@ -29,45 +29,54 @@ pass() {
 }
 
 test_installer_orchestration() {
-	local root="$test_dir/orchestration" output script
-	mkdir -p "$root/bin" "$root/home" "$root/local"
+	local root="$test_dir/orchestration" output script run
+	mkdir -p "$root/bin" "$root/home/.local/bin" "$root/checkout/common" "$root/checkout/desktop" "$root/checkout/server"
 	cat >"$root/bin/mock" <<'EOF'
 #!/usr/bin/env bash
 case ${0##*/} in
-curl)
-	url=${!#}
-	# The checkout's path for a download from main (common/lib.sh), the file name for a release's.
-	if [[ $url == */main/* ]]; then echo "${url#*/main/}"; else echo "${url##*/}"; fi >>"$MOCK_CURL_LOG"
-	[[ ${url##*/} != "${MOCK_CURL_FAIL:-}" ]] || exit 22
-	# The installer reads lib.sh itself, so that one is the real file; the others are stubs.
-	[[ ${url##*/} != lib.sh ]] || exec cat -- "${0%/*}/lib.sh"
-	printf '%s\n' '#!/usr/bin/env bash' 'exit 0'
-	;;
-sudo) [[ ${1:-} == -v ]] || exec env -i PATH="$PATH" "$@" ;;
+# The installer downloads no part of the toolbox, so its own run calls neither.
+curl | wget) echo "$*" >>"$MOCK_DOWNLOADS" ;;
+# A cleared environment, like real sudo. MOCK_LOG is the test's own, for the stubs that run as root.
+sudo) [[ ${1:-} == -v ]] || exec env -i PATH="$PATH" MOCK_LOG="$MOCK_LOG" "$@" ;;
 go) [[ " $* " != *" ${MOCK_GO_FAIL:-none}@latest "* ]] || exit 1 ;;
 esac
 EOF
 	chmod +x "$root/bin/mock"
-	cp common/lib.sh "$root/bin/"
-	for command in curl sudo git gh jq make go node npm npx codex claude shellcheck shfmt rg actionlint starship bwrap socat \
+	for command in curl wget sudo git gh jq make go node npm npx codex claude shellcheck shfmt rg actionlint starship bwrap socat \
 		apt-get dpkg firefox code; do
 		ln -s mock "$root/bin/$command"
 	done
-	# lib.sh comes first, once: it goes in front of every script. Then the AI script: the menu asks it for the
-	# setup state, and its two steps reuse that copy.
-	printf 'common/%s\n' lib.sh install-ai-tools.sh install-dependencies.sh install-go.sh install-node.sh \
-		install-shell-tools.sh install-prompt.sh install-release-flow.sh install-shell-env.sh shell-env.sh >"$root/expected"
+	# Every run starts in a folder with nothing of the toolbox in it, as a release's install.sh arrives.
+	run=(env -C "$root/home" "PATH=$root/bin:$PATH" "HOME=$root/home" "MOCK_DOWNLOADS=$root/downloads")
 
-	mkdir -p "$root/home/.local/bin"
-	output=$(MOCK_CURL_LOG="$root/remote" MOCK_GO_FAIL=github.com/josharian/impl PATH="$root/bin:$PATH" \
-		HOME="$root/home" LINUX_TOOLBOX_NONINTERACTIVE=1 bash <install.sh 2>&1)
+	# A checkout with the real install.sh and lib.sh, which the installer reads itself, and a stub for every
+	# other file. Each stub logs its name and the prompt mode it got.
+	cp install.sh bundle "$root/checkout/"
+	cp common/lib.sh "$root/checkout/common/"
+	for script in common/*.sh desktop/*.sh server/*.sh; do
+		[[ $script != common/lib.sh ]] || continue
+		# shellcheck disable=SC2016
+		printf '#!/usr/bin/env bash\necho "%s ${LINUX_TOOLBOX_NONINTERACTIVE:-unset}" >>"$MOCK_LOG"\n' "$script" \
+			>"$root/checkout/$script"
+	done
+	# A release's install.sh, made from that checkout: the same stubs, inside it.
+	bash "$root/checkout/bundle" >"$root/install.sh"
+	# The scripts in the order they run. The AI script runs three times: first for the menu's state, then for
+	# the agents and for their setup. The shell setup runs last; shell-env.sh is the text it writes, not a
+	# script that runs.
+	printf 'common/%s 1\n' install-ai-tools.sh install-dependencies.sh install-go.sh install-node.sh \
+		install-shell-tools.sh install-prompt.sh install-release-flow.sh install-ai-tools.sh install-ai-tools.sh \
+		install-shell-env.sh >"$root/expected"
+
+	output=$("${run[@]}" MOCK_LOG="$root/piped" MOCK_GO_FAIL=github.com/josharian/impl \
+		LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh" 2>&1)
 	grep -Fq 'Setup complete' <<<"$output"
 	# The preflight reports the processor and the distribution, each on its own line.
 	grep -Eq ' [a-z0-9_]+ is supported$' <<<"$output"
 	grep -Eq ' Ubuntu 26\.10 \(apt\) is supported$' <<<"$output"
 	# Without a terminal the Git item starts unchecked, since its setup asks questions.
 	grep -Eq '\[ \] 10\) Git identity and GitHub sign-in .*no identity, signed in to GitHub' <<<"$output"
-	# The downloaded stub prints no setup state, so the AI setup item shows it as unknown.
+	# The stub prints no setup state, so the AI setup item shows it as unknown.
 	grep -Eq '\[x\]  9\) AI setup: skills, plugins, guidance, guardrails .*unknown' <<<"$output"
 	grep -Fq 'AI skills, plugins, guidance and guardrails set up' <<<"$output"
 	grep -Fq 'Git and GitHub setup skipped' <<<"$output"
@@ -77,66 +86,62 @@ EOF
 	done
 	[[ $output != *' impl installed'* ]]
 	grep -Fq 'Could not install impl; run: go install github.com/josharian/impl@latest' <<<"$output"
-	diff -u "$root/expected" "$root/remote"
+	# Every step got the prompt mode, the root ones too: the fake sudo clears the environment like real sudo.
+	diff -u "$root/expected" "$root/piped"
 
 	# On a terminal, Enter takes the suggested environment (server, with no graphical session) and then a full
 	# install: the items as listed, with no list to tick. With no Git identity the Git item starts checked and
 	# runs both Git steps.
-	output=$(printf '\n\n' | MOCK_CURL_LOG="$root/interactive" PATH="$root/bin:$PATH" HOME="$root/home" \
-		timeout 20 script -qfec 'bash <install.sh' /dev/null)
+	output=$(printf '\n\n' | "${run[@]}" MOCK_LOG="$root/interactive" \
+		timeout 20 script -qfec "bash <'$root/install.sh'" /dev/null)
 	grep -Fq 'Server install' <<<"$output"
 	grep -Eq '\[x\] 10\) Git identity and GitHub sign-in' <<<"$output"
 	[[ $output != *'Space or number toggles'* ]]
 	grep -Fq 'Environment: server' <<<"$output"
 	grep -Fq 'Git identity configured' <<<"$output"
 	grep -Fq 'GitHub authentication configured' <<<"$output"
-	diff -u <(cat "$root/expected" && echo common/setup-git.sh) "$root/interactive"
+	diff -u <(cut -d' ' -f1 "$root/expected" && printf 'common/setup-git.sh\n%.0s' 1 2) <(cut -d' ' -f1 "$root/interactive")
 
 	# A partial install (2, then Enter) shows the list to tick: Space unticks the first item, the system packages.
-	output=$(printf '\n2\n \n' | MOCK_CURL_LOG="$root/partial" PATH="$root/bin:$PATH" HOME="$root/home" \
-		timeout 20 script -qfec 'bash <install.sh' /dev/null)
+	output=$(printf '\n2\n \n' | "${run[@]}" MOCK_LOG="$root/partial" \
+		timeout 20 script -qfec "bash <'$root/install.sh'" /dev/null)
 	grep -Fq 'Space or number toggles' <<<"$output"
 	[[ $output != *'System dependencies installed'* ]]
 	grep -Fq 'Shell tools installed' <<<"$output"
-	diff -u <(grep -vx common/install-dependencies.sh "$root/expected" && echo common/setup-git.sh) "$root/partial"
+	diff -u <(cut -d' ' -f1 "$root/expected" | grep -vx common/install-dependencies.sh &&
+		printf 'common/setup-git.sh\n%.0s' 1 2) <(cut -d' ' -f1 "$root/partial")
 
-	# A failed download stops the run with a FAILED line, before any later step.
-	if output=$(MOCK_CURL_FAIL=install-node.sh MOCK_CURL_LOG="$root/failed" PATH="$root/bin:$PATH" \
-		HOME="$root/home" LINUX_TOOLBOX_NONINTERACTIVE=1 bash <install.sh 2>&1); then
+	# A checkout's install.sh runs the files beside it.
+	"${run[@]}" MOCK_LOG="$root/local" LINUX_TOOLBOX_NONINTERACTIVE=1 bash "$root/checkout/install.sh" >/dev/null
+	diff -u "$root/expected" "$root/local"
+	# A release's install.sh runs the files inside it, whatever sits beside it.
+	mkdir -p "$root/saved/common"
+	cp "$root/install.sh" "$root/saved/"
+	echo 'exit 1' >"$root/saved/common/lib.sh"
+	"${run[@]}" MOCK_LOG="$root/inside" LINUX_TOOLBOX_NONINTERACTIVE=1 bash "$root/saved/install.sh" >/dev/null
+	diff -u "$root/expected" "$root/inside"
+	# A checkout's install.sh without its files, piped or saved alone, runs nothing and says where the installer is.
+	cp install.sh "$root/home/"
+	for script in 'bash <install.sh' 'bash install.sh'; do
+		if output=$("${run[@]}" MOCK_LOG="$root/alone" LINUX_TOOLBOX_NONINTERACTIVE=1 bash -c "$script" 2>&1); then
+			return 1
+		fi
+		[[ $output == *$'files beside it.\nTo install without a checkout, run: curl -fsSL https://setup.engmariz.com | bash' ]]
+	done
+	[[ ! -e $root/alone ]]
+	# A checkout that lacks a script stops with a FAILED line, before any later step.
+	rm "$root/checkout/common/install-node.sh"
+	if output=$("${run[@]}" MOCK_LOG="$root/lacking" LINUX_TOOLBOX_NONINTERACTIVE=1 \
+		bash "$root/checkout/install.sh" 2>&1); then
 		return 1
 	fi
-	grep -Fq 'Unable to download common/install-node.sh' <<<"$output"
-	[[ $(tail -n 1 "$root/failed") == common/install-node.sh ]]
-
-	mkdir -p "$root/local/common"
-	cp install.sh "$root/local/"
-	cp common/lib.sh "$root/local/common/"
-	# Each stub logs the prompt mode it got; the fake sudo clears the environment like real sudo.
-	while read -r script; do
-		# shellcheck disable=SC2016
-		printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" %q "${LINUX_TOOLBOX_NONINTERACTIVE:-unset}" >> %q\n' \
-			"$script" "$root/local.log" >"$root/local/$script"
-	done < <(grep -vx common/lib.sh "$root/expected")
-	MOCK_CURL_LOG="$root/unexpected-curl" PATH="$root/bin:$PATH" HOME="$root/home" \
-		LINUX_TOOLBOX_NONINTERACTIVE=1 bash "$root/local/install.sh" >/dev/null
-	# The AI script runs three times: for the menu's state, for the agents and for their setup. The shell
-	# setup runs last; shell-env.sh is the text it writes, not a script that runs.
-	diff -u <(grep -vx -e common/lib.sh -e common/install-shell-env.sh -e common/shell-env.sh "$root/expected" |
-		sed 's/$/ 1/' && printf 'common/install-ai-tools.sh 1\n%.0s' 1 2 && echo 'common/install-shell-env.sh 1') \
-		"$root/local.log"
-	[[ ! -e $root/unexpected-curl ]]
-
-	# A release copy (base_url pinned by release.yml) ignores same-named files next to it, and asks for each file
-	# by name: a release's files sit in one folder.
-	sed 's#^base_url=.*#base_url=https://example.invalid/releases/download/v9.9.9#' install.sh >"$root/local/install.sh"
-	MOCK_CURL_LOG="$root/pinned" PATH="$root/bin:$PATH" HOME="$root/home" \
-		LINUX_TOOLBOX_NONINTERACTIVE=1 bash "$root/local/install.sh" >/dev/null
-	diff -u <(sed 's#.*/##' "$root/expected") "$root/pinned"
+	grep -Fq 'Unable to read common/install-node.sh.' <<<"$output"
+	[[ $(tail -n 1 "$root/lacking") == 'common/install-go.sh 1' ]]
 
 	# The desktop adds its items after the server ones. The desktop script reports their states (the stub
-	# reports none) and is downloaded once: for the states, then reused by every desktop step.
-	output=$(MOCK_CURL_LOG="$root/desktop" PATH="$root/bin:$PATH" HOME="$root/home" \
-		LINUX_TOOLBOX_ENVIRONMENT=desktop LINUX_TOOLBOX_NONINTERACTIVE=1 bash <install.sh 2>&1)
+	# reports none) and runs each desktop step.
+	output=$("${run[@]}" MOCK_LOG="$root/desktop" LINUX_TOOLBOX_ENVIRONMENT=desktop \
+		LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh" 2>&1)
 	grep -Fq 'Environment: desktop' <<<"$output"
 	# No AI agents on a desktop: their items are left out, and AI setup is item 7.
 	[[ $output != *'Claude Code'* && $output != *'Codex CLI'* ]]
@@ -155,12 +160,17 @@ EOF
 	grep -Fq 'VS Code done' <<<"$output"
 	[[ $(grep -o 'Claude Desktop done\|GNOME look done' <<<"$output" | tr '\n' ' ') == 'Claude Desktop done GNOME look done ' ]]
 	[[ $output != *'Upstream GNOME Shell done'* ]]
-	diff -u <(sed '2a desktop/install-desktop.sh' "$root/expected") "$root/desktop"
+	# The menu asks the AI script and the desktop script for their states at once, so those two come in either
+	# order. Then the upgrade, the server steps, the six other desktop steps, and the AI setup alone.
+	diff -u <(printf '%s 1\n' common/install-ai-tools.sh desktop/install-desktop.sh) <(head -n 2 "$root/desktop" | sort)
+	diff -u <(echo 'desktop/install-desktop.sh 1' && sed -n 2,7p "$root/expected" &&
+		printf 'desktop/install-desktop.sh 1\n%.0s' {1..6} &&
+		printf 'common/%s 1\n' install-ai-tools.sh install-shell-env.sh) <(tail -n +3 "$root/desktop")
 
 	# On a terminal the desktop question starts on Partial. A full desktop install (1, then Enter) is every item:
 	# the ones that remove parts of the system run too, the Ubuntu cleanup last.
-	output=$(printf '1\n' | MOCK_CURL_LOG="$root/desktop-full" PATH="$root/bin:$PATH" HOME="$root/home" \
-		LINUX_TOOLBOX_ENVIRONMENT=desktop timeout 20 script -qfec 'bash <install.sh' /dev/null)
+	output=$(printf '1\n' | "${run[@]}" MOCK_LOG="$root/desktop-full" LINUX_TOOLBOX_ENVIRONMENT=desktop \
+		timeout 20 script -qfec "bash <'$root/install.sh'" /dev/null)
 	grep -Fq 'Desktop install' <<<"$output"
 	[[ $output != *'Space or number toggles'* ]]
 	grep -Eq '\[x\] 15\) GNOME upstream' <<<"$output"
@@ -170,48 +180,86 @@ EOF
 	grep -Fq 'Upstream GNOME Shell done' <<<"$output"
 	grep -Fq 'Desktop cleanup done' <<<"$output"
 	grep -Fq 'Ubuntu cleanup complete' <<<"$output"
-	grep -Fxq server/ubuntu-cleanup.sh "$root/desktop-full"
+	grep -q '^server/ubuntu-cleanup.sh ' "$root/desktop-full"
 	# Enter alone takes Partial, whose list starts with those items unchecked.
-	output=$(printf '\n\n' | MOCK_CURL_LOG="$root/desktop-partial" PATH="$root/bin:$PATH" HOME="$root/home" \
-		LINUX_TOOLBOX_ENVIRONMENT=desktop timeout 20 script -qfec 'bash <install.sh' /dev/null)
+	output=$(printf '\n\n' | "${run[@]}" MOCK_LOG="$root/desktop-partial" LINUX_TOOLBOX_ENVIRONMENT=desktop \
+		timeout 20 script -qfec "bash <'$root/install.sh'" /dev/null)
 	grep -Fq 'Space or number toggles' <<<"$output"
 	[[ $output != *'Upstream GNOME Shell done'* && $output != *'Ubuntu cleanup complete'* ]]
 	[[ $(grep -c ubuntu-cleanup.sh "$root/desktop-partial" || true) == 0 ]]
 
-	# A server needs no desktop script, and a misspelt environment stops before any step.
-	[[ $(grep -c install-desktop.sh "$root/remote" || true) == 0 ]]
-	if output=$(PATH="$root/bin:$PATH" HOME="$root/home" LINUX_TOOLBOX_ENVIRONMENT=laptop \
-		LINUX_TOOLBOX_NONINTERACTIVE=1 MOCK_CURL_LOG="$root/misspelt" bash <install.sh 2>&1); then
+	# A misspelt environment stops before any step.
+	if output=$("${run[@]}" MOCK_LOG="$root/stopped" LINUX_TOOLBOX_ENVIRONMENT=laptop \
+		LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh" 2>&1); then
 		return 1
 	fi
 	grep -Fq "LINUX_TOOLBOX_ENVIRONMENT is 'laptop'; use server or desktop." <<<"$output"
 
-	# A distribution with neither apt nor dnf stops in the preflight: nothing but lib.sh is downloaded.
+	# A distribution with neither apt nor dnf stops in the preflight.
 	printf '%s\n' 'ID=arch' 'PRETTY_NAME="Arch Linux"' >"$root/arch-release"
-	if output=$(PATH="$root/bin:$PATH" HOME="$root/home" LINUX_TOOLBOX_OS_RELEASE="$root/arch-release" \
-		LINUX_TOOLBOX_NONINTERACTIVE=1 MOCK_CURL_LOG="$root/unsupported" bash <install.sh 2>&1); then
+	if output=$("${run[@]}" MOCK_LOG="$root/stopped" LINUX_TOOLBOX_OS_RELEASE="$root/arch-release" \
+		LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh" 2>&1); then
 		return 1
 	fi
 	grep -Fq 'Unsupported distribution: Arch Linux.' <<<"$output"
 	grep -Fq 'open an issue at https://github.com/mordilloSan/linux-toolbox/issues' <<<"$output"
-	[[ $(<"$root/unsupported") == common/lib.sh && $output != *'Components to install'* ]]
+	[[ $output != *'Components to install'* ]]
 
-	# --help prints the usage and any other option is refused, both before anything is downloaded.
-	output=$(MOCK_CURL_LOG="$root/options" PATH="$root/bin:$PATH" HOME="$root/home" bash -s -- --help <install.sh)
+	# --help prints the usage and any other option is refused.
+	output=$("${run[@]}" MOCK_LOG="$root/stopped" bash -s -- --help <"$root/install.sh")
 	grep -Fq 'Usage: bash install.sh' <<<"$output"
-	if output=$(MOCK_CURL_LOG="$root/options" PATH="$root/bin:$PATH" HOME="$root/home" bash -s -- --yes <install.sh 2>&1); then
+	if output=$("${run[@]}" MOCK_LOG="$root/stopped" bash -s -- --yes <"$root/install.sh" 2>&1); then
 		return 1
 	fi
 	grep -Fq 'Unknown option: --yes' <<<"$output"
-	[[ ! -e $root/options ]]
-	# A download cut off part-way runs nothing, whether it stops inside main or just before the line that calls it.
-	if sed '/banner "Setup complete"/,$d' install.sh |
-		MOCK_CURL_LOG="$root/cut" PATH="$root/bin:$PATH" HOME="$root/home" bash 2>/dev/null; then
+	# A download cut off part-way runs nothing: inside main, inside one of the files that follow it, or just
+	# before the last line, which calls main.
+	# shellcheck disable=SC2016
+	for script in '/banner "Setup complete"/,$d' '/^require_commands() {$/,$d'; do
+		if sed "$script" "$root/install.sh" | "${run[@]}" MOCK_LOG="$root/stopped" bash 2>/dev/null; then
+			return 1
+		fi
+	done
+	output=$(sed '$d' "$root/install.sh" | "${run[@]}" MOCK_LOG="$root/stopped" bash 2>&1)
+	# None of these runs got as far as a script, and no run above downloaded anything.
+	[[ -z $output && ! -e $root/stopped && ! -e $root/downloads ]]
+	pass 'installer: release and checkout files, Go tools and Git setup selection, server or desktop, options, cut-off download'
+}
+
+test_bundle() {
+	local root="$test_dir/bundle" file output
+	mkdir -p "$root/empty" "$root/bad/common"
+	bash bundle >"$root/install.sh"
+	bash -n "$root/install.sh"
+	# The bundle holds every script, and every file install.sh asks for by name, byte for byte. Without its last
+	# line, which calls main, the bundle only defines its functions.
+	while read -r file; do
+		# shellcheck disable=SC2016
+		bash -c 'source <(sed "\$d" "$1") && toolbox_file "$2"' -- "$root/install.sh" "$file" | cmp - "$file"
+	done < <({
+		printf '%s\n' common/*.sh desktop/*.sh server/*.sh
+		grep -oE '(load_script|toolbox_file) [a-z]+/[a-z.-]+' install.sh | cut -d' ' -f2
+	} | sort -u)
+	# From an empty folder it reads lib.sh from inside itself: the preflight's checks are lib.sh's.
+	printf '%s\n' 'ID=arch' 'PRETTY_NAME="Arch Linux"' >"$root/os-release"
+	if output=$(cd "$root/empty" && LINUX_TOOLBOX_OS_RELEASE="$root/os-release" LINUX_TOOLBOX_NONINTERACTIVE=1 \
+		bash <"$root/install.sh" 2>&1); then
 		return 1
 	fi
-	output=$(sed '$d' install.sh | MOCK_CURL_LOG="$root/cut" PATH="$root/bin:$PATH" HOME="$root/home" bash 2>&1)
-	[[ -z $output && ! -e $root/cut ]]
-	pass 'installer: script sources, Go tools and Git setup selection, server or desktop, options, cut-off download'
+	grep -Fq 'Unsupported distribution: Arch Linux.' <<<"$output"
+	# A file that would end early inside the bundle, or run into the line that ends it, is refused.
+	cp bundle install.sh "$root/bad/"
+	printf '%s\n' 'echo one' LINUX_TOOLBOX_END_OF_FILE 'echo two' >"$root/bad/common/lib.sh"
+	if output=$(bash "$root/bad/bundle" 2>&1 >/dev/null); then
+		return 1
+	fi
+	[[ $output == 'bundle: common/lib.sh has the line LINUX_TOOLBOX_END_OF_FILE, which ends a file in the bundle.' ]]
+	printf 'echo one' >"$root/bad/common/lib.sh"
+	if output=$(bash "$root/bad/bundle" 2>&1 >/dev/null); then
+		return 1
+	fi
+	[[ $output == 'bundle: common/lib.sh does not end with a newline.' ]]
+	pass 'bundle: every file inside, byte for byte, nothing read from outside, unsafe files refused'
 }
 
 test_menu() {
@@ -268,8 +316,8 @@ test_lib_loading() {
 		return 1
 	fi
 	[[ $output == 'Unknown step: firefx '* ]]
-	# On its own, from any folder, a script reads the lib.sh beside it: in the checkout's common folder, or with a
-	# release's files, in its own.
+	# On its own, from any folder, a script reads the lib.sh beside it: in the checkout's common folder, or in
+	# its own when the two were downloaded together.
 	if output=$(cd / && bash "$repo/common/install-go.sh" 2>&1); then
 		return 1
 	fi
@@ -278,9 +326,9 @@ test_lib_loading() {
 		return 1
 	fi
 	[[ $output == 'Unknown step: firefx '* ]]
-	mkdir -p "$test_dir/release"
-	cp common/lib.sh desktop/install-desktop.sh "$test_dir/release/"
-	if output=$(cd / && bash "$test_dir/release/install-desktop.sh" firefx 2>&1); then
+	mkdir -p "$test_dir/downloaded"
+	cp common/lib.sh desktop/install-desktop.sh "$test_dir/downloaded/"
+	if output=$(cd / && bash "$test_dir/downloaded/install-desktop.sh" firefx 2>&1); then
 		return 1
 	fi
 	[[ $output == 'Unknown step: firefx '* ]]
@@ -430,8 +478,8 @@ EOF
 	printf '%s\n' 'ID=debian' 'PRETTY_NAME="Debian 14"' >"$root/os-release"
 	output=$("${run[@]}" LINUX_TOOLBOX_OS_RELEASE="$root/os-release" bash "$root/install-desktop.sh" software)
 	[[ $output != *'bug-fix updates'* && ! -e $fs/etc/apt/apt.conf.d/51unattended-upgrades-ubuntu-updates ]]
-	[[ $("${run[@]}" LINUX_TOOLBOX_OS_RELEASE="$root/os-release" bash "$root/install-desktop.sh" --status software) == \
-		$'software\t50.3' ]]
+	output=$("${run[@]}" LINUX_TOOLBOX_OS_RELEASE="$root/os-release" bash "$root/install-desktop.sh" --status software)
+	[[ $output == $'software\t50.3' ]]
 	pass 'Firefox: unreachable repository refused, language pack, existing Mozilla source kept; LibreOffice; GNOME Software'
 }
 
@@ -1381,7 +1429,7 @@ EOF
 	pass 'Git setup: identity and GitHub auth independent'
 }
 
-tests=(test_installer_orchestration test_menu test_download_helper test_lib_loading test_desktop_status test_desktop_firefox test_node_installer
+tests=(test_installer_orchestration test_bundle test_menu test_download_helper test_lib_loading test_desktop_status test_desktop_firefox test_node_installer
 	test_shell_env test_dependency_output test_go_installer test_shell_tools test_ubuntu_cleanup test_release_flow
 	test_prompt_setup test_ai_tools test_git_setup_modes)
 for run in "${tests[@]}"; do

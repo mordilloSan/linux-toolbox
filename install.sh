@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-base_url=https://raw.githubusercontent.com/mordilloSan/linux-toolbox/main
-script_dir=
 ai_tools_script=
-# Only a checkout runs its sibling scripts; a release copy (base_url rewritten) always runs its own release's.
-if [[ $base_url == */main && -n ${BASH_SOURCE[0]:-} && -f ${BASH_SOURCE[0]} ]]; then
+# The folder of a checkout's install.sh, with the toolbox's other files beside it. Empty when it is piped in.
+script_dir=
+if [[ -n ${BASH_SOURCE[0]:-} && -f ${BASH_SOURCE[0]} ]]; then
 	script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 fi
 
@@ -27,18 +26,12 @@ The installer takes no options. These environment variables answer its questions
 EOF
 }
 
-# Print one of the toolbox's files, named by its path in the checkout (common/lib.sh): the checkout's own, or
-# else a download. A release keeps its files in one folder, so there they go by file name alone.
-fetch_file() {
-	local text remote=$1
-	[[ $base_url == */main ]] || remote=${1##*/}
-	if [[ -n $script_dir && -f $script_dir/$1 ]]; then
-		cat -- "$script_dir/$1"
-	else
-		# Download in full first: bash would run the partial last line of a cut-off download.
-		text=$("${fetch[@]}" "$base_url/$remote") || return
-		printf '%s\n' "$text"
-	fi
+# Print one of the toolbox's files, named by its path in the checkout (common/lib.sh). This one reads the files
+# beside a checkout's install.sh. A release's install.sh has them all inside it, in a toolbox_file that the
+# bundle script puts after this one, so it downloads no part of the toolbox and ignores the files beside it.
+toolbox_file() {
+	[[ -n $script_dir && -f $script_dir/$1 ]] || return
+	cat -- "$script_dir/$1"
 }
 
 readonly LINE=' ───────────────────────────────────────────────────────'
@@ -46,7 +39,7 @@ readonly LINE=' ─────────────────────�
 # Print a script with lib.sh in front of it, ready for bash to run.
 load_script() {
 	local text
-	text=$(fetch_file "$1") || fail "Unable to download $1."
+	text=$(toolbox_file "$1") || fail "Unable to read $1."
 	printf '%s\n%s\n' "$lib" "$text"
 }
 
@@ -182,15 +175,16 @@ choose_components() {
 		'Claude Code' 'Codex CLI'
 		'AI setup: skills, plugins, guidance, guardrails' 'Git identity and GitHub sign-in')
 	step "Checking what is installed"
-	# The scripts that report states are loaded first, one after the other, so a piped install downloads them in a
-	# fixed order. Every check then runs at once, each into its own file, and the menu waits for the slowest.
+	# Every check runs at once, each into its own file, and the menu waits for the slowest.
 	for agent in claude codex; do
 		! agent_present "$agent" || ai_agents+=("$agent")
 	done
 	if ((${#ai_agents[@]})); then
-		ai_tools_script=$(load_script common/install-ai-tools.sh 2>/dev/null) || ai_tools_script=
+		ai_tools_script=$(load_script common/install-ai-tools.sh)
 	fi
-	[[ $environment != desktop ]] || desktop_script=$(load_script desktop/install-desktop.sh 2>/dev/null) || desktop_script=
+	if [[ $environment == desktop ]]; then
+		desktop_script=$(load_script desktop/install-desktop.sh)
+	fi
 	state_dir=$(mktemp -d)
 	in_background() {
 		local name=$1
@@ -338,19 +332,10 @@ main() {
 		;;
 	esac
 
-	if command -v curl >/dev/null; then
-		# HTTPS only, redirects included, and give up after a minute with no data instead of hanging.
-		fetch=(curl -fsSL --proto '=https' --tlsv1.2 --speed-limit 1 --speed-time 60)
-	elif command -v wget >/dev/null; then
-		fetch=(wget --https-only -qO-)
-	else
-		echo "curl or wget is required." >&2
-		exit 1
-	fi
-
 	# The colours, status lines and checks, for this script and for each one it runs.
-	lib=$(fetch_file common/lib.sh) || {
-		echo "Unable to download lib.sh." >&2
+	lib=$(toolbox_file common/lib.sh) || {
+		echo "This install.sh is a checkout's: it needs the toolbox's other files beside it." >&2
+		echo "To install without a checkout, run: curl -fsSL https://setup.engmariz.com | bash" >&2
 		exit 1
 	}
 	# shellcheck source=common/lib.sh
@@ -524,7 +509,7 @@ main() {
 	step "Shell setup"
 	shell_env_script=$(load_script common/install-shell-env.sh)
 	# The text the shell setup writes, not a script: no lib.sh in front of it.
-	shell_env=$(fetch_file common/shell-env.sh) || fail "Unable to download shell-env.sh."
+	shell_env=$(toolbox_file common/shell-env.sh) || fail "Unable to read common/shell-env.sh."
 	bash -c "$shell_env_script" -- "$shell_env" </dev/null || fail "Unable to set up the shell environment."
 
 	if selected git; then

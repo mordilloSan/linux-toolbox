@@ -33,7 +33,7 @@ With `wget`:
 wget -qO- https://setup.engmariz.com | bash
 ```
 
-Piped into bash, the installer runs nothing until it has arrived whole, so a download cut off part-way changes nothing. Its own downloads use HTTPS only, redirects included.
+That address is the latest release's `install.sh`, the release's only file: every script the installer runs is inside it, so it downloads no other part of the toolbox. Piped into bash, it runs nothing until it has arrived whole, so a download cut off part-way changes nothing. The downloads its steps make use HTTPS only, redirects included.
 
 The installer asks for `sudo` before making system changes. It first asks what the machine is:
 
@@ -100,7 +100,7 @@ Installed components are updated in place. Before a step replaces something you 
 
 When you answer yes, a settings file is first copied beside itself as `NAME.bak`: the GitHub CLI package source, `/etc/profile.d/go.sh`, `release-flow.mk`, and `~/.bashrc`. Nothing reads these copies, and a later replacement of the same file overwrites its copy. A Go installation that is replaced is not copied.
 
-To review the entrypoint first:
+To review the installer first, every script it runs included:
 
 ```bash
 curl -fsSL https://setup.engmariz.com -o install.sh
@@ -241,7 +241,7 @@ Run the local installer from the repository root:
 ./install.sh
 ```
 
-Local runs use the scripts in the checkout. Piped installs download them from the entrypoint's configured remote source. The scripts sit in three folders beside `install.sh`:
+Local runs use the scripts in the checkout, which sit in three folders beside `install.sh`:
 
 | Folder | Holds |
 | --- | --- |
@@ -249,7 +249,7 @@ Local runs use the scripts in the checkout. Piped installs download them from th
 | `desktop/` | `install-desktop.sh`, the desktop items |
 | `server/` | `ubuntu-cleanup.sh`, offered on any Ubuntu, a desktop included |
 
-A release has no folders: its assets are the same files side by side, and its pinned `install.sh` asks for each by file name, so no two scripts may share a name.
+A release is one file. `make bundle` builds it as `dist/install.sh`: the checkout's `install.sh` with the files of those three folders inside it, which it runs in place of any beside it. The checkout's `install.sh` is not an installer on its own: without the folders beside it, it stops and names the address above.
 
 The scripts share one file, `lib.sh`: the colours, the status lines (`ok`, `info`, `notice`, `fail`, `unsupported`), the yes/no question (`confirm`) and the checks (`require_user`, `require_root`, `require_commands`, `require_arch`, `require_distro`), plus the download helper (`fetch_url`), the copy kept of a file that a step replaces (`backup_file`) and a few lookups that more than one script needs (`pkg_installed`, `proxy_env`, `bundled_claude`). The installer reads it once and puts it in front of every script it runs. A script that you run on its own, such as `./desktop/install-desktop.sh --status`, reads the `lib.sh` in its own folder or else the checkout's `common/lib.sh`, so a downloaded script needs `lib.sh` beside it.
 
@@ -274,7 +274,7 @@ The targets and this `make` behaviour belong to gh-release-flow: the installer r
 
 Open a new terminal after first installing the targets, or when the installer or `make rf-upgrade` says so. Release branches use the `dev/v*` naming convention. If a project Makefile already defines `start-dev`, `open-pr` or `merge-release`, make warns "overriding recipe" on every run there; delete those targets from the project Makefile.
 
-Run `make check` for syntax and style checks, and `make test` for the isolated installer behavior tests. Pull requests run both targets, and a release is published only when the PR's Check workflow passed. Merging a release PR then creates the tag, publishes all scripts as release assets, and pins the entrypoint to that release.
+Run `make check` for syntax and style checks, and `make test` for the isolated installer behavior tests. Pull requests run both targets, and a release is published only when the PR's Check workflow passed. Merging a release PR then creates the tag and publishes the bundled `install.sh` as the release's one file.
 
 ## Security and privacy
 

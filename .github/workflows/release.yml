@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   release:
-    name: Publish scripts
+    name: Publish installer
     # Only merged release PRs from this repository: forks cannot publish.
     if: >-
       github.event.pull_request.merged == true &&
@@ -46,19 +46,12 @@ jobs:
         run: |
           [[ "$RELEASE_BRANCH" =~ ^dev/v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
           printf 'RELEASE_TAG=%s\n' "${RELEASE_BRANCH#dev/}" >> "$GITHUB_ENV"
-      - name: Prepare pinned installer
-        env:
-          REPOSITORY: ${{ github.repository }}
+      # The release's one file: install.sh with every script it runs inside it, so it downloads no part of the toolbox.
+      - name: Build installer
         run: |
           mkdir dist
-          # A release's assets sit in one folder: install.sh asks for them by file name, so no two may share one.
-          dupes=$(printf '%s\n' common/*.sh desktop/*.sh server/*.sh | sed 's#.*/##' | sort | uniq -d)
-          [[ -z $dupes ]] || { echo "Two scripts are named $dupes" >&2; exit 1; }
-          cp -- install.sh common/*.sh desktop/*.sh server/*.sh dist/
-          sed -i "s#^base_url=.*#base_url=https://github.com/${REPOSITORY}/releases/download/${RELEASE_TAG}#" dist/install.sh
-          grep -Fx "base_url=https://github.com/${REPOSITORY}/releases/download/${RELEASE_TAG}" dist/install.sh
-          # Lets a download be checked with: sha256sum -c --ignore-missing SHA256SUMS
-          (cd dist && sha256sum -- *.sh >SHA256SUMS)
+          bash bundle >dist/install.sh
+          bash -n dist/install.sh
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -70,4 +63,4 @@ jobs:
           # The release PR body holds the grouped changelog written by gh-release-flow open-pr.
           if [[ -n $PR_BODY ]]; then release_args+=(--notes "$PR_BODY"); else release_args+=(--generate-notes); fi
           # Without --title, a release with --notes has no name; name it after its tag.
-          gh release create "$RELEASE_TAG" dist/*.sh dist/SHA256SUMS --title "$RELEASE_TAG" --target "$MERGE_SHA" "${release_args[@]}"
+          gh release create "$RELEASE_TAG" dist/install.sh --title "$RELEASE_TAG" --target "$MERGE_SHA" "${release_args[@]}"
