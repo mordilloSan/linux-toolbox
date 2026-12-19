@@ -6,7 +6,7 @@
 #   firefox         Firefox .deb from Mozilla with the language pack for your locale, updated by
 #                   unattended-upgrades; copies the Snap profile
 #   vscode          VS Code .deb from Microsoft, updated by unattended-upgrades, with the Claude Code extension
-#   claude-desktop  Claude Desktop from Anthropic's apt repository
+#   claude-desktop  Claude Desktop from Anthropic's apt repository, updated by unattended-upgrades
 #   software        GNOME Software, the app store, with its plugins for apt packages and Flatpak, and Flathub
 #   gnome           Dash to Dock and AppIndicator from extensions.gnome.org, Extension Manager, and the GNOME
 #                   session in place of the Ubuntu session and Ubuntu's extensions
@@ -478,6 +478,7 @@ step_claude_desktop() {
 		write_root_file /etc/apt/sources.list.d/claude-desktop.list \
 			"deb [arch=amd64,arm64 signed-by=$key] https://downloads.claude.ai/claude-desktop/apt/stable stable main"
 	fi
+	auto_update claude-desktop site=downloads.claude.ai
 	if ((changed)) || ! pkg_installed claude-desktop; then
 		apt_get update
 	fi

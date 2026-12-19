@@ -64,8 +64,8 @@ selected() { [[ " $components " == *" $1 "* ]]; }
 # The desktop items, in the order they run: apps before the dock pins them, Firefox before the Ubuntu cleanup.
 desktop_keys=(upgrade firefox vscode claude-desktop software gnome look updaters debloat)
 desktop_labels=('System upgrade: apt upgrade and autoremove' 'Firefox .deb from Mozilla, auto-updated'
-	'VS Code .deb from Microsoft, auto-updated' 'Claude Desktop' 'GNOME Software: apps from apt and Flathub'
-	'GNOME upstream: session, dock, AppIndicator'
+	'VS Code .deb from Microsoft, auto-updated' 'Claude Desktop .deb from Anthropic, auto-updated'
+	'GNOME Software: apps from apt and Flathub' 'GNOME upstream: session, dock, AppIndicator'
 	'GNOME look: Adwaita, Yaru icons, dock pins' 'Updater cleanup: Software Updater, notices'
 	'Desktop cleanup: telemetry, crash reports, Help')
 desktop_titles=('System upgrade' Firefox 'VS Code' 'Claude Desktop' 'GNOME Software' 'Upstream GNOME Shell' 'GNOME look'
