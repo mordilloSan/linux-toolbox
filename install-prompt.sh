@@ -5,18 +5,12 @@ set -euo pipefail
 
 # install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
 # shellcheck source=lib.sh
-declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/lib.sh" 2>/dev/null ||
+	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_user
 require_commands curl install sha256sum tar
 
-case $(uname -m) in
-x86_64 | amd64) arch=x86_64 ;;
-aarch64 | arm64) arch=aarch64 ;;
-*)
-	echo "Unsupported architecture: $(uname -m)" >&2
-	exit 1
-	;;
-esac
+require_arch
 
 config_dir=$HOME/.config/linux-toolbox
 install_dir=${LINUX_TOOLBOX_BIN_DIR:-$HOME/.local/bin}
@@ -30,13 +24,10 @@ existing=$(command -v starship || true)
 if [[ -z $existing || $existing == "$install_dir/starship" || $existing == /snap/* ]] ||
 	confirm "starship found at $existing. Also install the latest starship in $install_dir?"; then
 	info "Installing or updating Starship..."
-	url=https://github.com/starship/starship/releases/latest/download/starship-$arch-unknown-linux-musl.tar.gz
+	url=https://github.com/starship/starship/releases/latest/download/starship-$machine_arch-unknown-linux-musl.tar.gz
 	checksum=$(fetch_url "$url.sha256")
 	checksum=${checksum%%[[:space:]]*}
-	[[ $checksum =~ ^[0-9a-f]{64}$ ]] || {
-		echo "Could not verify the latest Starship release." >&2
-		exit 1
-	}
+	[[ $checksum =~ ^[0-9a-f]{64}$ ]] || fail "Could not verify the latest Starship release."
 	fetch_url "$url" -o "$tmp_dir/starship.tar.gz"
 	printf '%s  %s\n' "$checksum" "$tmp_dir/starship.tar.gz" | sha256sum --check --quiet
 	tar -xzf "$tmp_dir/starship.tar.gz" -C "$tmp_dir" starship

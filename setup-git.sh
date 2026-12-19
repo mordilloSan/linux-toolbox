@@ -3,15 +3,15 @@ set -euo pipefail
 
 # install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
 # shellcheck source=lib.sh
-declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/lib.sh" 2>/dev/null ||
+	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_user
 
 mode=${1:-all}
 case $mode in
 all | identity | github) ;;
 *)
-	echo "Usage: $0 [identity|github]" >&2
-	exit 1
+	fail "Usage: $0 [identity|github]"
 	;;
 esac
 
@@ -26,14 +26,8 @@ if [[ $mode != github ]]; then
 	name=${input:-$name}
 	read -r -p "Git email${email:+ [$email]}: " input </dev/tty
 	email=${input:-$email}
-	[[ -n $name ]] || {
-		echo 'Enter a Git name.' >&2
-		exit 1
-	}
-	[[ -n $email ]] || {
-		echo 'Enter a Git email.' >&2
-		exit 1
-	}
+	[[ -n $name ]] || fail 'Enter a Git name.'
+	[[ -n $email ]] || fail 'Enter a Git email.'
 	git config --global user.name "$name"
 	git config --global user.email "$email"
 	echo "Git configured for $name <$email>."

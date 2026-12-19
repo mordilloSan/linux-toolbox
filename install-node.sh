@@ -1,10 +1,11 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Install the latest Node.js LTS with a user-local nvm.
 set -euo pipefail
 
 # install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
 # shellcheck source=lib.sh
-declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/lib.sh" 2>/dev/null ||
+	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_user
 require_commands awk curl grep sed tar
 
@@ -20,16 +21,12 @@ if [[ -n $existing && $(readlink -f "$existing") != "$(readlink -m "$NVM_DIR")"/
 fi
 # nvm refuses to run when ~/.npmrc sets prefix or globalconfig.
 if grep -Eqs '^[[:space:]]*(prefix|globalconfig)[[:space:]]*=' "$HOME/.npmrc"; then
-	echo "$HOME/.npmrc sets prefix or globalconfig, which nvm cannot use. Remove that line, then run the installer again." >&2
-	exit 1
+	fail "$HOME/.npmrc sets prefix or globalconfig, which nvm cannot use. Remove that line, then run the installer again."
 fi
 if [[ ! -s $NVM_DIR/nvm.sh ]]; then
 	nvm_version=$(fetch_url -o /dev/null -w '%{url_effective}' https://latest.nvm.sh)
 	nvm_version=${nvm_version##*/}
-	[[ $nvm_version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-		echo "Invalid nvm version: $nvm_version" >&2
-		exit 1
-	}
+	[[ $nvm_version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Invalid nvm version: $nvm_version"
 	# nvm's installer rejects a missing NVM_DIR unless it is nvm's own default, which XDG_CONFIG_HOME changes.
 	mkdir -p "$NVM_DIR"
 	# PROFILE=/dev/null: no lines that load nvm at every shell start; the shell setup step loads it on first use.

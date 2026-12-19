@@ -1,29 +1,29 @@
 #!/usr/bin/env bash
-# =============================================================================
-# Common Linux Tools Installation
-# 2026 Miguel Mariz (mordilloSan)
-# =============================================================================
+# Install the system packages the other steps need: git, the GitHub CLI from its own repository, make and the
+# archive tools.
+# Usage: sudo bash install-dependencies.sh
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
 
 # install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
 # shellcheck source=lib.sh
-declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/lib.sh" 2>/dev/null ||
+	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 
 # ---------- Distro Detection ----------
-DISTRO=""
-PKG_MGR=""
+distro=""
+pkg_manager=""
 select_package_manager() {
 	local family=" $1 ${2:-} "
-	PKG_MGR=""
+	pkg_manager=""
 
 	if command -v apt-get >/dev/null 2>&1 && command -v dpkg >/dev/null 2>&1 &&
 		[[ "$family" == *" debian "* || "$family" == *" ubuntu "* ]]; then
-		PKG_MGR=apt
+		pkg_manager=apt
 	elif command -v dnf >/dev/null 2>&1 && command -v rpm >/dev/null 2>&1 &&
 		[[ "$family" == *" fedora "* || "$family" == *" rhel "* ]]; then
-		PKG_MGR=dnf
+		pkg_manager=dnf
 	fi
 }
 
@@ -37,30 +37,21 @@ detect_distro() {
 	elif [[ -f /etc/redhat-release ]]; then
 		ID=rhel
 	fi
-	DISTRO="${ID:-unknown}"
-	select_package_manager "$DISTRO" "$ID_LIKE"
+	distro="${ID:-unknown}"
+	select_package_manager "$distro" "$ID_LIKE"
 }
 
 # ---------- Package helpers ----------
-# Check if a package is already installed
-pkg_installed() {
-	if [[ "$PKG_MGR" == apt ]]; then
-		[[ "$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null)" == "install ok installed" ]]
-	else
-		rpm -q "$1" &>/dev/null
-	fi
-}
-
 pkg_install() {
 	local package output
 	local -a installer
 	for package; do
 		info "Installing or updating ${package}..."
-		if [[ "$PKG_MGR" == apt ]]; then
+		if [[ "$pkg_manager" == apt ]]; then
 			installer=(apt-get -o DPkg::Lock::Timeout=300 install -y -qq "$package")
 		else
 			# --best: Fedora's dnf otherwise skips upgrades of packages that are already installed.
-			installer=("$PKG_MGR" install -y -q --best "$package")
+			installer=("$pkg_manager" install -y -q --best "$package")
 		fi
 		if ! output=$("${installer[@]}" 2>&1); then
 			printf '%s\n' "$output" >&2
@@ -86,15 +77,15 @@ apt_update() {
 
 # ---------- Packages ----------
 install_packages() {
-	if [[ -z "$PKG_MGR" ]]; then
-		fail "Unsupported distribution: ${DISTRO}"
+	if [[ -z "$pkg_manager" ]]; then
+		fail "Unsupported distribution: ${distro}"
 	fi
 
 	local packages=(git gh make tar gzip)
 	# Node.js 25 and newer need libatomic.
-	[[ "$PKG_MGR" == apt ]] && packages+=(xz-utils libatomic1) || packages+=(xz libatomic)
+	[[ "$pkg_manager" == apt ]] && packages+=(xz-utils libatomic1) || packages+=(xz libatomic)
 	if ! command -v awk >/dev/null 2>&1; then
-		[[ "$PKG_MGR" == apt ]] && packages+=(mawk) || packages+=(gawk)
+		[[ "$pkg_manager" == apt ]] && packages+=(mawk) || packages+=(gawk)
 	fi
 
 	local bootstrap=()
@@ -102,7 +93,7 @@ install_packages() {
 	# A Snap curl cannot write outside the home folder, so install the distro curl.
 	case $(command -v curl || true) in "" | /snap/*) bootstrap+=(curl) ;; esac
 	if ((${#bootstrap[@]})); then
-		if [[ "$PKG_MGR" == apt ]]; then
+		if [[ "$pkg_manager" == apt ]]; then
 			info "Updating package lists..."
 			apt_update
 		fi
@@ -111,7 +102,7 @@ install_packages() {
 
 	# GitHub's repository avoids obsolete distro builds and is signed by its keyring.
 	info "Configuring the GitHub CLI repository..."
-	if [[ "$PKG_MGR" == apt ]]; then
+	if [[ "$pkg_manager" == apt ]]; then
 		local source_file=/etc/apt/sources.list.d/github-cli.list source_line
 		source_line="deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main"
 		# Another file may already hold this source, e.g. github-cli.sources written by apt modernize-sources.
@@ -146,10 +137,11 @@ install_packages() {
 }
 
 # ---------- Main ----------
+# In a function that only a direct run calls: the tests read this file to try its functions one by one.
 main() {
 	require_root
 	detect_distro
-	info "Detected distribution: $BOLD$DISTRO$RESET"
+	info "Detected distribution: $BOLD$distro$RESET"
 
 	install_packages
 }

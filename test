@@ -172,6 +172,32 @@ test_download_helper() (
 	pass 'downloads: HTTPS only, retried when saved to a file'
 )
 
+test_lib_loading() {
+	local output repo=$PWD missing='lib.sh is missing. Run install.sh, or put lib.sh next to this script.'
+	# As the installer runs a script: lib.sh in front of it, piped into bash. The step is refused after the
+	# script has used lib.sh, and before it looks at the machine.
+	if output=$(cat lib.sh install-desktop.sh | bash -s -- firefx 2>&1); then
+		return 1
+	fi
+	[[ $output == 'Unknown step: firefx '* ]]
+	# On its own, from any folder, a script reads the lib.sh beside it.
+	if output=$(cd / && bash "$repo/install-desktop.sh" firefx 2>&1); then
+		return 1
+	fi
+	[[ $output == 'Unknown step: firefx '* ]]
+	# Without lib.sh, piped alone or saved alone, it stops with one line that says what is missing.
+	if output=$(bash <install-desktop.sh 2>&1); then
+		return 1
+	fi
+	[[ $output == "$missing" ]]
+	cp install-go.sh "$test_dir/alone.sh"
+	if output=$(bash "$test_dir/alone.sh" 2>&1); then
+		return 1
+	fi
+	[[ $output == "$missing" ]]
+	pass 'lib.sh: in front of a piped script, beside a script run alone, one line when missing'
+}
+
 test_desktop_firefox() {
 	local root="$test_dir/firefox" fs run output
 	fs="$root/fs"
@@ -474,7 +500,7 @@ test_dependency_output() (
 	local output log="$test_dir/packages"
 	# shellcheck source=./install-dependencies.sh
 	source install-dependencies.sh
-	export PKG_MGR=apt
+	export pkg_manager=apt
 	# shellcheck disable=SC2317,SC2329
 	apt-get() {
 		printf '%s\n' "${!#}" >>"$log"
@@ -510,9 +536,9 @@ test_dependency_output() (
 	# shellcheck disable=SC2317,SC2329
 	dnf() { printf 'dnf %s\n' "$*" >>"$log"; }
 	select_package_manager linuxmint 'ubuntu debian'
-	[[ $PKG_MGR == apt ]]
+	[[ $pkg_manager == apt ]]
 	select_package_manager rhel ''
-	[[ $PKG_MGR == dnf ]]
+	[[ $pkg_manager == dnf ]]
 	pkg_install make >/dev/null
 	[[ $(tail -n 1 "$log") == 'dnf install -y -q --best make' ]]
 	pass 'system packages: per-package report, apt lock wait, dnf'
@@ -1130,7 +1156,7 @@ EOF
 	pass 'Git setup: identity and GitHub auth independent'
 }
 
-tests=(test_installer_orchestration test_download_helper test_desktop_status test_desktop_firefox test_node_installer
+tests=(test_installer_orchestration test_download_helper test_lib_loading test_desktop_status test_desktop_firefox test_node_installer
 	test_shell_env test_dependency_output test_go_installer test_shell_tools test_ubuntu_cleanup test_release_flow
 	test_prompt_setup test_ai_tools test_git_setup_modes)
 for run in "${tests[@]}"; do

@@ -220,7 +220,7 @@ Run the local installer from the repository root:
 
 Local runs use the sibling scripts in the checkout. Piped installs download child scripts from the entrypoint's configured remote source.
 
-The scripts share one file, `lib.sh`: the colours, the status lines (`ok`, `info`, `notice`, `fail`), the yes/no question (`confirm`) and the checks (`require_user`, `require_root`, `require_commands`). The installer reads it once and puts it in front of every script it runs. A script that you run on its own, such as `./install-desktop.sh --status`, reads the `lib.sh` in its own folder, so keep the two together.
+The scripts share one file, `lib.sh`: the colours, the status lines (`ok`, `info`, `notice`, `fail`), the yes/no question (`confirm`) and the checks (`require_user`, `require_root`, `require_commands`, `require_arch`), plus the download helper (`fetch_url`) and a few lookups that more than one script needs (`pkg_installed`, `proxy_env`, `bundled_claude`). The installer reads it once and puts it in front of every script it runs. A script that you run on its own, such as `./install-desktop.sh --status`, reads the `lib.sh` in its own folder, so keep the two together.
 
 ## Releases
 

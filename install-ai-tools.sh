@@ -9,7 +9,8 @@ set -euo pipefail
 
 # install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
 # shellcheck source=lib.sh
-declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/lib.sh" 2>/dev/null ||
+	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_user
 
 run_quiet() {
@@ -39,10 +40,7 @@ esac
 agents=("$@")
 ((${#agents[@]})) || agents=(claude codex)
 for agent in "${agents[@]}"; do
-	[[ $agent == claude || $agent == codex ]] || {
-		echo "Unknown agent: $agent (expected claude or codex)" >&2
-		exit 1
-	}
+	[[ $agent == claude || $agent == codex ]] || fail "Unknown agent: $agent (expected claude or codex)"
 done
 selected() { [[ " ${agents[*]} " == *" $1 "* ]]; }
 
@@ -52,20 +50,6 @@ export PATH="$HOME/.local/bin:$PATH"
 cd "$HOME" 2>/dev/null || cd /
 claude_dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 codex_dir=${CODEX_HOME:-$HOME/.codex}
-
-# Claude Code also comes inside the VS Code extension and inside Claude Desktop (for its Code tab). Both read the
-# same ~/.claude, so the setup applies to them as well. Print each bundled copy as "version<TAB>app<TAB>path".
-bundled_claude() {
-	local path
-	for path in "$HOME"/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude \
-		"$HOME"/.config/Claude/claude-code/*/*/claude; do
-		[[ -x $path && $path =~ claude-code[-/]([0-9]+(\.[0-9]+)+) ]] || continue
-		case $path in
-		*/.vscode/*) printf '%s\tVS Code\t%s\n' "${BASH_REMATCH[1]}" "$path" ;;
-		*) printf '%s\tClaude Desktop\t%s\n' "${BASH_REMATCH[1]}" "$path" ;;
-		esac
-	done
-}
 
 # Set claude_cmd to the Claude Code that runs the plugin commands: the CLI, or else the newest bundled copy.
 # Its folder holds the version, so it is looked up on every run.
@@ -271,25 +255,18 @@ else
 	pkg_manager=
 fi
 # sudo resets the environment, so pass any proxy settings on explicitly.
-root_env=()
-for var in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do
-	[[ -z ${!var:-} ]] || root_env+=("$var=${!var}")
-done
+mapfile -t root_env < <(proxy_env)
 if [[ $mode != setup ]]; then
 	# Claude Code's sandbox needs both bubblewrap and socat on Linux.
 	info "Installing or updating bubblewrap and socat..."
 	if ! command -v bwrap >/dev/null || ! command -v socat >/dev/null; then
-		command -v sudo >/dev/null || {
-			echo "sudo is required to install bubblewrap and socat." >&2
-			exit 1
-		}
+		command -v sudo >/dev/null || fail "sudo is required to install bubblewrap and socat."
 		if [[ $pkg_manager == apt ]]; then
 			run_quiet sudo env "${root_env[@]}" apt-get -o DPkg::Lock::Timeout=300 install -y -qq bubblewrap socat
 		elif [[ $pkg_manager == dnf ]]; then
 			run_quiet sudo env "${root_env[@]}" dnf install -y -q bubblewrap socat
 		else
-			echo "Install bubblewrap and socat with your system package manager." >&2
-			exit 1
+			fail "Install bubblewrap and socat with your system package manager."
 		fi
 	fi
 	# Ubuntu 23.10+ blocks unprivileged user namespaces, and bwrap then needs an AppArmor profile.
@@ -319,10 +296,7 @@ install_agent() {
 	info "Installing or updating $name${before:+ (found $before)}..."
 	"$@"
 	hash -r
-	command -v "$command" >/dev/null || {
-		echo "$name installation failed." >&2
-		exit 1
-	}
+	command -v "$command" >/dev/null || fail "$name installation failed."
 	after=$(version_of "$command")
 	if [[ -n $before && $before == "$after" ]]; then
 		ok "$name $after is already up to date"
@@ -413,16 +387,10 @@ fi
 skill_agents=()
 ! selected codex || skill_agents+=(codex)
 ! selected claude || skill_agents+=(claude-code)
-! selected codex || command -v codex >/dev/null || {
-	echo "codex is not installed. Install it first, or run without --setup." >&2
-	exit 1
-}
+! selected codex || command -v codex >/dev/null || fail "codex is not installed. Install it first, or run without --setup."
 if selected claude; then
 	find_claude
-	[[ -n $claude_cmd ]] || {
-		echo "Claude Code is not installed (no CLI, VS Code extension or Claude Desktop). Install it first, or run without --setup." >&2
-		exit 1
-	}
+	[[ -n $claude_cmd ]] || fail "Claude Code is not installed (no CLI, VS Code extension or Claude Desktop). Install it first, or run without --setup."
 	if ! command -v claude >/dev/null; then
 		info "No Claude Code CLI; using the copy at $claude_cmd"
 	fi

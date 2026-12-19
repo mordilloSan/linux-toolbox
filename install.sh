@@ -124,14 +124,8 @@ choose_environment() {
 # Succeeds when the agent is installed. Claude Code also comes inside the VS Code extension and Claude Desktop,
 # which read the same ~/.claude, so the AI setup applies to them even without the CLI.
 agent_present() {
-	local path
 	! command -v "$1" >/dev/null || return 0
-	[[ $1 == claude ]] || return 1
-	for path in "$HOME"/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude \
-		"$HOME"/.config/Claude/claude-code/*/*/claude; do
-		[[ ! -x $path ]] || return 0
-	done
-	return 1
+	[[ $1 == claude && -n $(bundled_claude) ]]
 }
 
 # Print "installed", or which of the given commands are missing.
@@ -420,10 +414,7 @@ main() {
 
 	step "Preflight checks"
 	[[ $(uname -s) == Linux ]] || fail "This installer supports Linux only."
-	case $(uname -m) in
-	x86_64 | amd64 | aarch64 | arm64) ;;
-	*) fail "Unsupported architecture: $(uname -m)" ;;
-	esac
+	require_arch
 	command -v sudo >/dev/null || fail "sudo is required."
 	sudo -v || fail "Unable to authenticate with sudo."
 	ok "Linux $(uname -m) is supported"
@@ -443,11 +434,8 @@ main() {
 	((${#agents[@]} == 0)) || ((++step_total))
 	! selected aisetup || ((++step_total))
 	# sudo resets the environment, so pass the prompt mode and any proxy settings on explicitly.
-	root_env=("LINUX_TOOLBOX_NONINTERACTIVE=${LINUX_TOOLBOX_NONINTERACTIVE:-0}")
-	for var in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do
-		[[ -z ${!var:-} ]] || root_env+=("$var=${!var}")
-	done
-	as_root=(sudo env "${root_env[@]}" bash)
+	mapfile -t root_env < <(proxy_env)
+	as_root=(sudo env "LINUX_TOOLBOX_NONINTERACTIVE=${LINUX_TOOLBOX_NONINTERACTIVE:-0}" "${root_env[@]}" bash)
 	commands=()
 
 	# First, so the installs below start from current packages.

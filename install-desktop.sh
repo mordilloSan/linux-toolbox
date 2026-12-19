@@ -18,7 +18,8 @@ set -euo pipefail
 
 # install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
 # shellcheck source=lib.sh
-declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/lib.sh" 2>/dev/null ||
+	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_user
 
 all_steps=(upgrade firefox vscode claude-desktop gnome look debloat)
@@ -35,8 +36,7 @@ for step; do
 	}
 done
 if ! command -v apt-get >/dev/null || ! command -v dpkg-query >/dev/null; then
-	echo "The desktop setup needs apt (Debian, Ubuntu and their derivatives)." >&2
-	exit 1
+	fail "The desktop setup needs apt (Debian, Ubuntu and their derivatives)."
 fi
 
 # What the steps remove. The status reads these lists too, so they come before any step.
@@ -54,10 +54,6 @@ claude_extension=anthropic.claude-code
 theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
 
 # ---------- Package helpers ----------
-pkg_installed() {
-	[[ $(dpkg-query -W -f='${Status}' "$1" 2>/dev/null) == 'install ok installed' ]]
-}
-
 # Print the version apt would install, "(none)" when it has none, or nothing for a package it does not know.
 # LC_ALL=C: apt translates "Candidate:".
 pkg_candidate() {

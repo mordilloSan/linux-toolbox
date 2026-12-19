@@ -1,14 +1,12 @@
-#!/bin/bash
-# =============================================================================
-# Ubuntu cleanup - remove MOTD noise, motd-news, snap, apport, multipath-tools, kdump-tools
-# Idempotent: safe to re-run.
+#!/usr/bin/env bash
+# Ubuntu cleanup: remove MOTD noise, motd-news, snap, apport, multipath-tools and kdump-tools. Safe to run again.
 # Usage: sudo bash ubuntu-cleanup.sh
-# =============================================================================
 set -euo pipefail
 
 # install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
 # shellcheck source=lib.sh
-declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/lib.sh" 2>/dev/null ||
+	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_root
 
 [[ -r /etc/os-release ]] || fail "Cannot determine the operating system (/etc/os-release is unreadable)"

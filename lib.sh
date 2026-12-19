@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What the toolbox's scripts share: the colours, the status lines, the question and the checks.
+# What the toolbox's scripts share: the colours, the status lines, the question, the checks and a few lookups.
 # install.sh puts this file in front of each script it runs. A script started on its own reads the copy beside it.
 
 # Not every script uses every colour.
@@ -58,5 +58,47 @@ require_commands() {
 	local command
 	for command; do
 		command -v "$command" >/dev/null || fail "$command is required. Run the complete installer first."
+	done
+}
+
+# Set the two names that downloads use for this machine's processor, or stop when the toolbox has nothing for
+# it: go_arch is amd64 or arm64 (Go's names), machine_arch is x86_64 or aarch64 (what uname -m prints).
+require_arch() {
+	# shellcheck disable=SC2034
+	case $(uname -m) in
+	x86_64 | amd64) go_arch=amd64 machine_arch=x86_64 ;;
+	aarch64 | arm64) go_arch=arm64 machine_arch=aarch64 ;;
+	*) fail "Unsupported architecture: $(uname -m)" ;;
+	esac
+}
+
+# Succeeds when the package is installed: dpkg answers on apt systems, rpm on the others.
+pkg_installed() {
+	if command -v apt-get >/dev/null && command -v dpkg-query >/dev/null; then
+		[[ $(dpkg-query -W -f='${Status}' "$1" 2>/dev/null) == 'install ok installed' ]]
+	else
+		rpm -q "$1" &>/dev/null
+	fi
+}
+
+# Print the proxy settings, one NAME=value a line, for "sudo env": sudo resets the environment.
+proxy_env() {
+	local var
+	for var in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do
+		[[ -z ${!var:-} ]] || printf '%s\n' "$var=${!var}"
+	done
+}
+
+# Claude Code also comes inside the VS Code extension and inside Claude Desktop (for its Code tab). Both read the
+# same ~/.claude, so the AI setup applies to them as well. Print each bundled copy as "version<TAB>app<TAB>path".
+bundled_claude() {
+	local path
+	for path in "$HOME"/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude \
+		"$HOME"/.config/Claude/claude-code/*/*/claude; do
+		[[ -x $path && $path =~ claude-code[-/]([0-9]+(\.[0-9]+)+) ]] || continue
+		case $path in
+		*/.vscode/*) printf '%s\tVS Code\t%s\n' "${BASH_REMATCH[1]}" "$path" ;;
+		*) printf '%s\tClaude Desktop\t%s\n' "${BASH_REMATCH[1]}" "$path" ;;
+		esac
 	done
 }

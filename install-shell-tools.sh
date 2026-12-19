@@ -4,24 +4,12 @@ set -euo pipefail
 
 # install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
 # shellcheck source=lib.sh
-declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/lib.sh" 2>/dev/null ||
+	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_user
 require_commands awk curl gzip install sha256sum tar
 
-case $(uname -m) in
-x86_64 | amd64)
-	archive_arch=x86_64
-	go_arch=amd64
-	;;
-aarch64 | arm64)
-	archive_arch=aarch64
-	go_arch=arm64
-	;;
-*)
-	echo "Unsupported architecture: $(uname -m)" >&2
-	exit 1
-	;;
-esac
+require_arch
 
 # Not /tmp: it may be mounted noexec, and the downloaded binaries are run from here.
 mkdir -p "$HOME/.cache"
@@ -44,10 +32,7 @@ wanted() {
 jq_asset="jq-linux-$go_arch"
 jq_checksum=$(fetch_url https://github.com/jqlang/jq/releases/latest/download/sha256sum.txt |
 	awk -v asset="$jq_asset" '$2 == asset { print $1 }')
-[[ $jq_checksum =~ ^[0-9a-f]{64}$ ]] || {
-	echo "Could not verify the latest jq release." >&2
-	exit 1
-}
+[[ $jq_checksum =~ ^[0-9a-f]{64}$ ]] || fail "Could not verify the latest jq release."
 fetch_url "https://github.com/jqlang/jq/releases/latest/download/$jq_asset" -o "$tmp_dir/jq"
 printf '%s  %s\n' "$jq_checksum" "$tmp_dir/jq" | sha256sum --check --quiet
 chmod 755 "$tmp_dir/jq"
@@ -70,15 +55,9 @@ download() {
 		"$tmp_dir/jq" -er --arg pattern "$pattern" \
 			'[.assets[] | select(.name | test($pattern))] |
 			if length == 1 then .[0] | [.browser_download_url, .digest] | @tsv
-			else error("expected one matching release asset") end') || {
-			echo "Could not resolve the latest $repo release. Without a login, GitHub allows 60 API requests an hour per IP; run 'gh auth login' or set GH_TOKEN, then try again." >&2
-			exit 1
-		}
+			else error("expected one matching release asset") end') || fail "Could not resolve the latest $repo release. Without a login, GitHub allows 60 API requests an hour per IP; run 'gh auth login' or set GH_TOKEN, then try again."
 	IFS=$'\t' read -r url digest <<<"$asset"
-	[[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || {
-		echo "GitHub did not provide a SHA-256 digest for $repo." >&2
-		exit 1
-	}
+	[[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || fail "GitHub did not provide a SHA-256 digest for $repo."
 	fetch_url "$url" -o "$output"
 	printf '%s  %s\n' "${digest#sha256:}" "$output" | sha256sum --check --quiet
 }
@@ -88,7 +67,7 @@ mkdir "$tmp_dir/shellcheck" "$tmp_dir/ripgrep" "$tmp_dir/actionlint"
 if wanted shellcheck; then
 	info "Installing or updating ShellCheck..."
 	shellcheck_archive="$tmp_dir/shellcheck.tar.gz"
-	download koalaman/shellcheck "\\.linux\\.${archive_arch}\\.tar\\.gz$" "$shellcheck_archive"
+	download koalaman/shellcheck "\\.linux\\.${machine_arch}\\.tar\\.gz$" "$shellcheck_archive"
 	tar -xzf "$shellcheck_archive" -C "$tmp_dir/shellcheck" --strip-components=1
 	install -Dm755 "$tmp_dir/shellcheck/shellcheck" "$install_dir/shellcheck"
 	ok "ShellCheck installed"
@@ -97,7 +76,7 @@ fi
 if wanted rg; then
 	info "Installing or updating ripgrep..."
 	ripgrep_archive="$tmp_dir/ripgrep.tar.gz"
-	download BurntSushi/ripgrep "-${archive_arch}-unknown-linux-musl\\.tar\\.gz$" "$ripgrep_archive"
+	download BurntSushi/ripgrep "-${machine_arch}-unknown-linux-musl\\.tar\\.gz$" "$ripgrep_archive"
 	tar -xzf "$ripgrep_archive" -C "$tmp_dir/ripgrep" --strip-components=1
 	install -Dm755 "$tmp_dir/ripgrep/rg" "$install_dir/rg"
 	ok "ripgrep installed"
