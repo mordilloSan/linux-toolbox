@@ -42,6 +42,17 @@ require_root() {
 	((EUID == 0)) || fail "Run as root, with sudo."
 }
 
+# curl for every download, with curl's own arguments: HTTPS only, redirects included, and no more than a minute
+# without data. A download saved to a file (-o) is tried again when the transfer fails. One that is printed is
+# not: curl would print the part it already had a second time.
+fetch_url() {
+	local retries=0 argument
+	for argument; do
+		[[ $argument != -o ]] || retries=3
+	done
+	curl -fsSL --proto '=https' --tlsv1.2 --retry "$retries" --speed-limit 1 --speed-time 60 "$@"
+}
+
 # Stop unless every named command is installed.
 require_commands() {
 	local command

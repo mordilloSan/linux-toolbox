@@ -42,13 +42,13 @@ wanted() {
 
 # jq is always downloaded because it resolves the other release assets.
 jq_asset="jq-linux-$go_arch"
-jq_checksum=$(curl -fsSL --speed-limit 1 --speed-time 60 https://github.com/jqlang/jq/releases/latest/download/sha256sum.txt |
+jq_checksum=$(fetch_url https://github.com/jqlang/jq/releases/latest/download/sha256sum.txt |
 	awk -v asset="$jq_asset" '$2 == asset { print $1 }')
 [[ $jq_checksum =~ ^[0-9a-f]{64}$ ]] || {
 	echo "Could not verify the latest jq release." >&2
 	exit 1
 }
-curl -fsSL --speed-limit 1 --speed-time 60 "https://github.com/jqlang/jq/releases/latest/download/$jq_asset" -o "$tmp_dir/jq"
+fetch_url "https://github.com/jqlang/jq/releases/latest/download/$jq_asset" -o "$tmp_dir/jq"
 printf '%s  %s\n' "$jq_checksum" "$tmp_dir/jq" | sha256sum --check --quiet
 chmod 755 "$tmp_dir/jq"
 if wanted jq; then
@@ -65,7 +65,7 @@ download() {
 	# The token goes to curl on stdin (-K -), so other users cannot read it from the process list.
 	# jq expands $pattern, not the shell.
 	# shellcheck disable=SC2016
-	asset=$(curl -fsSL --speed-limit 1 --speed-time 60 -K - "https://api.github.com/repos/$repo/releases/latest" \
+	asset=$(fetch_url -K - "https://api.github.com/repos/$repo/releases/latest" \
 		<<<"${token:+header = \"Authorization: Bearer $token\"}" |
 		"$tmp_dir/jq" -er --arg pattern "$pattern" \
 			'[.assets[] | select(.name | test($pattern))] |
@@ -79,7 +79,7 @@ download() {
 		echo "GitHub did not provide a SHA-256 digest for $repo." >&2
 		exit 1
 	}
-	curl -fsSL --speed-limit 1 --speed-time 60 "$url" -o "$output"
+	fetch_url "$url" -o "$output"
 	printf '%s  %s\n' "${digest#sha256:}" "$output" | sha256sum --check --quiet
 }
 

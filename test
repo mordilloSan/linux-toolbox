@@ -139,7 +139,138 @@ EOF
 		return 1
 	fi
 	grep -Fq "LINUX_TOOLBOX_ENVIRONMENT is 'laptop'; use server or desktop." <<<"$output"
-	pass 'installer: script sources, Go tools and Git setup selection, server or desktop'
+
+	# --help prints the usage and any other option is refused, both before anything is downloaded.
+	output=$(MOCK_CURL_LOG="$root/options" PATH="$root/bin:$PATH" HOME="$root/home" bash -s -- --help <install.sh)
+	grep -Fq 'Usage: bash install.sh' <<<"$output"
+	if output=$(MOCK_CURL_LOG="$root/options" PATH="$root/bin:$PATH" HOME="$root/home" bash -s -- --yes <install.sh 2>&1); then
+		return 1
+	fi
+	grep -Fq 'Unknown option: --yes' <<<"$output"
+	[[ ! -e $root/options ]]
+	# A download cut off part-way runs nothing, whether it stops inside main or just before the line that calls it.
+	if sed '/banner "Setup complete"/,$d' install.sh |
+		MOCK_CURL_LOG="$root/cut" PATH="$root/bin:$PATH" HOME="$root/home" bash 2>/dev/null; then
+		return 1
+	fi
+	output=$(sed '$d' install.sh | MOCK_CURL_LOG="$root/cut" PATH="$root/bin:$PATH" HOME="$root/home" bash 2>&1)
+	[[ -z $output && ! -e $root/cut ]]
+	pass 'installer: script sources, Go tools and Git setup selection, server or desktop, options, cut-off download'
+}
+
+test_download_helper() (
+	local log="$test_dir/fetch"
+	# shellcheck source=lib.sh
+	source lib.sh
+	# shellcheck disable=SC2317,SC2329
+	curl() { printf '%s\n' "$*" >>"$log"; }
+	# Saved to a file, a failed transfer is tried again. Printed, it is not: curl would print its start twice.
+	fetch_url https://example.test/file -o "$test_dir/file"
+	fetch_url https://example.test/text
+	diff -u "$log" <(printf -- "-fsSL --proto =https --tlsv1.2 --retry %s --speed-limit 1 --speed-time 60 %s\n" \
+		3 "https://example.test/file -o $test_dir/file" 0 https://example.test/text)
+	pass 'downloads: HTTPS only, retried when saved to a file'
+)
+
+test_desktop_firefox() {
+	local root="$test_dir/firefox" fs run output
+	fs="$root/fs"
+	mkdir -p "$root/bin" "$root/home" "$fs/etc/apt/sources.list.d"
+	# While MOCK_MOZILLA is set, apt has Firefox 150.0 and the language packs in MOCK_PACKS from Mozilla. Without
+	# it, as when the repository is out of reach, apt has only the distribution's installer for the Snap.
+	# apt-get records what it installs in MOCK_STATE, where dpkg-query reads it.
+	cat >"$root/bin/mock" <<'EOF'
+#!/usr/bin/env bash
+printf '%s %s\n' "${0##*/}" "$*" >>"$MOCK_LOG"
+last=${!#}
+case ${0##*/} in
+sudo) exec "$@" ;;
+curl) echo key >"$last" ;;
+gpg) echo 'fpr:::::::::35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3:' ;;
+dpkg-query)
+	version=$(awk -v package="$last" '$1 == package {print $2; exit}' "$MOCK_STATE" 2>/dev/null)
+	[[ -n $version ]] || exit 1
+	case $* in
+	*Status*) echo 'install ok installed' ;;
+	*Version*) echo "$version" ;;
+	esac
+	;;
+apt-cache)
+	# apt translates its output: this is a Portuguese system unless the caller asks for LC_ALL=C.
+	[[ ${LC_ALL:-} == C ]] && label=Candidate: || label=Candidato:
+	candidate=1:1snap1-0ubuntu11
+	[[ -z ${MOCK_MOZILLA:-} ]] || candidate=150.0~build1
+	case $1:$last in
+	policy:firefox) echo "  $label $candidate" ;;
+	policy:*)
+		[[ -n ${MOCK_MOZILLA:-} && " ${MOCK_PACKS:-} " == *" $last "* ]] || candidate='(none)'
+		echo "  $label $candidate"
+		;;
+	madison:firefox)
+		echo '   firefox | 1:1snap1-0ubuntu11 | http://archive.ubuntu.com/ubuntu stonking/main amd64 Packages'
+		[[ -z ${MOCK_MOZILLA:-} ]] ||
+			echo '   firefox | 150.0~build1 | https://packages.mozilla.org/apt mozilla/main amd64 Packages'
+		;;
+	esac
+	;;
+apt-get)
+	[[ " $* " == *' install '* ]] || exit 0
+	for package; do
+		[[ $package != firefox* ]] || echo "$package 150.0~build1" >>"$MOCK_STATE"
+	done
+	;;
+esac
+EOF
+	chmod +x "$root/bin/mock"
+	for command in sudo curl gpg dpkg-query apt-cache apt-get; do
+		ln -s mock "$root/bin/$command"
+	done
+	# Run with the system's settings folder moved into the test folder; the fake sudo runs each command as it is.
+	sed "s#/etc/#$fs/etc/#g" install-desktop.sh >"$root/install-desktop.sh"
+	cp lib.sh "$root/"
+	run=(env -u LC_ALL -u LC_MESSAGES MOCK_LOG="$root/log" MOCK_STATE="$root/state" PATH="$root/bin:$PATH"
+		HOME="$root/home" MOCK_PACKS='firefox-l10n-pt-pt firefox-l10n-de')
+
+	# apt-get update succeeds without Mozilla's repository. The step stops before the Snap installer is installed.
+	if output=$("${run[@]}" LANG=pt_PT.UTF-8 bash "$root/install-desktop.sh" firefox 2>&1); then
+		return 1
+	fi
+	grep -Fq 'apt has no Firefox from packages.mozilla.org' <<<"$output"
+	grep -q '^apt-get .* update$' "$root/log"
+	if grep -q '^apt-get .* install ' "$root/log"; then
+		return 1
+	fi
+
+	# With the repository: Firefox, and the language pack for the region, which Mozilla makes for Portugal.
+	output=$("${run[@]}" MOCK_MOZILLA=1 LANG=pt_PT.UTF-8 bash "$root/install-desktop.sh" firefox)
+	grep -Fq 'Firefox 150.0 from Mozilla' <<<"$output"
+	grep -Fq 'firefox-l10n-pt-pt installed' <<<"$output"
+	grep -Fqx 'URIs: https://packages.mozilla.org/apt' "$fs/etc/apt/sources.list.d/mozilla.sources"
+	[[ $("${run[@]}" MOCK_MOZILLA=1 bash "$root/install-desktop.sh" --status firefox) == $'firefox\tMozilla 150.0' ]]
+	# Run again in German, nothing is installed but the pack for the language: there is none for Germany alone.
+	: >"$root/log"
+	"${run[@]}" MOCK_MOZILLA=1 LANG=de_DE.UTF-8 bash "$root/install-desktop.sh" firefox >/dev/null
+	[[ $(grep '^apt-get ' "$root/log") == 'apt-get '*' install -y firefox-l10n-de' ]]
+	# US English needs no pack, and a Firefox that is already Mozilla's needs no apt at all.
+	: >"$root/log"
+	"${run[@]}" MOCK_MOZILLA=1 LANG=en_US.UTF-8 bash "$root/install-desktop.sh" firefox >/dev/null
+	if grep -q '^apt-get ' "$root/log"; then
+		return 1
+	fi
+	# A Firefox whose version Mozilla's repository does not have is the distribution's.
+	echo 'firefox 140.0+linuxmint1' >"$root/state"
+	[[ $("${run[@]}" MOCK_MOZILLA=1 bash "$root/install-desktop.sh" --status firefox) == $'firefox\tdistribution 140.0' ]]
+
+	# A machine set up from Mozilla's own instructions has mozilla.list: it is kept, with no second source and no key.
+	rm -rf "${fs:?}/etc" "$root/state"
+	mkdir -p "$fs/etc/apt/sources.list.d"
+	echo 'deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main' \
+		>"$fs/etc/apt/sources.list.d/mozilla.list"
+	output=$("${run[@]}" MOCK_MOZILLA=1 LANG=en_US.UTF-8 bash "$root/install-desktop.sh" firefox)
+	grep -Fq 'Kept the Mozilla repository that is already configured' <<<"$output"
+	grep -Fq 'Firefox 150.0 from Mozilla' <<<"$output"
+	[[ ! -e $fs/etc/apt/sources.list.d/mozilla.sources && ! -e $fs/etc/apt/keyrings ]]
+	pass 'Firefox: unreachable repository refused, language pack, existing Mozilla source kept'
 }
 
 test_desktop_status() {
@@ -999,8 +1130,9 @@ EOF
 	pass 'Git setup: identity and GitHub auth independent'
 }
 
-tests=(test_installer_orchestration test_desktop_status test_node_installer test_shell_env test_dependency_output test_go_installer
-	test_shell_tools test_ubuntu_cleanup test_release_flow test_prompt_setup test_ai_tools test_git_setup_modes)
+tests=(test_installer_orchestration test_download_helper test_desktop_status test_desktop_firefox test_node_installer
+	test_shell_env test_dependency_output test_go_installer test_shell_tools test_ubuntu_cleanup test_release_flow
+	test_prompt_setup test_ai_tools test_git_setup_modes)
 for run in "${tests[@]}"; do
 	"$run"
 done

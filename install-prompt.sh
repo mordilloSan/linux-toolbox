@@ -31,13 +31,13 @@ if [[ -z $existing || $existing == "$install_dir/starship" || $existing == /snap
 	confirm "starship found at $existing. Also install the latest starship in $install_dir?"; then
 	info "Installing or updating Starship..."
 	url=https://github.com/starship/starship/releases/latest/download/starship-$arch-unknown-linux-musl.tar.gz
-	checksum=$(curl -fsSL --speed-limit 1 --speed-time 60 "$url.sha256")
+	checksum=$(fetch_url "$url.sha256")
 	checksum=${checksum%%[[:space:]]*}
 	[[ $checksum =~ ^[0-9a-f]{64}$ ]] || {
 		echo "Could not verify the latest Starship release." >&2
 		exit 1
 	}
-	curl -fsSL --speed-limit 1 --speed-time 60 "$url" -o "$tmp_dir/starship.tar.gz"
+	fetch_url "$url" -o "$tmp_dir/starship.tar.gz"
 	printf '%s  %s\n' "$checksum" "$tmp_dir/starship.tar.gz" | sha256sum --check --quiet
 	tar -xzf "$tmp_dir/starship.tar.gz" -C "$tmp_dir" starship
 	install -Dm755 "$tmp_dir/starship" "$install_dir/starship"

@@ -8,7 +8,7 @@ set -euo pipefail
 declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 require_root
 
-version=$(curl -fsSL --speed-limit 1 --speed-time 60 'https://go.dev/VERSION?m=text' | sed -n '1s/^go//p')
+version=$(fetch_url 'https://go.dev/VERSION?m=text' | sed -n '1s/^go//p')
 [[ $version =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || {
 	echo "Invalid Go version returned by go.dev: $version" >&2
 	exit 1
@@ -63,8 +63,7 @@ if [[ $installed != "$version" ]]; then
 	# so a failed download or unpack never leaves the machine without a working Go.
 	tmp_dir=$(mktemp -d "$go_root.new.XXXXXX")
 	trap 'rm -rf "$tmp_dir"' EXIT
-	curl -fsSL --speed-limit 1 --speed-time 60 "https://go.dev/dl/go$version.linux-$goarch.tar.gz" \
-		-o "$tmp_dir/go.tar.gz"
+	fetch_url "https://go.dev/dl/go$version.linux-$goarch.tar.gz" -o "$tmp_dir/go.tar.gz"
 	tar -C "$tmp_dir" -xzf "$tmp_dir/go.tar.gz"
 	[[ ! -e $go_root && ! -L $go_root ]] || mv "$go_root" "$tmp_dir/old"
 	mv "$tmp_dir/go" "$go_root"

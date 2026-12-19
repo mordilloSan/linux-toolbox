@@ -24,7 +24,7 @@ if grep -Eqs '^[[:space:]]*(prefix|globalconfig)[[:space:]]*=' "$HOME/.npmrc"; t
 	exit 1
 fi
 if [[ ! -s $NVM_DIR/nvm.sh ]]; then
-	nvm_version=$(curl -fsSL --speed-limit 1 --speed-time 60 -o /dev/null -w '%{url_effective}' https://latest.nvm.sh)
+	nvm_version=$(fetch_url -o /dev/null -w '%{url_effective}' https://latest.nvm.sh)
 	nvm_version=${nvm_version##*/}
 	[[ $nvm_version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
 		echo "Invalid nvm version: $nvm_version" >&2
@@ -33,7 +33,7 @@ if [[ ! -s $NVM_DIR/nvm.sh ]]; then
 	# nvm's installer rejects a missing NVM_DIR unless it is nvm's own default, which XDG_CONFIG_HOME changes.
 	mkdir -p "$NVM_DIR"
 	# PROFILE=/dev/null: no lines that load nvm at every shell start; the shell setup step loads it on first use.
-	curl -fsSL --speed-limit 1 --speed-time 60 "https://raw.githubusercontent.com/nvm-sh/nvm/$nvm_version/install.sh" |
+	fetch_url "https://raw.githubusercontent.com/nvm-sh/nvm/$nvm_version/install.sh" |
 		PROFILE=/dev/null METHOD=script bash >/dev/null
 fi
 

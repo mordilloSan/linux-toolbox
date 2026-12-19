@@ -23,7 +23,7 @@ run_quiet() {
 run_installer() {
 	local url=$1 output
 	shift
-	if ! output=$({ curl -fsSL --speed-limit 1 --speed-time 60 "$url" | "$@"; } 2>&1); then
+	if ! output=$({ fetch_url "$url" | "$@"; } 2>&1); then
 		[[ -z $output ]] || printf '%s\n' "$output" >&2
 		return 1
 	fi
@@ -345,7 +345,7 @@ install_claude_package() {
 	if ! grep -qsE '^[^#]*downloads\.claude\.ai/claude-code/(apt|rpm)/' \
 		/etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources /etc/yum.repos.d/*.repo; then
 		tmp=$(mktemp -d)
-		curl -fsSL --speed-limit 1 --speed-time 60 https://downloads.claude.ai/keys/claude-code.asc -o "$tmp/claude-code.asc"
+		fetch_url https://downloads.claude.ai/keys/claude-code.asc -o "$tmp/claude-code.asc"
 		if ! command -v gpg >/dev/null; then
 			if [[ $pkg_manager == apt ]]; then
 				run_quiet sudo env "${root_env[@]}" apt-get -o DPkg::Lock::Timeout=300 install -y -qq gpg
@@ -392,7 +392,7 @@ if [[ $mode != setup ]] && selected claude; then
 	stable | rc) channel=stable ;;
 	*) channel=latest ;;
 	esac
-	latest=$(curl -fsSL --speed-limit 1 --speed-time 60 "https://downloads.claude.ai/claude-code-releases/$channel" 2>/dev/null || true)
+	latest=$(fetch_url "https://downloads.claude.ai/claude-code-releases/$channel" 2>/dev/null || true)
 	if [[ -n $pkg_manager ]]; then
 		# A copy from the native installer is replaced by the package even when it is up to date.
 		! native_claude || latest=
@@ -403,7 +403,7 @@ if [[ $mode != setup ]] && selected claude; then
 fi
 
 if [[ $mode != setup ]] && selected codex; then
-	latest=$(curl -fsSL --speed-limit 1 --speed-time 60 https://releases.openai.com/codex/channels/latest 2>/dev/null |
+	latest=$(fetch_url https://releases.openai.com/codex/channels/latest 2>/dev/null |
 		sed -n 's/.*"tag_name": *"rust-v\([^"]*\)".*/\1/p' || true)
 	install_agent Codex codex "$latest" run_installer https://chatgpt.com/codex/install.sh env CODEX_NON_INTERACTIVE=1 sh
 fi

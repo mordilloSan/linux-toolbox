@@ -33,6 +33,8 @@ With `wget`:
 wget -qO- https://setup.engmariz.com | bash
 ```
 
+Piped into bash, the installer runs nothing until it has arrived whole, so a download cut off part-way changes nothing. Its own downloads use HTTPS only, redirects included.
+
 The installer asks for `sudo` before making system changes. It first asks what the machine is:
 
 ```text
@@ -95,7 +97,7 @@ Choosing Desktop adds these items to the menu, after Git setup and before the Ub
 | Item | What it does | Starts |
 | --- | --- | --- |
 | System upgrade | `apt upgrade`, then `autoremove --purge` and `autoclean`. Runs before every other step. Also adds `libssl3t64` where the release has a newer OpenSSL, for programs built against OpenSSL 3 | checked |
-| Firefox | Firefox from Mozilla's apt repository, its key checked against Mozilla's fingerprint, preferred over Ubuntu's Snap-installer package and updated by unattended-upgrades. Copies the Snap profile (bookmarks, passwords, add-ons) to `~/.mozilla/firefox` when there is no profile there; close Firefox first | checked |
+| Firefox | Firefox from Mozilla's apt repository, its key checked against Mozilla's fingerprint, preferred over Ubuntu's Snap-installer package and updated by unattended-upgrades, with Mozilla's language pack when the system's language is not US English. When apt has no Firefox from Mozilla (its repository out of reach), the step stops before installing anything, rather than fall back to the Snap installer. Copies the Snap profile (bookmarks, passwords, add-ons) to `~/.mozilla/firefox` when there is no profile there; close Firefox first | checked |
 | VS Code | VS Code from Microsoft's apt repository, its key checked against Microsoft's fingerprint, updated by unattended-upgrades, with the Claude Code extension (`anthropic.claude-code`; one already installed is left to VS Code's own updates) | checked |
 | Claude Desktop | Claude Desktop from Anthropic's apt repository | checked |
 | GNOME upstream | Dash to Dock and AppIndicator from extensions.gnome.org, Extension Manager, and the GNOME session as the default. Then removes Ubuntu's Shell extensions and the Ubuntu session, with the `ubuntu-desktop` metapackages they take along; the packages those installed are marked as installed by hand first, so a later `apt autoremove` keeps the desktop. Log out and back in afterwards | unchecked |
@@ -103,6 +105,8 @@ Choosing Desktop adds these items to the menu, after Git setup and before the Ub
 | Desktop cleanup | Removes whoopsie, ubuntu-insights, apport, kdump-tools and other crash-dump tools, the Help app and its manuals, `spice-vdagent` (not on a virtual machine) and cloud-init (only when it found no datasource), then `autoremove --purge` | unchecked |
 
 The desktop apps run before the AI setup, so it finds the Claude Code extension the VS Code item just installed. The extension and Claude Desktop's Code tab each run their own copy of Claude Code, and both read `~/.claude`: the AI setup's skills, plugins, `CLAUDE.md` guidance and `settings.json` guardrails apply to both. Without the Claude Code CLI, the setup installs the plugins with the newest of those copies, found afresh on each run since its folder names its version. Claude Desktop's chat does not read `~/.claude`: its skills are added in your Claude account, and its MCP servers in `~/.config/Claude/claude_desktop_config.json`.
+
+An apt source for Mozilla, VS Code or Claude Desktop that another file already holds (Mozilla's own instructions write `mozilla.list`) is kept, and no second one is added: apt warns about a repository listed twice, and refuses to read its sources when the two name different keys.
 
 Removed packages are pinned in `/etc/apt/preferences.d/linux-toolbox-*.pref` so that no other package brings them back; delete a file to allow its packages again. A `~/.config/gtk-4.0/gtk.css` of your own is replaced only after you agree, and kept as `gtk.css.bak`.
 
@@ -139,6 +143,8 @@ Known limits: nvm's tab completion is not loaded in bash. A `GOBIN` set only wit
 Item 5 installs [Starship](https://starship.rs) in `~/.local/bin` from its latest release, checked against the checksum published with it, and writes `~/.config/linux-toolbox/starship.toml`, replaced on every run of the item: the prompt shows your user name everywhere, not only over SSH, and the path from your home folder. The toolbox's `bashrc` starts Starship once that file is there. Your own `~/.config/starship.toml` replaces the toolbox's prompt settings.
 
 ## Options
+
+The installer takes no options of its own; `bash install.sh --help` lists the environment variables below, and any other option is refused before anything runs.
 
 Skip the linux-toolbox guidance block in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`, and its permission rules and hooks in `~/.claude/settings.json`:
 

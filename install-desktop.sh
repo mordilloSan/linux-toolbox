@@ -3,7 +3,8 @@
 # the upstream GNOME Shell session and extensions, the Adwaita look, and a cleanup of what a desktop does not use.
 # Usage: install-desktop.sh [--status] [STEP...]   (no step means all, in this order)
 #   upgrade         apt upgrade, then autoremove and autoclean
-#   firefox         Firefox .deb from Mozilla, updated by unattended-upgrades; copies the Snap profile
+#   firefox         Firefox .deb from Mozilla with the language pack for your locale, updated by
+#                   unattended-upgrades; copies the Snap profile
 #   vscode          VS Code .deb from Microsoft, updated by unattended-upgrades, with the Claude Code extension
 #   claude-desktop  Claude Desktop from Anthropic's apt repository
 #   gnome           Dash to Dock and AppIndicator from extensions.gnome.org, Extension Manager, and the GNOME
@@ -57,10 +58,16 @@ pkg_installed() {
 	[[ $(dpkg-query -W -f='${Status}' "$1" 2>/dev/null) == 'install ok installed' ]]
 }
 
+# Print the version apt would install, "(none)" when it has none, or nothing for a package it does not know.
+# LC_ALL=C: apt translates "Candidate:".
+pkg_candidate() {
+	LC_ALL=C apt-cache policy -- "$1" 2>/dev/null | awk '$1 == "Candidate:" {print $2}'
+}
+
 # A package apt could install: Ubuntu's own packages are missing on Debian.
 pkg_available() {
 	local candidate
-	candidate=$(apt-cache policy -- "$1" 2>/dev/null | awk '$1 == "Candidate:" {print $2}')
+	candidate=$(pkg_candidate "$1")
 	[[ -n $candidate && $candidate != '(none)' ]]
 }
 
@@ -125,6 +132,16 @@ write_root_file() {
 	changed=1
 }
 
+# Succeeds, and says so, when an apt source file other than $1 already holds the repository $3, whose URL the
+# extended regex $2 matches. Mozilla's own instructions write mozilla.list, and older VS Code packages vscode.list.
+# The same repository in a second file makes apt warn at every update, and with another Signed-By it refuses
+# to read its sources at all.
+kept_source() {
+	grep -qsE --exclude="$1" "^[^#]*$2" /etc/apt/sources.list /etc/apt/sources.list.d/*.list \
+		/etc/apt/sources.list.d/*.sources || return 1
+	notice "Kept the $3 repository that is already configured"
+}
+
 # Install an apt signing key when it is missing, checked against its fingerprint when one is given. Sets the
 # caller's changed=1 when it installed one.
 install_key() {
@@ -133,7 +150,7 @@ install_key() {
 	command -v gpg >/dev/null || apt_install gnupg
 	host=${url#https://}
 	info "Downloading the signing key from ${host%%/*}..."
-	curl -fsSL --proto '=https' --tlsv1.2 --speed-limit 1 --speed-time 60 "$url" -o "$file"
+	fetch_url "$url" -o "$file"
 	if [[ -n $fingerprint ]] && ! gpg --with-colons --show-keys "$file" 2>/dev/null |
 		awk -F: -v want="$fingerprint" '$1 == "fpr" && $10 == want {found = 1} END {exit !found}'; then
 		fail "The key from $url does not have the expected fingerprint $fingerprint."
@@ -148,6 +165,30 @@ auto_update() {
 	write_root_file "/etc/apt/apt.conf.d/51unattended-upgrades-$1" "Unattended-Upgrade::Origins-Pattern {
   \"$2\";
 };"
+}
+
+# ---------- Firefox helpers ----------
+# Succeeds when the given firefox version is one that apt's package lists have from Mozilla's repository.
+from_mozilla() {
+	apt-cache madison firefox 2>/dev/null |
+		awk -F ' *[|] *' -v version="$1" '$2 == version && $3 ~ /packages\.mozilla\.org/ {found = 1} END {exit !found}'
+}
+
+# Print Mozilla's language pack for the system's language, when it is not US English and there is one: the pack
+# for the region (firefox-l10n-pt-br) where Mozilla makes one, else the one for the language (firefox-l10n-fr).
+firefox_language_pack() {
+	local locale=${LC_ALL:-${LC_MESSAGES:-${LANG:-}}} package
+	# pt_BR.UTF-8 and pt_BR@euro read pt-br.
+	locale=${locale%%[.@]*}
+	locale=${locale,,}
+	locale=${locale//_/-}
+	case $locale in '' | c | posix | en-us) return 0 ;; esac
+	for package in "firefox-l10n-$locale" "firefox-l10n-${locale%%-*}"; do
+		if pkg_available "$package"; then
+			echo "$package"
+			return 0
+		fi
+	done
 }
 
 # ---------- GNOME helpers ----------
@@ -218,8 +259,10 @@ state_upgrade() {
 }
 
 state_firefox() {
-	if pkg_installed firefox && [[ $(dpkg-query -W -f='${Version}' firefox) != *snap* ]]; then
-		if [[ -e /etc/apt/sources.list.d/mozilla.sources ]]; then
+	local version
+	version=$(dpkg-query -W -f='${Version}' firefox 2>/dev/null || true)
+	if pkg_installed firefox && [[ $version != *snap* ]]; then
+		if from_mozilla "$version"; then
 			echo "Mozilla $(deb_version firefox)"
 		else
 			echo "distribution $(deb_version firefox)"
@@ -322,27 +365,35 @@ step_upgrade() {
 
 # The same as Mozilla's script on linux.firefox.com, plus background updates and a copy of the Snap profile.
 step_firefox() {
-	local key=/etc/apt/keyrings/packages.mozilla.org.asc changed=0
+	local key=/etc/apt/keyrings/packages.mozilla.org.asc changed=0 pack
 	if [[ -d $snap_profile && ! -d $HOME/.mozilla/firefox ]] && pgrep -f /snap/firefox/ >/dev/null; then
 		fail "Close Firefox first, so that its Snap profile can be copied whole."
 	fi
-	install_key https://packages.mozilla.org/apt/repo-signing-key.gpg "$key" 35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3
-	write_root_file /etc/apt/sources.list.d/mozilla.sources "Types: deb
+	if ! kept_source mozilla.sources 'packages\.mozilla\.org/apt' Mozilla; then
+		install_key https://packages.mozilla.org/apt/repo-signing-key.gpg "$key" 35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3
+		write_root_file /etc/apt/sources.list.d/mozilla.sources "Types: deb
 URIs: https://packages.mozilla.org/apt
 Suites: mozilla
 Components: main
 Signed-By: $key"
+	fi
 	# Ubuntu's firefox package only installs the Snap; Mozilla's repository wins over it.
 	write_root_file /etc/apt/preferences.d/mozilla "Package: *
 Pin: origin packages.mozilla.org
 Pin-Priority: 1000"
 	auto_update mozilla site=packages.mozilla.org
-	if ((changed)) || ! pkg_installed firefox || [[ $(dpkg-query -W -f='${Version}' firefox) == *snap* ]]; then
+	if ((changed)) || ! pkg_installed firefox || ! from_mozilla "$(dpkg-query -W -f='${Version}' firefox)"; then
 		apt_get update
+		# apt-get update succeeds even when it could not reach a repository, and the install would then take
+		# the distribution's firefox package: on Ubuntu, the one that installs the Snap.
+		from_mozilla "$(pkg_candidate firefox)" ||
+			fail "apt has no Firefox from packages.mozilla.org; nothing was installed. Check that apt can reach it."
 		# --allow-downgrades: see step_upgrade.
 		apt_get install -y --allow-downgrades firefox
 	fi
 	ok "Firefox $(deb_version firefox) from Mozilla"
+	pack=$(firefox_language_pack)
+	[[ -z $pack ]] || apt_install "$pack"
 	# Bookmarks, passwords and add-ons come along from the Snap, which the Ubuntu cleanup deletes.
 	if [[ -d $snap_profile && ! -d $HOME/.mozilla/firefox ]]; then
 		mkdir -p "$HOME/.mozilla"
@@ -353,13 +404,15 @@ Pin-Priority: 1000"
 
 step_vscode() {
 	local key=/etc/apt/keyrings/packages.microsoft.asc changed=0
-	install_key https://packages.microsoft.com/keys/microsoft.asc "$key" BC528686B50D79E339D3721CEB3E94ADBE1229CF
-	write_root_file /etc/apt/sources.list.d/vscode.sources "Types: deb
+	if ! kept_source vscode.sources 'packages\.microsoft\.com/repos/code' 'VS Code'; then
+		install_key https://packages.microsoft.com/keys/microsoft.asc "$key" BC528686B50D79E339D3721CEB3E94ADBE1229CF
+		write_root_file /etc/apt/sources.list.d/vscode.sources "Types: deb
 URIs: https://packages.microsoft.com/repos/code
 Suites: stable
 Components: main
 Architectures: $(dpkg --print-architecture)
 Signed-By: $key"
+	fi
 	# Otherwise the package adds a vscode.list of its own, the same source twice.
 	echo 'code code/add-microsoft-repo boolean false' | sudo debconf-set-selections
 	auto_update vscode 'origin=code stable'
@@ -381,10 +434,12 @@ Signed-By: $key"
 
 step_claude_desktop() {
 	local key=/usr/share/keyrings/claude-desktop-archive-keyring.asc changed=0
-	# No fingerprint to pin: the key is trusted as served over HTTPS from downloads.claude.ai.
-	install_key https://downloads.claude.ai/claude-desktop/key.asc "$key"
-	write_root_file /etc/apt/sources.list.d/claude-desktop.list \
-		"deb [arch=amd64,arm64 signed-by=$key] https://downloads.claude.ai/claude-desktop/apt/stable stable main"
+	if ! kept_source claude-desktop.list 'downloads\.claude\.ai/claude-desktop/apt' 'Claude Desktop'; then
+		# No fingerprint to pin: the key is trusted as served over HTTPS from downloads.claude.ai.
+		install_key https://downloads.claude.ai/claude-desktop/key.asc "$key"
+		write_root_file /etc/apt/sources.list.d/claude-desktop.list \
+			"deb [arch=amd64,arm64 signed-by=$key] https://downloads.claude.ai/claude-desktop/apt/stable stable main"
+	fi
 	if ((changed)) || ! pkg_installed claude-desktop; then
 		apt_get update
 	fi
@@ -415,7 +470,7 @@ step_gnome() {
 	for extension in "${gnome_extensions[@]}"; do
 		[[ ! -d $HOME/.local/share/gnome-shell/extensions/$extension ]] || continue
 		info "Installing the $extension extension..."
-		curl -fsSL --proto '=https' --tlsv1.2 --speed-limit 1 --speed-time 60 -o "$tmp_dir/extension.zip" \
+		fetch_url -o "$tmp_dir/extension.zip" \
 			"https://extensions.gnome.org/download-extension/$extension.shell-extension.zip?shell_version=$shell_version"
 		gnome-extensions install --force "$tmp_dir/extension.zip"
 		ok "$extension installed"

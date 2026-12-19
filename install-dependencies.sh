@@ -123,7 +123,7 @@ install_packages() {
 			notice "Kept the existing GitHub CLI repository"
 		else
 			install -d -m 755 /etc/apt/keyrings /etc/apt/sources.list.d
-			curl -fsSL --speed-limit 1 --speed-time 60 https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+			fetch_url https://cli.github.com/packages/githubcli-archive-keyring.gpg \
 				-o /etc/apt/keyrings/githubcli-archive-keyring.gpg
 			chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
 			printf '%s\n' "$source_line" >"$source_file"
@@ -131,7 +131,7 @@ install_packages() {
 		apt_update
 	else
 		local repo_file=/etc/yum.repos.d/gh-cli.repo repo
-		repo=$(curl -fsSL --speed-limit 1 --speed-time 60 https://cli.github.com/packages/rpm/gh-cli.repo)
+		repo=$(fetch_url https://cli.github.com/packages/rpm/gh-cli.repo)
 		if [[ -e $repo_file && $(<"$repo_file") != "$repo" ]] &&
 			! confirm "$repo_file has different content. Replace it with the official GitHub CLI repository?"; then
 			notice "Kept the existing GitHub CLI repository"
