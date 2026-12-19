@@ -9,7 +9,7 @@ An opinionated installer for turning a fresh Linux environment into a ready-to-u
 
 | Area | Tools |
 | --- | --- |
-| System | Git, GitHub CLI, Make, archive utilities, and `awk` when missing |
+| System | Git, GitHub CLI from GitHub's own package repository, Make, archive utilities, current CA certificates, and `awk` when missing. The repository's signing keys are checked against the fingerprints GitHub publishes; a key that GitHub adds later stops the step until this toolbox lists it |
 | Runtimes | Latest Go with its editor and lint tools (gopls, Delve, impl, goplay, golangci-lint, deadcode, modernize, govulncheck), and latest Node.js LTS through NVM with `typescript-language-server` |
 | Shell | ShellCheck, shfmt, jq, ripgrep, and actionlint |
 | Prompt | The Starship prompt in bash; see [Prompt](#prompt), and [Shell setup](#shell-setup) for history |
@@ -17,7 +17,7 @@ An opinionated installer for turning a fresh Linux environment into a ready-to-u
 | Releases | `gh-release-flow` and user-wide `make` targets |
 | Desktop (optional) | Firefox, VS Code and Claude Desktop from their makers' apt repositories, upstream GNOME Shell, the Adwaita look and a desktop cleanup; see [Desktop](#desktop) |
 
-The installer supports x86-64 and ARM64 on Ubuntu, Debian, Fedora, and RHEL 8 or newer (and compatible) distributions using `apt` or `dnf`. It checks both the processor and the distribution before the menu, and stops on any other without changing anything.
+The installer supports x86-64 and ARM64 on Ubuntu, Debian, Fedora, and RHEL 8 or newer (and compatible) distributions using `apt` or `dnf`. It checks both the processor and the distribution before the menu, and stops on any other without changing anything, with the address to ask for it.
 
 ## Install
 
@@ -64,7 +64,7 @@ Then it shows a menu of what is already installed:
      [ ] 11) Ubuntu cleanup: remove Snaps and all Snap data  Snap present
 ```
 
-Components 1 to 9 start checked. Move with the arrow keys and toggle with Space, or press an item's number to toggle it (0 for item 10; later items by arrow keys and Space). Enter installs the checked items.
+Components 1 to 9 start checked. Move with the arrow keys and toggle with Space, or press an item's number to toggle it (0 for item 10; later items by arrow keys and Space). Enter installs the checked items. A list longer than the terminal scrolls as you move: a line above and a line below count the items out of view, and Page Up, Page Down, Home and End move through it too.
 
 Items 7 and 8 install or update only the agents. Item 9 sets up the agents that are installed: their skills, the Claude Code plugins, the guidance block and the Claude Code settings. Its state reads `current`, or `to update:` with the parts that are missing or differ from what this version installs; ticking it brings them up to date without reinstalling an agent. Skills are compared with their pinned commits, the guidance and settings with what the installer would write. Plugins are not pinned, so they count as current once installed. Claude Code counts as installed when the CLI, the VS Code extension or Claude Desktop has it; when one of the apps does, the state names them, for example `current (VS Code, Claude Desktop)`. The state is `no agent installed` when neither agent is present, and `unknown` when it could not be read. Git setup starts checked only when the Git name or email is missing or the GitHub CLI is not signed in; when checked, it runs both parts of [Git and GitHub setup](#git-and-github-setup) after the installs. The cleanup appears only on Ubuntu and starts unchecked. Without a terminal, the installer prints the list and uses the default selection, with Git setup unchecked.
 
@@ -79,6 +79,8 @@ Installed components are updated in place. Before a step replaces something you 
 | Prompt | Adding a Starship in `~/.local/bin` when one exists elsewhere |
 | Release flow | Replacing a `~/.config/make/release-flow.mk` that has different content |
 | Shell setup | Removing the lines nvm's installer added to `~/.bashrc`, which load nvm at every shell start |
+
+When you answer yes, a settings file is first copied beside itself as `NAME.bak`: the GitHub CLI package source, `/etc/profile.d/go.sh`, `release-flow.mk`, and `~/.bashrc`. Nothing reads these copies, and a later replacement of the same file overwrites its copy. A Go installation that is replaced is not copied.
 
 To review the entrypoint first:
 
@@ -220,7 +222,7 @@ Run the local installer from the repository root:
 
 Local runs use the sibling scripts in the checkout. Piped installs download child scripts from the entrypoint's configured remote source.
 
-The scripts share one file, `lib.sh`: the colours, the status lines (`ok`, `info`, `notice`, `fail`), the yes/no question (`confirm`) and the checks (`require_user`, `require_root`, `require_commands`, `require_arch`, `require_distro`), plus the download helper (`fetch_url`) and a few lookups that more than one script needs (`pkg_installed`, `proxy_env`, `bundled_claude`). The installer reads it once and puts it in front of every script it runs. A script that you run on its own, such as `./install-desktop.sh --status`, reads the `lib.sh` in its own folder, so keep the two together.
+The scripts share one file, `lib.sh`: the colours, the status lines (`ok`, `info`, `notice`, `fail`, `unsupported`), the yes/no question (`confirm`) and the checks (`require_user`, `require_root`, `require_commands`, `require_arch`, `require_distro`), plus the download helper (`fetch_url`), the copy kept of a file that a step replaces (`backup_file`) and a few lookups that more than one script needs (`pkg_installed`, `proxy_env`, `bundled_claude`). The installer reads it once and puts it in front of every script it runs. A script that you run on its own, such as `./install-desktop.sh --status`, reads the `lib.sh` in its own folder, so keep the two together.
 
 ## Releases
 

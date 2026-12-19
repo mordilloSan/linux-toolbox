@@ -154,6 +154,7 @@ EOF
 		return 1
 	fi
 	grep -Fq 'Unsupported distribution: Arch Linux.' <<<"$output"
+	grep -Fq 'open an issue at https://github.com/mordilloSan/linux-toolbox/issues' <<<"$output"
 	[[ $(<"$root/unsupported") == lib.sh && $output != *'Components to install'* ]]
 
 	# --help prints the usage and any other option is refused, both before anything is downloaded.
@@ -172,6 +173,38 @@ EOF
 	output=$(sed '$d' install.sh | MOCK_CURL_LOG="$root/cut" PATH="$root/bin:$PATH" HOME="$root/home" bash 2>&1)
 	[[ -z $output && ! -e $root/cut ]]
 	pass 'installer: script sources, Go tools and Git setup selection, server or desktop, options, cut-off download'
+}
+
+test_menu() {
+	local root="$test_dir/menu" output
+	mkdir -p "$root"
+	# A terminal of 10 lines has room for 4 of the 15 rows, between the lines that count the rows out of view.
+	cat >"$root/menu.sh" <<'EOF'
+set -euo pipefail
+source lib.sh
+stty rows 10
+menu_rows=() menu_picked=() menu_cursor=0
+for ((i = 1; i <= 15; i++)); do
+	menu_rows+=("Item $i") menu_picked+=(0)
+done
+open_terminal
+menu "$1" Title Hint
+exec 3>&-
+printf 'cursor %s, picked %s\n' "$menu_cursor" "${menu_picked[*]}"
+EOF
+	# Down four times scrolls one row and Space ticks row 5. Page Down goes to row 9. F5 (ESC [15~) types neither
+	# 1 nor 5. 0 ticks row 10, End goes to the last row and Up to the one before it.
+	output=$(printf '\033[B\033[B\033[B\033[B \033[6~\033[15~0\033[F\033[A\n' |
+		timeout 20 script -qfec "bash '$root/menu.sh' many" /dev/null)
+	grep -Fq '↓ 11 more' <<<"$output"
+	grep -Fq '↑ 1 more' <<<"$output"
+	grep -Fq '↑ 11 more' <<<"$output"
+	grep -Fq 'cursor 13, picked 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0' <<<"$output"
+	# One choice: a number moves to its row, Home and j move from there, and no row has a box to tick.
+	output=$(printf '7\033[Hjj \n' | timeout 20 script -qfec "bash '$root/menu.sh' one" /dev/null)
+	grep -Fq 'cursor 2, picked 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0' <<<"$output"
+	[[ $output != *'[ ]'* && $output != *'[x]'* ]]
+	pass 'Menu: scrolls on a short terminal, reads special keys, one choice or many'
 }
 
 test_download_helper() (
@@ -468,6 +501,9 @@ test_shell_env() {
 		SHELL_ENV_TEXT="$(<shell-env.sh)" timeout 20 script -qfec 'bash install-shell-env.sh "$SHELL_ENV_TEXT"' /dev/null)
 	grep -Fq "Removed nvm's start-up lines from $home/.bashrc" <<<"$output"
 	[[ $(<"$home/.bashrc") != *NVM_DIR* ]]
+	# The file as it was is kept beside it.
+	grep -Fq "Kept the previous $home/.bashrc as $home/.bashrc.bak" <<<"$output"
+	grep -Fq 'NVM_DIR' "$home/.bashrc.bak"
 	grep -Fqx 'alias ll="ls -l"' "$home/.bashrc"
 	grep -Fq 'linux-toolbox/bashrc' "$home/.bashrc"
 
@@ -558,7 +594,76 @@ test_dependency_output() (
 	[[ $pkg_manager == dnf ]]
 	pkg_install make >/dev/null
 	[[ $(tail -n 1 "$log") == 'dnf install -y -q --best make' ]]
-	pass 'system packages: per-package report, apt lock wait, dnf'
+
+	# The GitHub CLI repository, with the system's settings folder moved into the test folder. The fake gpg
+	# reports the primary keys in gpg_keys, each with a subkey that is not compared.
+	local fs="$test_dir/packages-fs" list keyring github_keys gpg_keys rpm_status=0
+	list=$fs/etc/apt/sources.list.d/github-cli.list
+	keyring=$fs/etc/apt/keyrings/githubcli-archive-keyring.gpg
+	github_keys='2C6106201985B60E6C7AC87323F3D4EA75716059 7F38BBB59D064DBCB3D84D725612B36462313325'
+	gpg_keys=$github_keys
+	mkdir -p "${list%/*}"
+	echo 'deb https://cli.github.com/packages old main' >"$list"
+	# shellcheck source=./install-dependencies.sh
+	source <(sed "s#/etc/#$fs/etc/#g" install-dependencies.sh)
+	# shellcheck disable=SC2317,SC2329
+	curl() {
+		if [[ " $* " == *' -o '* ]]; then echo keyring >"${!#}"; else echo '[gh-cli]'; fi
+	}
+	# shellcheck disable=SC2317,SC2329
+	gpg() {
+		local key
+		for key in $gpg_keys; do
+			printf 'pub:-:\nfpr:::::::::%s:\nsub:-:\nfpr:::::::::0000:\n' "$key"
+		done
+	}
+	# shellcheck disable=SC2317,SC2329
+	dpkg() { echo amd64; }
+	# shellcheck disable=SC2317,SC2329
+	dpkg-query() { echo 'install ok installed'; }
+	# shellcheck disable=SC2317,SC2329
+	apt-get() { printf '%s\n' "$*" >>"$log.repo"; }
+	# shellcheck disable=SC2317,SC2329
+	rpm() {
+		[[ $1 == --import ]] || return 0
+		echo "$*" >>"$log.rpm"
+		return "$rpm_status"
+	}
+	pkg_manager=apt
+	# A source file with other content is kept when nobody can confirm.
+	output=$(LINUX_TOOLBOX_NONINTERACTIVE=1 install_packages)
+	grep -Fq 'Kept the existing GitHub CLI repository' <<<"$output"
+	[[ $(<"$list") == *' old main' && ! -e $keyring ]]
+	# After a yes, a keyring with a key that is not GitHub's stops the step before anything is written.
+	# shellcheck disable=SC2317,SC2329
+	confirm() { :; }
+	if (gpg_keys="$github_keys 790BC7277767219C42C86F933B4FE6ACC0B21F32" && install_packages) >"$log.refused" 2>&1; then
+		return 1
+	fi
+	grep -Fq 'The GitHub CLI signing key from https://cli.github.com/packages is not one the toolbox knows' "$log.refused"
+	[[ $(<"$list") == *' old main' && ! -e $keyring && ! -e $list.bak ]]
+	# With GitHub's keys the source is replaced, and the one it replaces is kept beside it.
+	output=$(install_packages)
+	grep -Fq "Kept the previous $list as $list.bak" <<<"$output"
+	[[ $(<"$list.bak") == *' old main' && $(<"$keyring") == keyring ]]
+	[[ $(<"$list") == "deb [arch=amd64 signed-by=$keyring] https://cli.github.com/packages stable main" ]]
+	# The certificates are updated on every run, with the other packages.
+	grep -q '^update ' "$log.repo"
+	grep -q ' install .* ca-certificates$' "$log.repo"
+	# Run again, the source is the toolbox's own: no second copy.
+	rm "$list.bak"
+	(install_packages) >/dev/null
+	[[ ! -e $list.bak ]]
+	# On dnf the checked key goes to rpm before the repository file is written. When rpm refuses the key,
+	# the repository is still set up, and dnf imports the key itself.
+	pkg_manager=dnf
+	(install_packages) >/dev/null
+	[[ $(<"$log.rpm") == '--import '*/keyring.asc && $(<"$fs/etc/yum.repos.d/gh-cli.repo") == '[gh-cli]' ]]
+	rm "$fs/etc/yum.repos.d/gh-cli.repo"
+	output=$(rpm_status=1 && install_packages 2>&1)
+	grep -Fq 'rpm did not import the GitHub CLI signing key' <<<"$output"
+	[[ -e $fs/etc/yum.repos.d/gh-cli.repo ]]
+	pass 'system packages: per-package report, apt lock wait, dnf, GitHub CLI key checked, replaced source kept'
 )
 
 test_go_installer() {
@@ -619,7 +724,17 @@ EOF
 	output=$(GO_TARBALL="$root/go.tar.gz" PATH="$path" LINUX_TOOLBOX_NONINTERACTIVE=1 bash "$root/install-go.sh")
 	grep -Fq 'Kept the existing Go setup' <<<"$output"
 	[[ ! -e $root/usr/local/bin/go ]]
-	pass 'Go: latest linked, user install kept'
+	# After a yes, a profile file with other content is replaced, and kept beside the new one.
+	# shellcheck disable=SC2016
+	echo 'export PATH=/opt/go/bin:$PATH' >"$root/etc/profile.d/go.sh"
+	# shellcheck disable=SC2016
+	output=$(printf 'y\n' | GO_TARBALL="$root/go.tar.gz" PATH="$path" GO_SCRIPT="$root/install-go.sh" \
+		timeout 20 script -qfec 'bash "$GO_SCRIPT"' /dev/null)
+	grep -Fq "Kept the previous $root/etc/profile.d/go.sh as $root/etc/profile.d/go.sh.bak" <<<"$output"
+	grep -Fq '/opt/go/bin' "$root/etc/profile.d/go.sh.bak"
+	grep -Fq "$root/usr/local/go/bin" "$root/etc/profile.d/go.sh"
+	[[ $("$root/usr/local/bin/go") == go1.2.3 ]]
+	pass 'Go: latest linked, user install kept, replaced profile file kept as .bak'
 }
 
 test_shell_tools() {
@@ -1172,7 +1287,7 @@ EOF
 	pass 'Git setup: identity and GitHub auth independent'
 }
 
-tests=(test_installer_orchestration test_download_helper test_lib_loading test_desktop_status test_desktop_firefox test_node_installer
+tests=(test_installer_orchestration test_menu test_download_helper test_lib_loading test_desktop_status test_desktop_firefox test_node_installer
 	test_shell_env test_dependency_output test_go_installer test_shell_tools test_ubuntu_cleanup test_release_flow
 	test_prompt_setup test_ai_tools test_git_setup_modes)
 for run in "${tests[@]}"; do

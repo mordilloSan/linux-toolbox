@@ -69,48 +69,18 @@ desktop_script=
 # Set environment to server or desktop. LINUX_TOOLBOX_ENVIRONMENT answers without asking. With no terminal,
 # or LINUX_TOOLBOX_NONINTERACTIVE=1, it is server, as it was before the desktop items existed.
 choose_environment() {
-	local names=(server desktop) cursor=0 key rest i drawn='' frame labels
-	labels=('Server   command-line tools' 'Desktop  the same, plus desktop apps and GNOME setup')
+	local names=(server desktop) menu_rows menu_cursor=0
+	menu_rows=('Server   command-line tools' 'Desktop  the same, plus desktop apps and GNOME setup')
 	case ${LINUX_TOOLBOX_ENVIRONMENT:-} in
 	server | desktop) environment=$LINUX_TOOLBOX_ENVIRONMENT ;;
 	'')
-		if [[ ${LINUX_TOOLBOX_NONINTERACTIVE:-0} == 1 ]] || ! { exec 3<>/dev/tty; } 2>/dev/null; then
-			environment=server
-		else
+		if open_terminal; then
 			# A graphical session suggests a desktop. Over SSH there is none, so server comes first.
-			[[ -z ${XDG_CURRENT_DESKTOP:-} ]] || cursor=1
-			printf '\n %s[?]%s Environment\n' "$YELLOW" "$RESET" >&3
-			printf '     %sUp/Down or 1/2 choose, Enter confirms%s\n' "$GREY" "$RESET" >&3
-			printf '\033[?25l' >&3
-			trap 'printf "\033[?25h" >&3' EXIT
-			while :; do
-				frame=''
-				[[ -z $drawn ]] || frame+=$'\033[2A'
-				drawn=1
-				for i in 0 1; do
-					frame+=$(printf '\r\033[K   %s %d) %s' \
-						"$( ((i == cursor)) && printf '%s>%s' "$GREEN" "$RESET" || echo ' ')" $((i + 1)) \
-						"$( ((i == cursor)) && printf '%s%s%s' "$BOLD" "${labels[i]}" "$RESET" || echo "${labels[i]}")")$'\n'
-				done
-				printf '%s' "$frame" >&3
-				IFS= read -rsn1 key <&3 || key=
-				case $key in
-				'') break ;;
-				1 | 2) cursor=$((key - 1)) ;;
-				$'\033')
-					IFS= read -rsn2 -t 0.1 rest <&3 || rest=
-					[[ $rest != '['[0-9] ]] || while IFS= read -rsn1 -t 0.1 key <&3 && [[ $key != [~A-Za-z] ]]; do :; done
-					case $rest in
-					'[A' | OA | '[B' | OB) cursor=$((1 - cursor)) ;;
-					esac
-					;;
-				esac
-			done
-			printf '\033[?25h' >&3
-			trap - EXIT
+			[[ -z ${XDG_CURRENT_DESKTOP:-} ]] || menu_cursor=1
+			menu one Environment 'Up/Down or 1/2 choose, Enter confirms'
 			exec 3>&-
-			environment=${names[cursor]}
 		fi
+		environment=${names[menu_cursor]}
 		;;
 	*) fail "LINUX_TOOLBOX_ENVIRONMENT is '$LINUX_TOOLBOX_ENVIRONMENT'; use server or desktop." ;;
 	esac
@@ -273,88 +243,37 @@ choose_components() {
 		if command -v snap >/dev/null; then states+=('Snap present'); else states+=('Snap not present'); fi
 	fi
 	rm -rf -- "$state_dir"
-	local picked=()
-	# Items that remove parts of the system start unchecked.
+	# One row an item, for the menu and for the printed list. Items that remove parts of the system start
+	# unchecked.
+	local menu_rows=() menu_picked=() menu_cursor=0
 	for i in "${!keys[@]}"; do
+		printf -v 'menu_rows[i]' '%-47s %s%s%s' "${labels[i]}" "$GREY" "${states[i]}" "$RESET"
 		case ${keys[i]} in
-		gnome | debloat | cleanup) picked[i]=0 ;;
-		*) picked[i]=1 ;;
+		gnome | debloat | cleanup) menu_picked[i]=0 ;;
+		*) menu_picked[i]=1 ;;
 		esac
 	done
-	if [[ ${LINUX_TOOLBOX_NONINTERACTIVE:-0} == 1 ]] || ! { exec 3<>/dev/tty; } 2>/dev/null; then
-		interactive=0
-	fi
+	open_terminal || interactive=0
 	# Git setup asks on the terminal, so it starts checked only when something is missing and someone can answer.
 	if ((! interactive || git_ready)); then
 		for i in "${!keys[@]}"; do
-			[[ ${keys[i]} != git ]] || picked[i]=0
+			[[ ${keys[i]} != git ]] || menu_picked[i]=0
 		done
 	fi
 
-	if ((! interactive)); then
+	if ((interactive)); then
+		menu many 'Components to install or update' 'Up/Down move, Space or number toggles, Enter installs'
+		exec 3>&-
+	else
 		printf '\n %s[?]%s Components to install or update:\n' "$YELLOW" "$RESET"
 		for i in "${!keys[@]}"; do
-			printf '     %s %2d) %-47s %s%s%s\n' "$( ((picked[i])) && echo '[x]' || echo '[ ]')" \
-				$((i + 1)) "${labels[i]}" "$GREY" "${states[i]}" "$RESET"
+			printf '     %s %2d) %s\n' "$( ((menu_picked[i])) && echo '[x]' || echo '[ ]')" $((i + 1)) "${menu_rows[i]}"
 		done
-	else
-		pick_components
 	fi
 	components=
 	for i in "${!keys[@]}"; do
-		((picked[i] == 0)) || components+="${keys[i]} "
+		((menu_picked[i] == 0)) || components+="${keys[i]} "
 	done
-}
-
-# Arrow-key checklist on fd 3. Uses the caller's keys, labels, states and picked.
-pick_components() {
-	local count=${#keys[@]} cursor=0 key rest i drawn='' frame
-	printf '\n %s[?]%s Components to install or update\n' "$YELLOW" "$RESET" >&3
-	printf '     %sUp/Down move, Space or number toggles, Enter installs%s\n' "$GREY" "$RESET" >&3
-	# Hide the terminal cursor while the list redraws; restore it on exit or Ctrl+C.
-	printf '\033[?25l' >&3
-	trap 'printf "\033[?25h" >&3' EXIT
-	while :; do
-		# Build the whole frame first and write it once, so the terminal never shows a half-drawn list.
-		# Redraw in place after the first pass. No line wrap: a wrapped row would make the cursor-up miss.
-		frame=''
-		[[ -z $drawn ]] || frame+=$(printf '\033[%dA' "$count")
-		drawn=1
-		frame+=$'\033[?7l'
-		for i in "${!keys[@]}"; do
-			frame+=$(printf '\r\033[K   %s %s %2d) %-47s %s%s%s\n' \
-				"$( ((i == cursor)) && printf '%s>%s' "$GREEN" "$RESET" || echo ' ')" \
-				"$( ((picked[i])) && printf '%s[x]%s' "$GREEN" "$RESET" || echo '[ ]')" \
-				$((i + 1)) "${labels[i]}" "$GREY" "${states[i]}" "$RESET")$'\n'
-		done
-		frame+=$'\033[?7h'
-		printf '%s' "$frame" >&3
-		IFS= read -rsn1 key <&3 || key=
-		case $key in
-		'') break ;;
-		' ') picked[cursor]=$((! picked[cursor])) ;;
-		[0-9])
-			# 0 is the tenth item.
-			((key)) || key=10
-			if ((key <= count)); then
-				cursor=$((key - 1))
-				picked[cursor]=$((! picked[cursor]))
-			fi
-			;;
-		$'\033')
-			IFS= read -rsn2 -t 0.1 rest <&3 || rest=
-			# Drop the rest of longer keys (F5 is ESC [15~, Shift+Down is ESC [1;2B) so its digits do not toggle items.
-			[[ $rest != '['[0-9] ]] || while IFS= read -rsn1 -t 0.1 key <&3 && [[ $key != [~A-Za-z] ]]; do :; done
-			case $rest in
-			'[A' | OA) cursor=$(((cursor + count - 1) % count)) ;;
-			'[B' | OB) cursor=$(((cursor + 1) % count)) ;;
-			esac
-			;;
-		esac
-	done
-	printf '\033[?25h' >&3
-	trap - EXIT
-	exec 3>&-
 }
 
 step_number=0

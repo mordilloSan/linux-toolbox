@@ -41,6 +41,7 @@ if grep -Fqxs -- "${nvm_lines[1]}" "$rc"; then
 	if confirm "$rc loads nvm at every start, which slows each new terminal. Remove those lines? Without them nvm loads when you first type it."; then
 		# Write back into the same file, so its permissions and a link to it stay as they are.
 		filtered=$(grep -Fxv -e "${nvm_lines[0]}" -e "${nvm_lines[1]}" -e "${nvm_lines[2]}" -- "$rc" || true)
+		backup_file "$rc"
 		printf '%s\n' "$filtered" >"$rc"
 		ok "Removed nvm's start-up lines from $rc"
 	else

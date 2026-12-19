@@ -23,15 +23,132 @@ fail() {
 	exit 1
 }
 
+# Stop on a machine the toolbox has nothing for, and say where to ask for it.
+unsupported() {
+	fail "$1"$'\n'"          To ask for it, open an issue at https://github.com/mordilloSan/linux-toolbox/issues"
+}
+
+# Open the terminal as fd 3, to ask on it. Fails with no terminal or with LINUX_TOOLBOX_NONINTERACTIVE=1.
+open_terminal() {
+	[[ ${LINUX_TOOLBOX_NONINTERACTIVE:-0} != 1 ]] && { exec 3<>/dev/tty; } 2>/dev/null
+}
+
 # Ask on the terminal. No terminal or LINUX_TOOLBOX_NONINTERACTIVE=1 answers No.
 confirm() {
 	local answer
-	[[ ${LINUX_TOOLBOX_NONINTERACTIVE:-0} != 1 ]] || return 1
-	{ exec 3<>/dev/tty; } 2>/dev/null || return 1
+	open_terminal || return 1
 	printf '\n %s[?]%s %s [y/N] ' "$YELLOW" "$RESET" "$1" >&3
 	IFS= read -r answer <&3 || answer=
 	exec 3>&-
 	[[ $answer == [yY] ]]
+}
+
+# Read one key from the terminal on fd 3 into the caller's key: up, down, pgup, pgdn, home, end, enter, or the
+# character typed. Any other special key (F5, Shift+Down, Alt+x) reads as "other", whole, so that none of its
+# characters counts as typed.
+read_key() {
+	local char sequence=''
+	# Enter reads as an empty key. So does a terminal that has closed, which ends the question.
+	IFS= read -rsn1 key <&3 || key=
+	case $key in
+	'') key=enter ;;
+	$'\033')
+		# A special key sends Esc and then, at once, the rest: "[" or "O", any digits, and a closing letter or "~".
+		while IFS= read -rsn1 -t 0.1 char <&3; do
+			sequence+=$char
+			[[ $sequence == '[' || $sequence == O || $char != [~A-Za-z] ]] || break
+		done
+		case $sequence in
+		'[A' | OA) key=up ;;
+		'[B' | OB) key=down ;;
+		'[5~') key=pgup ;;
+		'[6~') key=pgdn ;;
+		'[H' | OH | '[1~' | '[7~') key=home ;;
+		'[F' | OF | '[4~' | '[8~') key=end ;;
+		*) key=other ;;
+		esac
+		;;
+	esac
+}
+
+# Arrow-key list on the terminal, which the caller opened as fd 3. MODE is "one", where Enter takes the row under
+# the cursor, or "many", where Space ticks rows and Enter takes the ticked ones. Works on the caller's menu_rows
+# (the text of each row), menu_cursor (the row to start on, and then the row Enter was pressed on) and, for
+# "many", menu_picked (1 for each ticked row, 0 for the others). A list longer than the terminal scrolls.
+menu() {
+	# shellcheck disable=SC2154 # menu_rows is the caller's.
+	local mode=$1 title=$2 hint=$3 count=${#menu_rows[@]} top=0 drawn=0 height frame line mark box text key i
+	printf '\n %s[?]%s %s\n     %s%s%s\n' "$YELLOW" "$RESET" "$title" "$GREY" "$hint" "$RESET" >&3
+	# Hide the terminal cursor while the list redraws; restore it on exit or Ctrl+C.
+	printf '\033[?25l' >&3
+	trap 'printf "\033[?25h" >&3' EXIT
+	while :; do
+		# The rows that fit under the title and the hint, measured on every pass in case the window changed size.
+		# A terminal that does not know its size says 0, which counts as 24 lines.
+		height=$(stty size <&3 2>/dev/null) || height=
+		height=${height%% *}
+		((height > 0)) || height=24
+		height=$((height - 4))
+		# A longer list gives two of those lines to the counts of the rows above and below.
+		((count <= height)) || height=$((height - 2))
+		((height >= 1)) || height=1
+		((height <= count)) || height=$count
+		# Scroll just far enough to keep the cursor in view.
+		((menu_cursor >= top)) || top=$menu_cursor
+		((menu_cursor < top + height)) || top=$((menu_cursor - height + 1))
+		((top + height <= count)) || top=$((count - height))
+		# Build the whole frame first and write it once, so the terminal never shows a half-drawn list. Redraw in
+		# place after the first pass, with line wrap off: a wrapped row would make the cursor-up miss.
+		frame=''
+		((drawn == 0)) || frame=$'\033['${drawn}A
+		frame+=$'\033[?7l'
+		drawn=$height
+		if ((count > height)); then
+			drawn=$((height + 2))
+			frame+=$'\r\033[K'
+			((top == 0)) || frame+="     $GREY↑ $top more$RESET"
+			frame+=$'\n'
+		fi
+		for ((i = top; i < top + height; i++)); do
+			mark=' ' box='' text=${menu_rows[i]}
+			((i != menu_cursor)) || mark="$GREEN>$RESET" text="$BOLD$text$RESET"
+			if [[ $mode == many ]]; then
+				box='[ ] '
+				((menu_picked[i] == 0)) || box="${GREEN}[x]$RESET "
+			fi
+			printf -v line '\r\033[K   %s %s%*d) %s\n' "$mark" "$box" "${#count}" $((i + 1)) "$text"
+			frame+=$line
+		done
+		if ((count > height)); then
+			frame+=$'\r\033[K'
+			((top + height == count)) || frame+="     $GREY↓ $((count - top - height)) more$RESET"
+			frame+=$'\n'
+		fi
+		# Clear what an earlier, taller frame left below.
+		frame+=$'\033[J\033[?7h'
+		printf '%s' "$frame" >&3
+		read_key
+		case $key in
+		enter) break ;;
+		up | k) menu_cursor=$(((menu_cursor + count - 1) % count)) ;;
+		down | j) menu_cursor=$(((menu_cursor + 1) % count)) ;;
+		pgup) menu_cursor=$((menu_cursor > height ? menu_cursor - height : 0)) ;;
+		pgdn) menu_cursor=$((menu_cursor + height < count ? menu_cursor + height : count - 1)) ;;
+		home) menu_cursor=0 ;;
+		end) menu_cursor=$((count - 1)) ;;
+		' ') [[ $mode != many ]] || menu_picked[menu_cursor]=$((! menu_picked[menu_cursor])) ;;
+		[0-9])
+			# 0 is the tenth row.
+			((key)) || key=10
+			if ((key <= count)); then
+				menu_cursor=$((key - 1))
+				[[ $mode != many ]] || menu_picked[menu_cursor]=$((! menu_picked[menu_cursor]))
+			fi
+			;;
+		esac
+	done
+	printf '\033[?25h' >&3
+	trap - EXIT
 }
 
 require_user() {
@@ -68,7 +185,7 @@ require_arch() {
 	case $(uname -m) in
 	x86_64 | amd64) go_arch=amd64 machine_arch=x86_64 ;;
 	aarch64 | arm64) go_arch=arm64 machine_arch=aarch64 ;;
-	*) fail "Unsupported architecture: $(uname -m)" ;;
+	*) unsupported "Unsupported architecture: $(uname -m). The toolbox supports x86-64 and ARM64." ;;
 	esac
 }
 
@@ -108,7 +225,14 @@ detect_distro() {
 require_distro() {
 	detect_distro
 	[[ -n $pkg_manager ]] ||
-		fail "Unsupported distribution: $distro_name. The toolbox needs apt (Debian, Ubuntu) or dnf (Fedora, RHEL)."
+		unsupported "Unsupported distribution: $distro_name. The toolbox needs apt (Debian, Ubuntu) or dnf (Fedora, RHEL)."
+}
+
+# Keep a file of the user's that a step is about to replace: a copy beside it, NAME.bak, in place of an older
+# one. apt, dnf, the login shell and make read no *.bak file in the folders the toolbox writes to.
+backup_file() {
+	cp -p -- "$1" "$1.bak"
+	notice "Kept the previous $1 as $1.bak"
 }
 
 # Succeeds when the package is installed. detect_distro comes first: it sets pkg_manager.

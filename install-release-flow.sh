@@ -44,10 +44,12 @@ if [[ -e $make_config && $(head -n 1 "$make_config") != '# Written by gh release
 		'' \
 		'# Keep project Makefiles that read MAKEFILE_LIST unaware of this file.' \
 		'MAKEFILE_LIST :=')
-	if [[ $(<"$make_config") != "$old_targets" && $(<"$make_config") != "$current_targets" ]] &&
-		! confirm "$make_config has different content. Replace it with the release-flow targets?"; then
-		notice "Kept the existing $make_config; skipped the Make targets."
-		exit 0
+	if [[ $(<"$make_config") != "$old_targets" && $(<"$make_config") != "$current_targets" ]]; then
+		if ! confirm "$make_config has different content. Replace it with the release-flow targets?"; then
+			notice "Kept the existing $make_config; skipped the Make targets."
+			exit 0
+		fi
+		backup_file "$make_config"
 	fi
 	replace_answer=y
 fi

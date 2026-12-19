@@ -525,7 +525,7 @@ windowcontrols > button {
   margin: 0 1px;
 }'
 	if [[ ! -e $css || $(<"$css") == "$css_text" ]] || confirm "$css has other content. Replace it (backup in $css.bak)?"; then
-		[[ ! -e $css || $(<"$css") == "$css_text" ]] || cp -- "$css" "$css.bak"
+		[[ ! -e $css || $(<"$css") == "$css_text" ]] || backup_file "$css"
 		mkdir -p "${css%/*}"
 		printf '%s\n' "$css_text" >"$css"
 		ok "Minimize, maximize and close buttons"

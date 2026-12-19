@@ -60,6 +60,8 @@ if [[ $installed != "$version" ]]; then
 	mv "$tmp_dir/go" "$go_root"
 fi
 
+# A profile file with other content is replaced only after a yes to the question above.
+[[ ! -e /etc/profile.d/go.sh || -n $owned ]] || backup_file /etc/profile.d/go.sh
 printf '%s\n' "$profile_line" >/etc/profile.d/go.sh
 chmod 644 /etc/profile.d/go.sh
 ln -sfn "$go_root/bin/go" /usr/local/bin/go
