@@ -5,7 +5,7 @@
 #        install-desktop.sh --snap-profile
 #   upgrade         apt upgrade, then autoremove and autoclean
 #   firefox         Firefox .deb from Mozilla's apt repository with the language pack for your locale; copies
-#                   the Snap profile
+#                   the Snap profile and removes Debian's Firefox ESR
 #   vscode          VS Code .deb from Microsoft's apt repository, with the Claude Code extension
 #   claude-desktop  Claude Desktop from Anthropic's apt repository
 #   libreoffice     LibreOffice Writer, Calc and Impress .debs from the distribution, with the language pack for
@@ -1052,6 +1052,13 @@ step_firefox() {
 		apt_get install -y --allow-downgrades firefox
 	fi
 	ok "Firefox $(deb_version firefox) from Mozilla"
+	# Debian installs Firefox ESR as its browser, and Mozilla's pin then moves it to Mozilla's ESR build: two
+	# Firefoxes in the menu. GNOME takes either one (gnome-core recommends firefox-esr | firefox).
+	if pkg_installed firefox-esr; then
+		info "Removing Firefox ESR, which the Mozilla Firefox replaces..."
+		apt_get purge -y firefox-esr
+		ok "Firefox ESR removed"
+	fi
 	pack=$(language_pack firefox-l10n)
 	[[ -z $pack ]] || apt_install "$pack"
 }
@@ -1085,7 +1092,13 @@ step_vscode() {
 		ok "Claude Code extension already installed"
 	else
 		info "Installing the Claude Code extension..."
-		code --install-extension "$claude_extension" >/dev/null
+		# The Marketplace download drops now and then (read ECONNRESET): try it three times.
+		local tries=0
+		until code --install-extension "$claude_extension" >/dev/null; do
+			((++tries < 3)) || fail "Unable to install the Claude Code extension. Check the connection, then run this again."
+			info "Trying the Claude Code extension again..."
+			sleep 5
+		done
 		ok "Claude Code extension installed"
 	fi
 }
