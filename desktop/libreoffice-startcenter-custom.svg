@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e9edf2"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#c9d1dc"/>
+      <stop offset="1" stop-color="#f4f6f9"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <!-- no background tile: the document alone, enlarged to fill the icon -->
+  <g transform="translate(128 128) scale(1.2) translate(-126 -129)">
+    <!-- document with folded corner -->
+    <g filter="url(#shadow)">
+      <path d="M70 44 H158 L196 82 V200 a14 14 0 0 1 -14 14 H70 a14 14 0 0 1 -14 -14 V58 a14 14 0 0 1 14 -14 Z" fill="url(#paper)"/>
+      <path d="M158 44 L196 82 H170 a12 12 0 0 1 -12 -12 Z" fill="url(#fold)"/>
+    </g>
+
+    <!-- suite bars: Writer, Calc, Impress, Draw -->
+    <rect x="78" y="100" width="98" height="16" rx="8" fill="#2a8ef0"/>
+    <rect x="78" y="126" width="78" height="16" rx="8" fill="#22b35e"/>
+    <rect x="78" y="152" width="98" height="16" rx="8" fill="#f2711c"/>
+    <rect x="78" y="178" width="58" height="16" rx="8" fill="#f5c211"/>
+  </g>
+</svg>
