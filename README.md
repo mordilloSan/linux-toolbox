@@ -33,7 +33,7 @@ With `wget`:
 wget -qO- https://setup.engmariz.com | bash
 ```
 
-That address is the latest release's `install.sh`, the release's only file: every script the installer runs is inside it, so it downloads no other part of the toolbox. Piped into bash, it runs nothing until it has arrived whole, so a download cut off part-way changes nothing. The downloads its steps make use HTTPS only, redirects included.
+That address is the latest release's `install.sh`: every script the installer runs is inside it, so it downloads no other part of the toolbox. Piped into bash, it runs nothing until it has arrived whole, so a download cut off part-way changes nothing. The downloads its steps make use HTTPS only, redirects included.
 
 The installer asks for `sudo` before making system changes. It first asks what the machine is:
 
