@@ -160,10 +160,12 @@ claude_extension=anthropic.claude-code
 libreoffice_apps=(writer calc impress)
 theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
 # Dash to Dock asks the icon theme for view-app-grid-<session mode>-symbolic on its Show Apps button, and shows
-# the plain grid when there is none. Yaru has the Ubuntu logo under the Ubuntu session's name only; the look step
-# links it under the GNOME session's ("user") in your own hicolor folder, which every icon theme falls back to.
-ubuntu_logo=/usr/share/icons/Yaru/scalable/actions/view-app-grid-ubuntu-symbolic.svg
-show_apps_icon=$HOME/.local/share/icons/hicolor/scalable/actions/view-app-grid-user-symbolic.svg
+# the plain grid when there is none: Yaru has the Ubuntu logo under the Ubuntu session's name only. The look step
+# links Yaru's logo in colour under the GNOME session's name ("user") in your own hicolor folder, which every
+# icon theme falls back to. A PNG keeps its colours: the Shell repaints only the files named -symbolic.svg.
+yaru_icons=/usr/share/icons/Yaru
+user_icons=$HOME/.local/share/icons/hicolor
+show_apps_icon=view-app-grid-user-symbolic
 # Lets unattended-upgrades install Ubuntu's bug-fix updates (the -updates pocket), not only its security fixes.
 ubuntu_updates_conf=/etc/apt/apt.conf.d/51unattended-upgrades-ubuntu-updates
 
@@ -809,7 +811,7 @@ step_extensions() {
 }
 
 step_look() {
-	local css=$HOME/.config/gtk-4.0/gtk.css css_text light dark
+	local css=$HOME/.config/gtk-4.0/gtk.css css_text light dark size logo
 	have_gnome || {
 		notice "GNOME Shell not found; nothing to change"
 		return 0
@@ -894,10 +896,17 @@ EOF
 		apt_install yaru-theme-icon
 		sudo apt-mark manual yaru-theme-icon >/dev/null
 		gnome_set org.gnome.desktop.interface icon-theme Yaru-dark
-		# A link, so the icon follows Yaru's updates.
-		if [[ -f $ubuntu_logo ]]; then
-			mkdir -p "${show_apps_icon%/*}"
-			ln -sfn "$ubuntu_logo" "$show_apps_icon"
+		# Links, so the icon follows Yaru's updates. Yaru names its folders for sharp screens 48x48@2x, and
+		# hicolor names them 48x48@2.
+		for size in 48x48 48x48@2 256x256 256x256@2; do
+			logo=$yaru_icons/${size/@2/@2x}/places/start-here.png
+			[[ -f $logo ]] || continue
+			mkdir -p "$user_icons/$size/actions"
+			ln -sfn "$logo" "$user_icons/$size/actions/$show_apps_icon.png"
+		done
+		# The link to Yaru's one-colour logo that this step made before; the Shell could pick it instead.
+		if [[ -L $user_icons/scalable/actions/$show_apps_icon.svg ]]; then
+			rm -f -- "$user_icons/scalable/actions/$show_apps_icon.svg"
 		fi
 	fi
 	gnome_set org.gnome.desktop.interface accent-color orange
