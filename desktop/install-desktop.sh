@@ -1,26 +1,36 @@
 #!/usr/bin/env bash
 # Desktop setup for GNOME on apt systems (made on Ubuntu 26.10): apps from their makers' signed apt repositories,
 # the upstream GNOME Shell session and extensions, the Adwaita look, and a cleanup of what a desktop does not use.
-# Usage: install-desktop.sh [--status] [STEP...]   (no step means all, in this order)
+# Usage: install-desktop.sh [--status | --sources] [STEP...]   (no step means all, in this order)
+#        install-desktop.sh --snap-profile
 #   upgrade         apt upgrade, then autoremove and autoclean
-#   firefox         Firefox .deb from Mozilla with the language pack for your locale, updated by
-#                   unattended-upgrades; copies the Snap profile
-#   vscode          VS Code .deb from Microsoft, updated by unattended-upgrades, with the Claude Code extension
-#   claude-desktop  Claude Desktop from Anthropic's apt repository, updated by unattended-upgrades
+#   firefox         Firefox .deb from Mozilla's apt repository with the language pack for your locale; copies
+#                   the Snap profile
+#   vscode          VS Code .deb from Microsoft's apt repository, with the Claude Code extension
+#   claude-desktop  Claude Desktop from Anthropic's apt repository
 #   libreoffice     LibreOffice Writer, Calc and Impress .debs from the distribution, with the language pack for
-#                   your locale and, on GNOME, its GNOME integration
+#                   your locale and, on GNOME, its GNOME integration and GNOME's Document Scanner; the dock gets
+#                   the Start Center with the toolbox's icon in place of Writer
 #   software        GNOME Software, the app store, with its plugins for apt packages and Flatpak, and Flathub;
-#                   on Ubuntu, unattended-upgrades also installs Ubuntu's bug-fix updates (-updates)
-#   gnome           Dash to Dock and AppIndicator from extensions.gnome.org, Extension Manager, and the GNOME
-#                   session in place of the Ubuntu session and Ubuntu's extensions
-#   extensions      Bluetooth Battery Meter, Media Controls and Vitals (left off) from extensions.gnome.org, and
-#                   Dock Glass from its GitHub releases, with the settings of every extension the toolbox installs
+#                   it is the updater, as on Fedora, and unattended-upgrades keeps the distribution's settings
+#   budslink        BudsLink, a Flatpak from Flathub for every user: battery levels and noise control for
+#                   Bluetooth earbuds; adds Flatpak and Flathub where they are missing
+#   gnome           Dhruva (the dock) and AppIndicator from extensions.gnome.org, Extension Manager, and the
+#                   GNOME session in place of the Ubuntu session and Ubuntu's extensions
+#   extensions      Bluetooth Battery Meter, Hide Top Bar and Vitals (left off) from extensions.gnome.org, with
+#                   the settings of every extension the toolbox installs and the Ubuntu logo on the dock's
+#                   Show Apps button
 #   look           Adwaita in every app (following light/dark), Yaru icons, orange accent, Ubuntu wallpaper,
-#                   minimize/maximize buttons, and Firefox, Claude and VS Code pinned to the dock
+#                   minimize/maximize buttons, Super+D to show the desktop, and Firefox, Claude and VS Code
+#                   pinned to the dock
 #   updaters        Remove Ubuntu's Software Updater, its notices and its release-upgrade window, where
 #                   GNOME Software shows the updates
-#   debloat         Remove telemetry, crash reporters, server and VM packages, and the Help app
+#   debloat         Remove telemetry, crash reporters, server and VM packages, the Help app, and Chinese
+#                   input methods where they are not in use
 #   --status        print one "step<TAB>state" line per step; changes nothing
+#   --sources       only add the keys, apt repositories and apt settings of the given steps, without updating
+#                   apt's lists or installing anything: install.sh adds every repository first, then updates once
+#   --snap-profile  only copy Firefox's Snap profile to ~/.mozilla/firefox, before the Ubuntu cleanup deletes it
 # Runs as your regular user, since GNOME settings belong to the user; it uses sudo for system changes.
 set -euo pipefail
 
@@ -32,12 +42,19 @@ declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/li
 	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_user
 
-all_steps=(upgrade firefox vscode claude-desktop libreoffice software gnome extensions look updaters debloat)
+all_steps=(upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look updaters debloat)
 status=0
-if [[ ${1:-} == --status ]]; then
+mode=steps
+case ${1:-} in
+--status)
 	status=1
 	shift
-fi
+	;;
+--sources | --snap-profile)
+	mode=${1#--}
+	shift
+	;;
+esac
 (($#)) || set -- "${all_steps[@]}"
 for step; do
 	[[ " ${all_steps[*]} " == *" $step "* ]] || {
@@ -56,48 +73,65 @@ telemetry_packages=(
 )
 # whoopsie-preferences and libinsights1 stay: GNOME Settings depends on them, and they send nothing on their own.
 unused_apps=(yelp gnome-user-docs ubuntu-docs) # the Help app and the manuals it opens
+# Chinese input methods an Ubuntu install comes with, whatever its language: the table engine with its Cangjie,
+# Quick and Wubi tables, Pinyin, Chewing, and the libraries those leave behind. IBus itself stays: GNOME types
+# through it. They stay too where chinese_input_used.
+chinese_input=(
+	ibus-table ibus-table-cangjie ibus-table-cangjie-big ibus-table-cangjie3 ibus-table-cangjie5
+	ibus-table-quick-classic ibus-table-wubi
+	ibus-libpinyin ibus-libpinyin-common libpinyin15 libpinyin-data
+	ibus-chewing libchewing3 libchewing3-data
+)
 # Ubuntu's Software Updater, its notices and its release-upgrade window: GNOME Software shows the updates instead.
 # The command-line do-release-upgrade stays, in ubuntu-release-upgrader-core.
 ubuntu_updaters=(update-manager update-notifier ubuntu-release-upgrader-gtk)
 yaru_packages=(yaru-theme-gtk yaru-theme-sound)
-gnome_extensions=(dash-to-dock@micxgx.gmail.com appindicatorsupport@rgcjonas.gmail.com)
-# The extensions step's own. Dock Glass is not on extensions.gnome.org; it comes from its GitHub releases.
-dock_glass=dock-glass@atarico.github.io
-dock_glass_repo=https://github.com/atarico/dock-glass
-more_extensions=(Bluetooth-Battery-Meter@maniacx.github.com media-controller@naimur Vitals@CoreCoding.com "$dock_glass")
+gnome_extensions=(dhruva@narkagni appindicatorsupport@rgcjonas.gmail.com)
+# The extensions step's own.
+more_extensions=(Bluetooth-Battery-Meter@maniacx.github.com hidetopbar@mathieu.bidon.ca Vitals@CoreCoding.com)
 # Installed but not turned on: switch it on in Extension Manager when you want it.
 off_extensions=(Vitals@CoreCoding.com)
 # The settings of the extensions from both steps, as dconf dump /org/gnome/shell/extensions/ prints them; other
-# settings keep their defaults. Left out: what belongs to one machine (Bluetooth Battery Meter's paired devices,
-# the monitor Dash to Dock prefers) and what is a record rather than a choice (the version Media Controls last
-# announced). Dock Glass has no settings. Ubuntu Dock reads the dash-to-dock settings too.
+# settings keep their defaults. Dhruva's are those of desktop/dhruva_config.json, the file its Export button
+# writes, put here by make dhruva. Left out: what belongs to one machine (Bluetooth Battery Meter's paired devices, the path of Dhruva's
+# Show Apps icon, which the extensions step sets) and what is a record rather than a choice (the version and
+# the defaults that Dhruva last saw).
 extension_settings=$(
 	cat <<'EOF'
-[dash-to-dock]
-apply-custom-theme=true
-autohide-in-fullscreen=false
-background-color='rgb(61,56,70)'
-background-opacity=0.70999999999999996
-click-action='focus-minimize-or-previews'
-custom-background-color=false
-custom-theme-shrink=false
-customize-alphas=true
-dash-max-icon-size=48
-disable-overview-on-startup=true
-dock-fixed=false
-dock-position='BOTTOM'
-height-fraction=0.90000000000000002
-icon-size-fixed=false
-intellihide=false
-intellihide-mode='ALL_WINDOWS'
-isolate-workspaces=true
-max-alpha=0.90000000000000002
-min-alpha=0.5
-multi-monitor=true
-running-indicator-style='DEFAULT'
-transparency-mode='DYNAMIC'
+[dhruva]
+active-preset='macos'
+blur-brightness=0.26000000000000001
+blur-enabled=true
+blur-highlight-angle=310.0
+blur-intensity=9.0
+blur-tint-opacity=0.20000000000000001
+blur-vibrancy=1.6000000000000001
+border-radius=33
+click-effect='bounce'
+clock-font-size=14
+dock-margin=6
+dock-theme='ash'
+dynamic-panel=true
+grid-button-position='END'
+hide-mode='intelligent'
+hover-zoom=true
+hover-zoom-factor=1.3999999999999999
+icon-size=46
+indicator-glow=true
+minimize-effect='magic-lamp'
+scroll-action-app=true
+scroll-action-dock=true
+show-app-separator=true
+show-apps-preview=true
+show-mounts=true
+show-music-pill=true
+show-notification-badges=true
+show-on-all-monitors=true
+show-trash=true
+use-24h-clock=true
 
 [appindicator]
+compact-mode-enabled=true
 icon-brightness=0.0
 icon-contrast=0.0
 icon-opacity=240
@@ -110,23 +144,25 @@ circle-widget-custom-colors=['#ff7800', '#ff7800', '#15c931', '#15c931', '#15c93
 disable-level-in-icon=false
 enable-battery-indicator-text=false
 enable-battery-level-text=true
-hide-bluetooth-indicator=0
-indicator-type=0
-level-bar-position=0
+enable-companion=true
+enable-multi-indicator-mode=true
+hide-bluetooth-indicator=2
+indicator-type=1
+level-bar-position=1
 level-indicator-color=1
 level-indicator-custom-colors=['#ff7800', '#ff7800', '#15c931', '#15c931', '#15c931', '#15c931', '#15c931', '#15c931', '#15c931', '#15c931']
 level-indicator-type=0
 popup-in-quick-settings=false
 swap-icon-text=true
 
-[media-controller]
-card-art-backdrop=true
-card-art-size='medium'
-controls-on-left=false
-lyrics-online-lookup=true
-show-loop=true
-show-seek-backward=false
-show-shuffle=true
+[hidetopbar]
+enable-active-window=false
+enable-intellihide=false
+hot-corner=true
+keep-round-corners=true
+mouse-sensitive=true
+mouse-triggers-overview=false
+show-in-overview=true
 
 [vitals]
 battery-colors=@as []
@@ -147,9 +183,78 @@ EOF
 snap_profile=$HOME/snap/firefox/common/.mozilla/firefox
 claude_extension=anthropic.claude-code
 libreoffice_apps=(writer calc impress)
+budslink=io.github.maniacx.BudsLink
 theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
-# Lets unattended-upgrades install Ubuntu's bug-fix updates (the -updates pocket), not only its security fixes.
-ubuntu_updates_conf=/etc/apt/apt.conf.d/51unattended-upgrades-ubuntu-updates
+user_icons=$HOME/.local/share/icons/hicolor
+# Dhruva's Show Apps button gets the Ubuntu logo in orange with no tile behind it: Yaru's one-colour logo,
+# recoloured and cropped to its edges. Dhruva takes the icon as a file's path, which is under your home, so
+# the extensions step sets it apart from extension_settings. The icon is desktop/ubuntu-logo-orange.svg, kept
+# here too since this script also runs with no file beside it.
+dhruva_logo=$user_icons/scalable/places/ubuntu-logo-orange.svg
+dhruva_logo_key=/org/gnome/shell/extensions/dhruva/custom-grid-icon
+dhruva_logo_svg=$(
+	cat <<'EOF'
+<svg version="1.1" viewBox="1.77 2.23 12 12" xmlns="http://www.w3.org/2000/svg">
+ <g fill="#E95420">
+  <path d="m10.176 10.551a1.675 1.675 0 0 1 1.6738 1.6738 1.675 1.675 0 0 1-1.6738 1.6758 1.675 1.675 0 0 1-1.6758-1.6758 1.675 1.675 0 0 1 1.6758-1.6738z"/>
+  <path d="m4.5898 10.086a4.04 4.04 0 0 0 2.7754 2.125 1.445 1.445 0 0 0 0.41016 0.06445 2.355 2.355 0 0 0 0.5 1.4004 5.5 5.5 0 0 1-1.1855-0.125 5.435 5.435 0 0 1-3.9258-3.291 2.415 2.415 0 0 0 1.4258-0.17383z"/>
+  <path d="m3.5898 6.2344a1.675 1.675 0 0 1 1.6758 1.6758 1.675 1.675 0 0 1-1.6758 1.6758 1.675 1.675 0 0 1-1.6758-1.6758 1.675 1.675 0 0 1 1.6758-1.6758z"/>
+  <path d="m12.775 5.1992a5.5 5.5 0 0 1-0.27539 6.416 2.29 2.29 0 0 0-0.80078-1.2402 4.04 4.04 0 0 0 0.52539-1.3008 4.11 4.11 0 0 0-0.38867-2.7734 2.425 2.425 0 0 0 0.93945-1.1016z"/>
+  <path d="m8.1191 2.7402a5.5 5.5 0 0 1 0.51562 0.015625 2.315 2.315 0 0 0-0.45898 0.97461 3.21 3.21 0 0 0-0.050781 0.375 4.06 4.06 0 0 0-3.2891 1.7598 2.42 2.42 0 0 0-0.76172-0.31445 2.325 2.325 0 0 0-0.5-0.050781h-0.125a5.5 5.5 0 0 1 4.6699-2.7598z"/>
+  <path d="m10.551 2.5645a1.675 1.675 0 0 1 1.6738 1.6758 1.675 1.675 0 0 1-1.6738 1.6738 1.675 1.675 0 0 1-1.6758-1.6738 1.675 1.675 0 0 1 1.6758-1.6758z"/>
+ </g>
+</svg>
+EOF
+)
+# The dock gets one launcher for the whole suite, the Start Center, in place of the Writer that Ubuntu pins. Yaru
+# draws its own icon under the launcher's icon name and a theme's icon wins over your hicolor folder, so the
+# toolbox's icon goes there under a name of its own, with a copy of the launcher in your applications folder
+# that asks for it. The icon is desktop/libreoffice-startcenter-custom.svg, kept here too since this script
+# also runs with no file beside it.
+system_apps=/usr/share/applications
+user_apps=$HOME/.local/share/applications
+startcenter=libreoffice-startcenter
+startcenter_icon=$(
+	cat <<'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e9edf2"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#c9d1dc"/>
+      <stop offset="1" stop-color="#f4f6f9"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <!-- no background tile: the document alone, enlarged to fill the icon -->
+  <g transform="translate(128 128) scale(1.2) translate(-126 -129)">
+    <!-- document with folded corner -->
+    <g filter="url(#shadow)">
+      <path d="M70 44 H158 L196 82 V200 a14 14 0 0 1 -14 14 H70 a14 14 0 0 1 -14 -14 V58 a14 14 0 0 1 14 -14 Z" fill="url(#paper)"/>
+      <path d="M158 44 L196 82 H170 a12 12 0 0 1 -12 -12 Z" fill="url(#fold)"/>
+    </g>
+
+    <!-- suite bars: Writer, Calc, Impress, Draw -->
+    <rect x="78" y="100" width="98" height="16" rx="8" fill="#2a8ef0"/>
+    <rect x="78" y="126" width="78" height="16" rx="8" fill="#22b35e"/>
+    <rect x="78" y="152" width="98" height="16" rx="8" fill="#f2711c"/>
+    <rect x="78" y="178" width="58" height="16" rx="8" fill="#f5c211"/>
+  </g>
+</svg>
+EOF
+)
+# GNOME Software is the updater, as on Fedora: it downloads apt updates and installs them at a restart.
+# unattended-upgrades keeps the distribution's settings, which install its security fixes in the background.
+# These are the files this script wrote before to change them: one more origin to install from each, and the
+# one that switched it off.
+apt_conf=/etc/apt/apt.conf.d
+old_unattended_files=(51unattended-upgrades-mozilla 51unattended-upgrades-vscode 51unattended-upgrades-claude-desktop
+	51unattended-upgrades-ubuntu-updates 99linux-toolbox-no-unattended-upgrades)
 
 # ---------- Package helpers ----------
 # Print the version apt would install, "(none)" when it has none, or nothing for a package it does not know.
@@ -254,11 +359,14 @@ install_key() {
 	changed=1
 }
 
-# Have unattended-upgrades update packages from this origin in the background, as it does for the distribution.
-auto_update() {
-	write_root_file "/etc/apt/apt.conf.d/51unattended-upgrades-$1" "Unattended-Upgrade::Origins-Pattern {
-  \"$2\";
-};"
+# Update apt's lists for a step that installs from a repository. Every repository is added before the first
+# update, by install.sh (which then sets LINUX_TOOLBOX_APT_FRESH=1) and by this script for its own steps, so one
+# update serves them all: a step updates again only when it wrote a source itself (the caller's changed=1).
+refresh_lists() {
+	if ((changed)) || [[ ${LINUX_TOOLBOX_APT_FRESH:-0} != 1 ]]; then
+		apt_update sudo env LC_ALL=C
+		LINUX_TOOLBOX_APT_FRESH=1
+	fi
 }
 
 # Print the language pack named $1-<language> for the system's language, when it is not US English and there is
@@ -280,6 +388,39 @@ language_pack() {
 }
 
 # ---------- Firefox helpers ----------
+# Print the process ids of the Snap's Firefox. Found by the program each process runs, not by its command line:
+# install.sh runs this script with bash -c, so the script's own text, which names the Snap's folder, is on a
+# command line too, and pgrep -f would always find it.
+snap_firefox_pids() {
+	local exe
+	for exe in /proc/[0-9]*/exe; do
+		[[ $(readlink "$exe" 2>/dev/null) == /snap/firefox/* ]] || continue
+		exe=${exe%/exe}
+		echo "${exe##*/}"
+	done
+}
+
+# Bookmarks, passwords and add-ons come along from the Snap, which the Ubuntu cleanup deletes. Firefox must be
+# closed for the copy to be whole: it is asked to quit, after a yes.
+copy_snap_profile() {
+	local pids tries=0
+	[[ -d $snap_profile && ! -d $HOME/.mozilla/firefox ]] || return 0
+	mapfile -t pids < <(snap_firefox_pids)
+	if ((${#pids[@]})); then
+		confirm "Firefox is open. Close it now, so that its Snap profile can be copied whole?" ||
+			fail "Close Firefox first, so that its Snap profile can be copied whole."
+		info "Closing Firefox..."
+		kill "${pids[@]}" 2>/dev/null || true
+		while mapfile -t pids < <(snap_firefox_pids) && ((${#pids[@]})); do
+			((++tries < 40)) || fail "Firefox is still running. Close it, then run this again."
+			sleep 0.5
+		done
+	fi
+	mkdir -p "$HOME/.mozilla"
+	cp -a "$snap_profile" "$HOME/.mozilla/firefox"
+	ok "Firefox's Snap profile copied to ~/.mozilla/firefox"
+}
+
 # Succeeds when the given firefox version is one that apt's package lists have from Mozilla's repository.
 from_mozilla() {
 	apt-cache madison firefox 2>/dev/null |
@@ -317,29 +458,6 @@ install_extension() {
 	installed=1
 }
 
-# Dock Glass is not on extensions.gnome.org, so Extension Manager does not update it: each run installs its latest
-# GitHub release when that is not the version installed. Sets the caller's installed=1 when it installed one.
-install_dock_glass() {
-	local metadata tag current=
-	metadata=$(extension_dir "$dock_glass")/metadata.json
-	[[ ! -f $metadata ]] || current=$(sed -n 's/.*"version-name": *"\([^"]*\)".*/\1/p' "$metadata")
-	# GitHub sends releases/latest on to the latest release's page, whose path ends with its tag (v0.2).
-	if ! tag=$(fetch_url -o /dev/null -w '%{url_effective}' "$dock_glass_repo/releases/latest"); then
-		[[ -n $current ]] || fail "Could not reach $dock_glass_repo to download Dock Glass."
-		notice "Could not reach GitHub; kept Dock Glass $current"
-		return 0
-	fi
-	tag=${tag##*/}
-	if [[ -n $current && ${tag#v} == "$current" ]]; then
-		return 0
-	fi
-	info "Installing Dock Glass ${tag#v}..."
-	fetch_url -o "$tmp_dir/extension.zip" "$dock_glass_repo/releases/download/$tag/$dock_glass.shell-extension.zip"
-	gnome-extensions install --force "$tmp_dir/extension.zip"
-	ok "Dock Glass ${tag#v} installed"
-	installed=1
-}
-
 # Have GNOME Shell start these extensions, from the next login. An extension in disabled-extensions stays off
 # even when enabled-extensions has it, so it leaves that list.
 enable_extensions() {
@@ -361,7 +479,7 @@ enable_extensions() {
 	gsettings set org.gnome.shell disabled-extensions "$disabled"
 }
 
-# Succeeds when dconf holds every one of extension_settings.
+# Succeeds when dconf holds every one of extension_settings, and Dhruva's Show Apps icon.
 extension_settings_applied() {
 	local line dir=
 	command -v dconf >/dev/null || return 1
@@ -372,6 +490,7 @@ extension_settings_applied() {
 		*) [[ $(dconf read "$dir${line%%=*}") == "${line#*=}" ]] || return 1 ;;
 		esac
 	done <<<"$extension_settings"
+	[[ $(dconf read "$dhruva_logo_key") == "'$dhruva_logo'" ]]
 }
 
 # Add a launcher to the dock, after the ones already there. Each argument is a name to try, the first that
@@ -380,7 +499,7 @@ pin_to_dock() {
 	local current name
 	current=$(gsettings get org.gnome.shell favorite-apps)
 	for name; do
-		[[ -e /usr/share/applications/$name || -e $HOME/.local/share/applications/$name ]] || continue
+		[[ -e $system_apps/$name || -e $user_apps/$name ]] || continue
 		if [[ $current == *"'$name'"* ]]; then
 			return 0
 		elif [[ $current == '@as []' || $current == '[]' ]]; then
@@ -474,6 +593,15 @@ state_libreoffice() {
 	fi
 }
 
+# Succeeds when a file this script wrote before still changes what unattended-upgrades does.
+old_unattended_left() {
+	local file
+	for file in "${old_unattended_files[@]}"; do
+		[[ ! -e $apt_conf/$file ]] || return 0
+	done
+	return 1
+}
+
 # Flathub is a system-wide Flatpak remote. Not a pipe: grep -q stops reading early, which pipefail would count.
 have_flathub() {
 	grep -qx flathub < <(flatpak remotes --system --columns=name 2>/dev/null)
@@ -488,11 +616,22 @@ state_software() {
 		echo "$version, no Flatpak plugin"
 	elif ! have_flathub; then
 		echo "$version, no Flathub"
-	elif [[ $distro == ubuntu && ! -e $ubuntu_updates_conf ]]; then
-		echo "$version, Ubuntu bug fixes not automatic"
+	elif old_unattended_left; then
+		echo "$version, earlier update settings left"
 	else
 		echo "$version"
 	fi
+}
+
+# The version of a Flatpak app, installed for the system or for this user, as its maker names it: "0.2.2".
+# awk reads every line: stopping at the first match would end flatpak early, which pipefail would count.
+flatpak_version() {
+	flatpak list --app --columns=application,version 2>/dev/null |
+		awk -F'\t' -v app="$1" '!found && $1 == app {print ($2 == "" ? "installed" : $2); found = 1} END {exit !found}'
+}
+
+state_budslink() {
+	flatpak_version "$budslink" || echo 'not installed'
 }
 
 state_gnome() {
@@ -564,9 +703,18 @@ state_updaters() {
 	fi
 }
 
+# The system's language is Chinese, or one of these engines is among your input sources. Any table counts: the
+# table engine goes with the Chinese ones, and tables for other scripts need it.
+chinese_input_used() {
+	local locale=${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}
+	[[ ${locale,,} != zh* ]] || return 0
+	[[ $(gsettings get org.gnome.desktop.input-sources sources 2>/dev/null) =~ \'(table:|libpinyin|chewing) ]]
+}
+
 state_debloat() {
-	local count
-	count=$(count_installed "${telemetry_packages[@]}" "${unused_apps[@]}" spice-vdagent)
+	local count packages=("${telemetry_packages[@]}" "${unused_apps[@]}" spice-vdagent)
+	chinese_input_used || packages+=("${chinese_input[@]}")
+	count=$(count_installed "${packages[@]}")
 	if ((count)); then echo "$count packages to remove"; else echo clean; fi
 }
 
@@ -588,7 +736,8 @@ fi
 # ---------- Steps ----------
 step_upgrade() {
 	info "Updating package lists..."
-	apt_get update
+	apt_update sudo env LC_ALL=C
+	LINUX_TOOLBOX_APT_FRESH=1
 	info "Upgrading packages..."
 	# --allow-downgrades: Ubuntu's firefox package (1:1snap1, an installer for the Snap) sorts above
 	# Mozilla's real version, so moving to Mozilla's package is a downgrade to apt.
@@ -602,12 +751,10 @@ step_upgrade() {
 	ok "Packages upgraded"
 }
 
-# The same as Mozilla's script on linux.firefox.com, plus background updates and a copy of the Snap profile.
-step_firefox() {
-	local key=/etc/apt/keyrings/packages.mozilla.org.asc changed=0 pack
-	if [[ -d $snap_profile && ! -d $HOME/.mozilla/firefox ]] && pgrep -f /snap/firefox/ >/dev/null; then
-		fail "Close Firefox first, so that its Snap profile can be copied whole."
-	fi
+# Each sources_<step> adds what apt needs to install that step's package: the key, the repository and its apt
+# settings. It sets the caller's changed=1 when it wrote any of them.
+sources_firefox() {
+	local key=/etc/apt/keyrings/packages.mozilla.org.asc
 	if ! kept_source mozilla.sources 'packages\.mozilla\.org/apt' Mozilla; then
 		install_key https://packages.mozilla.org/apt/repo-signing-key.gpg "$key" 35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3
 		write_root_file /etc/apt/sources.list.d/mozilla.sources "Types: deb
@@ -620,9 +767,15 @@ Signed-By: $key"
 	write_root_file /etc/apt/preferences.d/mozilla "Package: *
 Pin: origin packages.mozilla.org
 Pin-Priority: 1000"
-	auto_update mozilla site=packages.mozilla.org
+}
+
+# The same as Mozilla's script on linux.firefox.com, plus background updates and a copy of the Snap profile.
+step_firefox() {
+	local changed=0 pack
+	copy_snap_profile
+	sources_firefox
 	if ((changed)) || ! pkg_installed firefox || ! from_mozilla "$(dpkg-query -W -f='${Version}' firefox)"; then
-		apt_get update
+		refresh_lists
 		# apt-get update succeeds even when it could not reach a repository, and the install would then take
 		# the distribution's firefox package: on Ubuntu, the one that installs the Snap.
 		from_mozilla "$(pkg_candidate firefox)" ||
@@ -633,16 +786,10 @@ Pin-Priority: 1000"
 	ok "Firefox $(deb_version firefox) from Mozilla"
 	pack=$(language_pack firefox-l10n)
 	[[ -z $pack ]] || apt_install "$pack"
-	# Bookmarks, passwords and add-ons come along from the Snap, which the Ubuntu cleanup deletes.
-	if [[ -d $snap_profile && ! -d $HOME/.mozilla/firefox ]]; then
-		mkdir -p "$HOME/.mozilla"
-		cp -a "$snap_profile" "$HOME/.mozilla/firefox"
-		ok "Firefox's Snap profile copied to ~/.mozilla/firefox"
-	fi
 }
 
-step_vscode() {
-	local key=/etc/apt/keyrings/packages.microsoft.asc changed=0
+sources_vscode() {
+	local key=/etc/apt/keyrings/packages.microsoft.asc
 	if ! kept_source vscode.sources 'packages\.microsoft\.com/repos/code' 'VS Code'; then
 		install_key https://packages.microsoft.com/keys/microsoft.asc "$key" BC528686B50D79E339D3721CEB3E94ADBE1229CF
 		write_root_file /etc/apt/sources.list.d/vscode.sources "Types: deb
@@ -654,9 +801,13 @@ Signed-By: $key"
 	fi
 	# Otherwise the package adds a vscode.list of its own, the same source twice.
 	echo 'code code/add-microsoft-repo boolean false' | sudo debconf-set-selections
-	auto_update vscode 'origin=code stable'
+}
+
+step_vscode() {
+	local changed=0
+	sources_vscode
 	if ((changed)) || ! pkg_installed code; then
-		apt_get update
+		refresh_lists
 	fi
 	apt_install code
 	ok "VS Code $(deb_version code) from Microsoft"
@@ -671,17 +822,21 @@ Signed-By: $key"
 	fi
 }
 
-step_claude_desktop() {
-	local key=/usr/share/keyrings/claude-desktop-archive-keyring.asc changed=0
+sources_claude_desktop() {
+	local key=/usr/share/keyrings/claude-desktop-archive-keyring.asc
 	if ! kept_source claude-desktop.list 'downloads\.claude\.ai/claude-desktop/apt' 'Claude Desktop'; then
 		# No fingerprint to pin: the key is trusted as served over HTTPS from downloads.claude.ai.
 		install_key https://downloads.claude.ai/claude-desktop/key.asc "$key"
 		write_root_file /etc/apt/sources.list.d/claude-desktop.list \
 			"deb [arch=amd64,arm64 signed-by=$key] https://downloads.claude.ai/claude-desktop/apt/stable stable main"
 	fi
-	auto_update claude-desktop site=downloads.claude.ai
+}
+
+step_claude_desktop() {
+	local changed=0
+	sources_claude_desktop
 	if ((changed)) || ! pkg_installed claude-desktop; then
-		apt_get update
+		refresh_lists
 	fi
 	apt_install claude-desktop
 	ok "Claude Desktop $(deb_version claude-desktop)"
@@ -689,40 +844,65 @@ step_claude_desktop() {
 
 # LibreOffice's word processor, spreadsheet and slides from the distribution, which updates them with the rest
 # of the system. libreoffice-gnome draws them with GTK and opens files from GNOME's network places.
+# On GNOME the dock gets the Start Center with the toolbox's icon, and Writer leaves it; GNOME's Document
+# Scanner (simple-scan) comes along, to scan pages into a PDF.
 step_libreoffice() {
 	local packages=("${libreoffice_apps[@]/#/libreoffice-}") pack
-	! have_gnome || packages+=(libreoffice-gnome)
+	! have_gnome || packages+=(libreoffice-gnome simple-scan)
 	pack=$(language_pack libreoffice-l10n)
 	[[ -z $pack ]] || packages+=("$pack")
 	apt_install "${packages[@]}"
 	ok "LibreOffice $(deb_version libreoffice-core): Writer, Calc and Impress"
+	! pkg_installed simple-scan || ok "Document Scanner $(deb_version simple-scan)"
+
+	have_gnome && [[ -f $system_apps/$startcenter.desktop ]] || return 0
+	mkdir -p "$user_icons/scalable/apps" "$user_apps"
+	printf '%s\n' "$startcenter_icon" >"$user_icons/scalable/apps/$startcenter-custom.svg"
+	# Only the launcher's own icon: its actions (Writer, Calc and the rest) name none.
+	sed "/^\[Desktop Entry\]/,/^\[Desktop Action/ s/^Icon=.*/Icon=$startcenter-custom/" \
+		"$system_apps/$startcenter.desktop" >"$user_apps/$startcenter.desktop"
+	unpin_from_dock libreoffice-writer.desktop
+	pin_to_dock "$startcenter.desktop"
+}
+
+# Flatpak from the distribution, with Flathub as a system-wide remote: its apps are there for every user.
+add_flathub() {
+	command -v flatpak >/dev/null || apt_install flatpak
+	have_flathub && return 0
+	info "Adding Flathub..."
+	sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+	ok "Flathub added"
 }
 
 # GNOME Software from the distribution: on Ubuntu it takes the place of the App Center, a Snap that the Ubuntu
 # cleanup removes. Its Recommends bring the plugin that lists and updates apt packages; the Flatpak plugin adds
-# Flatpak apps, from Flathub, set up for every user.
+# Flatpak apps, from Flathub, set up for every user. unattended-upgrades goes back to the distribution's settings.
 step_software() {
-	local changed=0
+	local file
 	apt_install gnome-software gnome-software-plugin-flatpak
-	if ! have_flathub; then
-		info "Adding Flathub..."
-		sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-		ok "Flathub added"
-	fi
-	# GNOME Software installs apt updates only on "Restart & Update", so unattended-upgrades installs Ubuntu's
-	# bug-fix updates (-updates) in the background as well as its security fixes. Debian's default settings already
-	# take its point releases. unattended-upgrades fills in ${distro_codename} itself, so it follows a release
-	# upgrade.
-	# Temporary: remove this once our own app store installs .deb updates in the background without a restart.
-	if [[ $distro == ubuntu ]]; then
-		# shellcheck disable=SC2016 # the literal ${distro_codename}, for unattended-upgrades
-		auto_update ubuntu-updates 'origin=Ubuntu,archive=${distro_codename}-updates'
-		ok "Ubuntu's bug-fix updates install in the background"
+	add_flathub
+	if old_unattended_left; then
+		for file in "${old_unattended_files[@]}"; do
+			sudo rm -f -- "$apt_conf/$file"
+		done
+		ok "unattended-upgrades is back to the distribution's settings"
 	fi
 	ok "GNOME Software $(deb_version gnome-software) with Flatpak and Flathub"
 }
 
-# Ubuntu's additions to GNOME Shell give way to GNOME's own: Dash to Dock and AppIndicator from
+# BudsLink shows the battery of Bluetooth earbuds and their case, and sets their noise control. It is a Flatpak
+# from Flathub, by the maker of the Bluetooth Battery Meter extension, installed for every user; GNOME Software
+# updates it with the other Flatpak apps. A copy already installed, for the system or for this user, stays.
+step_budslink() {
+	add_flathub
+	if ! flatpak_version "$budslink" >/dev/null; then
+		info "Installing BudsLink from Flathub..."
+		sudo flatpak install --system --noninteractive flathub "$budslink"
+	fi
+	ok "BudsLink $(flatpak_version "$budslink")"
+}
+
+# Ubuntu's additions to GNOME Shell give way to GNOME's own: the Dhruva dock and AppIndicator from
 # extensions.gnome.org (updated by Extension Manager) replace the Ubuntu Dock and Ubuntu AppIndicators, and
 # the GNOME session replaces the Ubuntu session. gnome-shell-ubuntu-extensions cannot go alone: the Ubuntu
 # session and the ubuntu-desktop metapackages depend on it, so they go with it.
@@ -759,9 +939,8 @@ step_gnome() {
 	notice "Log out and back in to use the GNOME session."
 }
 
-# More extensions, and the settings of these and of the gnome step's. Their settings apply on top of the gnome
-# step's or of Ubuntu's own dock, whichever is there. Vitals is installed but left as it is, off unless you
-# turned it on.
+# More extensions, and the settings of these and of the gnome step's: the dock's wait in dconf where that step
+# has not installed it. Vitals is installed but left as it is, off unless you turned it on.
 step_extensions() {
 	local extension enable=() installed=0
 	have_gnome || {
@@ -770,15 +949,14 @@ step_extensions() {
 	}
 	command -v dconf >/dev/null || apt_install dconf-cli
 	for extension in "${more_extensions[@]}"; do
-		if [[ $extension == "$dock_glass" ]]; then
-			install_dock_glass
-		else
-			install_extension "$extension"
-		fi
+		install_extension "$extension"
 		[[ " ${off_extensions[*]} " == *" $extension "* ]] || enable+=("$extension")
 	done
 	enable_extensions "${enable[@]}"
 	dconf load /org/gnome/shell/extensions/ <<<"$extension_settings"
+	mkdir -p "${dhruva_logo%/*}"
+	printf '%s\n' "$dhruva_logo_svg" >"$dhruva_logo"
+	dconf write "$dhruva_logo_key" "'$dhruva_logo'"
 	ok "Extension settings applied"
 	((! installed)) || notice "Log out and back in to start the extensions just installed."
 }
@@ -789,9 +967,6 @@ step_look() {
 		notice "GNOME Shell not found; nothing to change"
 		return 0
 	}
-	# Log in to the desktop, not the overview: the Ubuntu Dock does so, upstream Dash to Dock does not by default.
-	! command -v dconf >/dev/null || dconf write /org/gnome/shell/extensions/dash-to-dock/disable-overview-on-startup true
-
 	# Ubuntu's wallpaper, for light and dark style and the lock screen.
 	! pkg_available ubuntu-wallpapers || apt_install ubuntu-wallpapers
 	light=/usr/share/backgrounds/warty-final-ubuntu.png dark=/usr/share/backgrounds/ubuntu-wallpaper-d.png
@@ -804,6 +979,9 @@ step_look() {
 
 	# Minimize, maximize and close (upstream GNOME shows close only), set close together in GTK 4 apps as Yaru does.
 	gsettings set org.gnome.desktop.wm.preferences button-layout 'appmenu:minimize,maximize,close'
+	# Super+D hides every window and shows the desktop, as Windows does with Super+D.
+	gsettings set org.gnome.desktop.wm.keybindings show-desktop "['<Super>d']"
+	ok "Super+D shows the desktop"
 	css_text='/* linux-toolbox: window buttons set close together, as in Ubuntu'"'"'s Yaru */
 windowcontrols {
   border-spacing: 0;
@@ -870,6 +1048,8 @@ EOF
 		sudo apt-mark manual yaru-theme-icon >/dev/null
 		gnome_set org.gnome.desktop.interface icon-theme Yaru-dark
 	fi
+	# The Ubuntu logo that this step linked onto Dash to Dock's Show Apps button before; Dhruva draws its own.
+	[[ ! -d $user_icons ]] || find "$user_icons" -type l -name 'view-app-grid-user-symbolic.*' -delete
 	gnome_set org.gnome.desktop.interface accent-color orange
 	gnome_set org.gnome.desktop.sound theme-name freedesktop
 	# Yaru's shell theme styles the Ubuntu session: it goes only once that session is gone.
@@ -897,7 +1077,7 @@ step_updaters() {
 	ok "Ubuntu's updaters removed; GNOME Software shows the updates"
 }
 
-# Telemetry, crash reports, packages for servers and VMs, and apps a desktop does not use.
+# Telemetry, crash reports, packages for servers and VMs, apps a desktop does not use, and unused input methods.
 step_debloat() {
 	local packages=("${telemetry_packages[@]}")
 	# On a virtual machine the SPICE agent shares the clipboard and resizes the screen.
@@ -918,6 +1098,12 @@ step_debloat() {
 	purge_and_block linux-toolbox-no-unused-apps.pref "${unused_apps[@]}"
 	unpin_from_dock org.gnome.Yelp.desktop
 
+	if chinese_input_used; then
+		notice "Chinese input is in use here; its packages stay"
+	else
+		purge_and_block linux-toolbox-no-chinese-input.pref "${chinese_input[@]}"
+	fi
+
 	apt_get autoremove --purge -y
 	apt_get autoclean
 	ok "Desktop cleaned up"
@@ -927,6 +1113,16 @@ command -v curl >/dev/null || apt_install curl
 mkdir -p "$HOME/.cache"
 tmp_dir=$(mktemp -d "$HOME/.cache/linux-toolbox.XXXXXX")
 trap 'rm -rf "$tmp_dir"' EXIT
+if [[ $mode == snap-profile ]]; then
+	copy_snap_profile
+	exit 0
+fi
+# Every repository first, so that the first update of apt's lists reads them all.
+changed=0
+for step; do
+	! declare -F "sources_${step//-/_}" >/dev/null || "sources_${step//-/_}"
+done
+[[ $mode != sources ]] || exit 0
 for step; do
 	"step_${step//-/_}"
 done

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Install the system packages the other steps need: git, the GitHub CLI from its own repository, make and the
 # archive tools.
-# Usage: sudo bash install-dependencies.sh
+# Usage: sudo bash install-dependencies.sh [--sources]
+#   --sources  only add the GitHub CLI repository and its key, without updating the package lists or installing
+#              the packages: install.sh adds every repository first, then updates the lists once
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
@@ -31,20 +33,6 @@ pkg_install() {
 	done
 }
 
-# apt-get update ignores DPkg::Lock::Timeout, so wait while another apt refreshes the lists.
-apt_update() {
-	local output tries=0
-	# LC_ALL=C: sudo keeps the user's language, and the lock check below matches apt's English text.
-	until output=$(LC_ALL=C apt-get update -qq 2>&1 >/dev/null); do
-		if [[ $output != *'Could not get lock'* ]] || ((++tries >= 30)); then
-			printf '%s\n' "$output" >&2
-			fail "Failed to update package lists"
-		fi
-		sleep 10
-	done
-	[[ -z $output ]] || printf '%s\n' "$output" >&2
-}
-
 # ---------- Packages ----------
 # The key that signs the GitHub CLI packages: the second of the two that GitHub lists at the top of
 # https://github.com/cli/cli/blob/trunk/docs/install_linux.md. The first expired on 2026-09-05; GitHub's keyring
@@ -65,16 +53,8 @@ fetch_gh_key() {
 		fail "The keyring from cli.github.com does not hold the GitHub CLI signing key the toolbox knows; the repository was left as it was."
 }
 
-install_packages() {
-	# ca-certificates is installed below when it is missing, and here it is updated with the rest: the steps
-	# that follow download from sites that a machine not updated for years may no longer trust.
-	local packages=(ca-certificates git gh make tar gzip)
-	# Node.js 25 and newer need libatomic.
-	[[ "$pkg_manager" == apt ]] && packages+=(xz-utils libatomic1) || packages+=(xz libatomic)
-	if ! command -v awk >/dev/null 2>&1; then
-		[[ "$pkg_manager" == apt ]] && packages+=(mawk) || packages+=(gawk)
-	fi
-
+# Add GitHub's repository for the GitHub CLI, after the few packages that doing so needs.
+add_gh_repository() {
 	local bootstrap=()
 	pkg_installed ca-certificates || bootstrap+=(ca-certificates)
 	# A Snap curl cannot write outside the home folder, so install the distro curl.
@@ -86,6 +66,7 @@ install_packages() {
 	if ((${#bootstrap[@]})); then
 		if [[ "$pkg_manager" == apt ]]; then
 			info "Updating package lists..."
+			# shellcheck disable=SC2119 # as root: nothing goes in front of apt-get
 			apt_update
 		fi
 		pkg_install "${bootstrap[@]}"
@@ -112,7 +93,6 @@ install_packages() {
 			[[ ! -e $source_file || $(<"$source_file") == "$source_line" ]] || backup_file "$source_file"
 			printf '%s\n' "$source_line" >"$source_file"
 		fi
-		apt_update
 	else
 		local repo_file=/etc/yum.repos.d/gh-cli.repo repo output
 		repo=$(fetch_url https://cli.github.com/packages/rpm/gh-cli.repo)
@@ -133,7 +113,25 @@ install_packages() {
 		fi
 	fi
 	ok "GitHub CLI repository configured"
+}
 
+install_packages() {
+	# ca-certificates is installed above when it is missing, and here it is updated with the rest: the steps
+	# that follow download from sites that a machine not updated for years may no longer trust.
+	local packages=(ca-certificates git gh make tar gzip)
+	# Node.js 25 and newer need libatomic.
+	[[ "$pkg_manager" == apt ]] && packages+=(xz-utils libatomic1) || packages+=(xz libatomic)
+	if ! command -v awk >/dev/null 2>&1; then
+		[[ "$pkg_manager" == apt ]] && packages+=(mawk) || packages+=(gawk)
+	fi
+
+	# install.sh runs this script with --sources first, adds the other repositories, updates apt's lists once
+	# and then says so with LINUX_TOOLBOX_APT_FRESH=1: the repository is there, and the lists have it.
+	if [[ ${LINUX_TOOLBOX_APT_FRESH:-0} != 1 ]]; then
+		add_gh_repository
+		# shellcheck disable=SC2119 # as root: nothing goes in front of apt-get
+		[[ "$pkg_manager" != apt ]] || apt_update
+	fi
 	pkg_install "${packages[@]}"
 }
 
@@ -144,7 +142,11 @@ main() {
 	require_distro
 	info "Detected distribution: $BOLD$distro_name$RESET"
 
-	install_packages
+	if [[ ${1:-} == --sources ]]; then
+		add_gh_repository
+	else
+		install_packages
+	fi
 }
 
 if [[ "${BASH_SOURCE[0]:-$0}" == "$0" ]]; then
