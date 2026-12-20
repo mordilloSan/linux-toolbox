@@ -336,7 +336,7 @@ install_key() {
 # update serves them all: a step updates again only when it wrote a source itself (the caller's changed=1).
 refresh_lists() {
 	if ((changed)) || [[ ${LINUX_TOOLBOX_APT_FRESH:-0} != 1 ]]; then
-		apt_get update
+		apt_update sudo env LC_ALL=C
 		LINUX_TOOLBOX_APT_FRESH=1
 	fi
 }
@@ -728,7 +728,7 @@ fi
 # ---------- Steps ----------
 step_upgrade() {
 	info "Updating package lists..."
-	apt_get update
+	apt_update sudo env LC_ALL=C
 	LINUX_TOOLBOX_APT_FRESH=1
 	info "Upgrading packages..."
 	# --allow-downgrades: Ubuntu's firefox package (1:1snap1, an installer for the Snap) sorts above

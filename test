@@ -352,7 +352,7 @@ test_lib_loading() {
 }
 
 test_desktop_firefox() {
-	local root="$test_dir/firefox" fs run output
+	local root="$test_dir/firefox" fs run output step
 	fs="$root/fs"
 	mkdir -p "$root/bin" "$root/home" "$fs/etc/apt/sources.list.d"
 	# While MOCK_MOZILLA is set, apt has Firefox 150.0 and the language packs in MOCK_PACKS from Mozilla. Without
@@ -398,6 +398,12 @@ gsettings)
 	[[ $* != 'get org.gnome.shell favorite-apps' ]] || echo "['firefox.desktop', 'libreoffice-writer.desktop']"
 	;;
 apt-get)
+	# MOCK_LOCKED names a file: until it is there, another apt holds the lists lock and the update fails.
+	if [[ " $* " == *' update '* && -n ${MOCK_LOCKED:-} && ! -e $MOCK_LOCKED ]]; then
+		touch "$MOCK_LOCKED"
+		echo 'E: Could not get lock /var/lib/apt/lists/lock. It is held by process 1 (apt-get)' >&2
+		exit 100
+	fi
 	[[ " $* " == *' install '* ]] || exit 0
 	for package; do
 		case $package in
@@ -435,10 +441,27 @@ EOF
 		return 1
 	fi
 	grep -Fq 'apt has no Firefox from packages.mozilla.org' <<<"$output"
-	grep -q '^apt-get .* update$' "$root/log"
+	grep -Fqx 'apt-get update -qq' "$root/log"
 	if grep -q '^apt-get .* install ' "$root/log"; then
 		return 1
 	fi
+
+	# Both updates of apt's lists wait while another apt holds their lock: the system upgrade's, and a step's
+	# own. The fake sleep makes the wait instant.
+	mkdir "$root/quick"
+	ln -s ../bin/mock "$root/quick/sleep"
+	for step in upgrade firefox; do
+		: >"$root/log"
+		rm -f "$root/locked"
+		output=$("${run[@]}" MOCK_LOCKED="$root/locked" PATH="$root/quick:$root/bin:$PATH" \
+			bash "$root/install-desktop.sh" "$step" 2>&1) || [[ $step == firefox ]]
+		[[ $(grep -c '^apt-get update -qq$' "$root/log") == 2 ]]
+		grep -Fqx 'sleep 10' "$root/log"
+		if grep -Fq 'Could not get lock' <<<"$output"; then
+			return 1
+		fi
+	done
+	grep -Fq 'apt has no Firefox from packages.mozilla.org' <<<"$output"
 
 	# With the repository: Firefox, and the language pack for the region, which Mozilla makes for Portugal.
 	output=$("${run[@]}" MOCK_MOZILLA=1 LANG=pt_PT.UTF-8 bash "$root/install-desktop.sh" firefox)
