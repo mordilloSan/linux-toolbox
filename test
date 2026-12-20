@@ -537,21 +537,22 @@ EOF
 	grep -Fqx "gsettings set org.gnome.shell favorite-apps ['firefox.desktop']" "$root/log"
 	grep -Fqx "gsettings set org.gnome.shell favorite-apps ['firefox.desktop', 'libreoffice-writer.desktop', 'libreoffice-startcenter.desktop']" "$root/log"
 	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status libreoffice) == $'libreoffice\t26.8.2.2' ]]
-	# GNOME Software with the Flatpak plugin and Flathub. On Ubuntu, unattended-upgrades also takes Ubuntu's
-	# bug-fix updates, with the codename left for it to fill in.
+	# GNOME Software with the Flatpak plugin and Flathub. It is the one updater: unattended-upgrades is switched
+	# off, and the origins this script gave it before are removed.
+	mkdir -p "$fs/etc/apt/apt.conf.d"
+	touch "$fs/etc/apt/apt.conf.d/51unattended-upgrades-mozilla" "$fs/etc/apt/apt.conf.d/51unattended-upgrades-ubuntu-updates"
 	output=$("${run[@]}" bash "$root/install-desktop.sh" software)
 	grep -Fq 'GNOME Software 50.3 with Flatpak and Flathub' <<<"$output"
 	grep -q '^apt-get .* install -y gnome-software gnome-software-plugin-flatpak$' "$root/log"
-	# shellcheck disable=SC2016 # the literal ${distro_codename}
-	grep -Fqx '  "origin=Ubuntu,archive=${distro_codename}-updates";' \
-		"$fs/etc/apt/apt.conf.d/51unattended-upgrades-ubuntu-updates"
+	grep -Fq 'unattended-upgrades is off' <<<"$output"
+	[[ $(<"$fs/etc/apt/apt.conf.d/99linux-toolbox-no-unattended-upgrades") == 'APT::Periodic::Unattended-Upgrade "0";' ]]
+	[[ -z $(find "$fs/etc/apt/apt.conf.d" -name '51unattended-upgrades-*') ]]
 	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\t50.3' ]]
-	rm "$fs/etc/apt/apt.conf.d/51unattended-upgrades-ubuntu-updates"
-	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\t50.3, Ubuntu bug fixes not automatic' ]]
-	# Debian's default settings already take its point releases: no file, and nothing missing.
+	rm "$fs/etc/apt/apt.conf.d/99linux-toolbox-no-unattended-upgrades"
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\t50.3, unattended upgrades on' ]]
+	# The same on Debian.
 	printf '%s\n' 'ID=debian' 'PRETTY_NAME="Debian 14"' >"$root/os-release"
-	output=$("${run[@]}" LINUX_TOOLBOX_OS_RELEASE="$root/os-release" bash "$root/install-desktop.sh" software)
-	[[ $output != *'bug-fix updates'* && ! -e $fs/etc/apt/apt.conf.d/51unattended-upgrades-ubuntu-updates ]]
+	"${run[@]}" LINUX_TOOLBOX_OS_RELEASE="$root/os-release" bash "$root/install-desktop.sh" software >/dev/null
 	output=$("${run[@]}" LINUX_TOOLBOX_OS_RELEASE="$root/os-release" bash "$root/install-desktop.sh" --status software)
 	[[ $output == $'software\t50.3' ]]
 	# BudsLink from Flathub for every user. Alone, it adds Flathub itself; a second run installs nothing.

@@ -4,15 +4,15 @@
 # Usage: install-desktop.sh [--status | --sources] [STEP...]   (no step means all, in this order)
 #        install-desktop.sh --snap-profile
 #   upgrade         apt upgrade, then autoremove and autoclean
-#   firefox         Firefox .deb from Mozilla with the language pack for your locale, updated by
-#                   unattended-upgrades; copies the Snap profile
-#   vscode          VS Code .deb from Microsoft, updated by unattended-upgrades, with the Claude Code extension
-#   claude-desktop  Claude Desktop from Anthropic's apt repository, updated by unattended-upgrades
+#   firefox         Firefox .deb from Mozilla's apt repository with the language pack for your locale; copies
+#                   the Snap profile
+#   vscode          VS Code .deb from Microsoft's apt repository, with the Claude Code extension
+#   claude-desktop  Claude Desktop from Anthropic's apt repository
 #   libreoffice     LibreOffice Writer, Calc and Impress .debs from the distribution, with the language pack for
 #                   your locale and, on GNOME, its GNOME integration and GNOME's Document Scanner; the dock gets
 #                   the Start Center with the toolbox's icon in place of Writer
 #   software        GNOME Software, the app store, with its plugins for apt packages and Flatpak, and Flathub;
-#                   on Ubuntu, unattended-upgrades also installs Ubuntu's bug-fix updates (-updates)
+#                   it becomes the one updater, as on Fedora, and unattended-upgrades is switched off
 #   budslink        BudsLink, a Flatpak from Flathub for every user: battery levels and noise control for
 #                   Bluetooth earbuds; adds Flatpak and Flathub where they are missing
 #   gnome           Dhruva (the dock) and AppIndicator from extensions.gnome.org, Extension Manager, and the
@@ -227,8 +227,12 @@ startcenter_icon=$(
 </svg>
 EOF
 )
-# Lets unattended-upgrades install Ubuntu's bug-fix updates (the -updates pocket), not only its security fixes.
-ubuntu_updates_conf=/etc/apt/apt.conf.d/51unattended-upgrades-ubuntu-updates
+# GNOME Software is the one updater, as on Fedora: it downloads apt updates and installs them at a restart, so
+# what runs is always what is installed. This file switches off unattended-upgrades, which installs them under
+# the running session.
+no_unattended_conf=/etc/apt/apt.conf.d/99linux-toolbox-no-unattended-upgrades
+# The files this script wrote before, each one more origin for unattended-upgrades to install from.
+old_unattended_rules=(mozilla vscode claude-desktop ubuntu-updates)
 
 # ---------- Package helpers ----------
 # Print the version apt would install, "(none)" when it has none, or nothing for a package it does not know.
@@ -341,13 +345,6 @@ refresh_lists() {
 		apt_update sudo env LC_ALL=C
 		LINUX_TOOLBOX_APT_FRESH=1
 	fi
-}
-
-# Have unattended-upgrades update packages from this origin in the background, as it does for the distribution.
-auto_update() {
-	write_root_file "/etc/apt/apt.conf.d/51unattended-upgrades-$1" "Unattended-Upgrade::Origins-Pattern {
-  \"$2\";
-};"
 }
 
 # Print the language pack named $1-<language> for the system's language, when it is not US English and there is
@@ -587,8 +584,8 @@ state_software() {
 		echo "$version, no Flatpak plugin"
 	elif ! have_flathub; then
 		echo "$version, no Flathub"
-	elif [[ $distro == ubuntu && ! -e $ubuntu_updates_conf ]]; then
-		echo "$version, Ubuntu bug fixes not automatic"
+	elif [[ ! -e $no_unattended_conf ]]; then
+		echo "$version, unattended upgrades on"
 	else
 		echo "$version"
 	fi
@@ -738,7 +735,6 @@ Signed-By: $key"
 	write_root_file /etc/apt/preferences.d/mozilla "Package: *
 Pin: origin packages.mozilla.org
 Pin-Priority: 1000"
-	auto_update mozilla site=packages.mozilla.org
 }
 
 # The same as Mozilla's script on linux.firefox.com, plus background updates and a copy of the Snap profile.
@@ -773,7 +769,6 @@ Signed-By: $key"
 	fi
 	# Otherwise the package adds a vscode.list of its own, the same source twice.
 	echo 'code code/add-microsoft-repo boolean false' | sudo debconf-set-selections
-	auto_update vscode 'origin=code stable'
 }
 
 step_vscode() {
@@ -803,7 +798,6 @@ sources_claude_desktop() {
 		write_root_file /etc/apt/sources.list.d/claude-desktop.list \
 			"deb [arch=amd64,arm64 signed-by=$key] https://downloads.claude.ai/claude-desktop/apt/stable stable main"
 	fi
-	auto_update claude-desktop site=downloads.claude.ai
 }
 
 step_claude_desktop() {
@@ -850,22 +844,19 @@ add_flathub() {
 
 # GNOME Software from the distribution: on Ubuntu it takes the place of the App Center, a Snap that the Ubuntu
 # cleanup removes. Its Recommends bring the plugin that lists and updates apt packages; the Flatpak plugin adds
-# Flatpak apps, from Flathub, set up for every user.
+# Flatpak apps, from Flathub, set up for every user. It is then the one updater: unattended-upgrades is switched
+# off, with a setting that apt reads after the distribution's own.
 step_software() {
-	local changed=0
+	local changed=0 rule
 	apt_install gnome-software gnome-software-plugin-flatpak
 	add_flathub
-	# GNOME Software installs apt updates only on "Restart & Update", so unattended-upgrades installs Ubuntu's
-	# bug-fix updates (-updates) in the background as well as its security fixes. Debian's default settings already
-	# take its point releases. unattended-upgrades fills in ${distro_codename} itself, so it follows a release
-	# upgrade.
-	# Temporary: remove this once our own app store installs .deb updates in the background without a restart.
-	if [[ $distro == ubuntu ]]; then
-		# shellcheck disable=SC2016 # the literal ${distro_codename}, for unattended-upgrades
-		auto_update ubuntu-updates 'origin=Ubuntu,archive=${distro_codename}-updates'
-		ok "Ubuntu's bug-fix updates install in the background"
-	fi
+	write_root_file "$no_unattended_conf" 'APT::Periodic::Unattended-Upgrade "0";'
+	for rule in "${old_unattended_rules[@]}"; do
+		rule=${no_unattended_conf%/*}/51unattended-upgrades-$rule
+		[[ ! -e $rule ]] || sudo rm -f -- "$rule"
+	done
 	ok "GNOME Software $(deb_version gnome-software) with Flatpak and Flathub"
+	ok "Updates install at a restart, through GNOME Software; unattended-upgrades is off"
 }
 
 # BudsLink shows the battery of Bluetooth earbuds and their case, and sets their noise control. It is a Flatpak

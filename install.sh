@@ -56,8 +56,8 @@ selected() { [[ " $components " == *" $1 "* ]]; }
 
 # The desktop items, in the order they run: apps before the dock pins them.
 desktop_keys=(upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look updaters debloat)
-desktop_labels=('System upgrade: apt upgrade and autoremove' 'Firefox .deb from Mozilla, auto-updated'
-	'VS Code .deb from Microsoft, auto-updated' 'Claude Desktop .deb from Anthropic, auto-updated'
+desktop_labels=('System upgrade: apt upgrade and autoremove' 'Firefox .deb from the Mozilla repository'
+	'VS Code .deb from the Microsoft repository' 'Claude Desktop .deb from the Anthropic repository'
 	'LibreOffice .debs: Writer, Calc, Impress, scanner' 'GNOME Software: apps from apt and Flathub'
 	'BudsLink Flatpak: earbud battery and controls' 'GNOME upstream: session, dock, AppIndicator'
 	'GNOME extensions: Battery Meter, Vitals, settings' 'GNOME look: Adwaita, Yaru icons, dock pins' 'Updater cleanup: Software Updater, notices'
