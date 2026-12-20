@@ -15,18 +15,22 @@
 #                   it is the updater, as on Fedora, and unattended-upgrades keeps the distribution's settings
 #   budslink        BudsLink, a Flatpak from Flathub for every user: battery levels and noise control for
 #                   Bluetooth earbuds; adds Flatpak and Flathub where they are missing
-#   gnome           Dhruva (the dock) and AppIndicator from extensions.gnome.org, Extension Manager, and the
-#                   GNOME session in place of the Ubuntu session and Ubuntu's extensions
+#   gnome           Dhruva (the dock, with the fixes that wait in its pull requests) and AppIndicator from
+#                   extensions.gnome.org, Extension Manager, and the GNOME session in place of the Ubuntu
+#                   session and Ubuntu's extensions; then it switches back on what those left off
+#                   (Super+Up/Down, Super+Left/Right, dragging a window to a screen edge) and forgets
+#                   extensions that are no longer installed, with their settings
 #   extensions      Bluetooth Battery Meter, Hide Top Bar and Vitals (left off) from extensions.gnome.org, with
-#                   the settings of every extension the toolbox installs and the Ubuntu logo on the dock's
-#                   Show Apps button
-#   look           Adwaita in every app (following light/dark), Yaru icons, orange accent, Ubuntu wallpaper,
-#                   minimize/maximize buttons, Super+D to show the desktop, and Firefox, Claude and VS Code
-#                   pinned to the dock
-#   updaters        Remove Ubuntu's Software Updater, its notices and its release-upgrade window, where
-#                   GNOME Software shows the updates
-#   debloat         Remove telemetry, crash reporters, server and VM packages, the Help app, and Chinese
-#                   input methods where they are not in use
+#                   the settings of every extension the toolbox installs and, on Ubuntu, the Ubuntu logo on
+#                   the dock's Show Apps button
+#   look           Adwaita in every app (following light/dark), minimize/maximize buttons, Super+D to show
+#                   the desktop, and Firefox, Claude and VS Code pinned to the dock; on Ubuntu also Yaru
+#                   icons, the orange accent and Ubuntu's wallpaper
+#   updaters        Ubuntu only. Remove Ubuntu's Software Updater, its notices and its release-upgrade
+#                   window, where GNOME Software shows the updates
+#   debloat         Ubuntu only. Remove telemetry, crash reporters, server and VM packages, the Help app,
+#                   Ubuntu's driver tool where it has no driver for this hardware, and Chinese input methods
+#                   where they are not in use
 #   --status        print one "step<TAB>state" line per step; changes nothing
 #   --sources       only add the keys, apt repositories and apt settings of the given steps, without updating
 #                   apt's lists or installing anything: install.sh adds every repository first, then updates once
@@ -65,6 +69,11 @@ done
 detect_distro
 [[ $pkg_manager == apt ]] || fail "The desktop setup needs apt (Debian, Ubuntu and their derivatives)."
 
+# The updaters and debloat steps remove what Ubuntu itself adds to a desktop, so they run on Ubuntu alone (the
+# ID in /etc/os-release, as for the Ubuntu cleanup). Elsewhere their state reads "Ubuntu only" and they change
+# nothing: Debian installs little of it, and what it shares by name (the Help app) is its own choice to keep.
+on_ubuntu() { [[ $distro == ubuntu ]]; }
+
 # What the steps remove. The status reads these lists too, so they come before any step.
 telemetry_packages=(
 	whoopsie ubuntu-insights                   # Ubuntu's telemetry
@@ -87,6 +96,11 @@ chinese_input=(
 ubuntu_updaters=(update-manager update-notifier ubuntu-release-upgrader-gtk)
 yaru_packages=(yaru-theme-gtk yaru-theme-sound)
 gnome_extensions=(dhruva@narkagni appindicatorsupport@rgcjonas.gmail.com)
+# Where extensions installed for every user are; your own are under your home (extension_dir).
+system_extensions=/usr/share/gnome-shell/extensions
+# The Ubuntu installer's own setting, which the installed system keeps: it clears Super+Up and Super+Down
+# (maximize and restore), so that the installer's window stays as it is. No package owns the file.
+installer_override=/usr/share/glib-2.0/schemas/20_ubuntu-desktop-installer-wm.gschema.override
 # The extensions step's own.
 more_extensions=(Bluetooth-Battery-Meter@maniacx.github.com hidetopbar@mathieu.bidon.ca Vitals@CoreCoding.com)
 # Installed but not turned on: switch it on in Extension Manager when you want it.
@@ -186,7 +200,7 @@ libreoffice_apps=(writer calc impress)
 budslink=io.github.maniacx.BudsLink
 theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
 user_icons=$HOME/.local/share/icons/hicolor
-# Dhruva's Show Apps button gets the Ubuntu logo in orange with no tile behind it: Yaru's one-colour logo,
+# On Ubuntu, Dhruva's Show Apps button gets the Ubuntu logo in orange with no tile behind it: Yaru's one-colour logo,
 # recoloured and cropped to its edges. Dhruva takes the icon as a file's path, which is under your home, so
 # the extensions step sets it apart from extension_settings. The icon is desktop/ubuntu-logo-orange.svg, kept
 # here too since this script also runs with no file beside it.
@@ -445,6 +459,166 @@ extension_dir() {
 	echo "$HOME/.local/share/gnome-shell/extensions/$1"
 }
 
+# Fixes to Dhruva that wait in pull requests at github.com/NarkAgni/dhruva, as each request's diff under a
+# "fix:" line that names it. The gnome step puts them into the installed Dhruva, and passes over a fix that
+# is there already, as it is once a release of Dhruva has it: take a fix out of here when its request is
+# merged and released. Extension Manager's next update of Dhruva writes over them; the step's state then says
+# how many are to apply again.
+dhruva_fix_names=() dhruva_fix_diffs=()
+while IFS= read -r line; do
+	if [[ $line == 'fix: '* ]]; then
+		dhruva_fix_names+=("${line#fix: }")
+		dhruva_fix_diffs+=('')
+	else
+		dhruva_fix_diffs[-1]+=$line$'\n'
+	fi
+done <<'DHRUVA_FIXES'
+fix: Empty Trash in the Recycle Bin's right-click menu (pull request 171)
+diff --git a/src/ui/context-menu/AppContextMenu.js b/src/ui/context-menu/AppContextMenu.js
+index 1578311..046d9ba 100644
+--- a/src/ui/context-menu/AppContextMenu.js
++++ b/src/ui/context-menu/AppContextMenu.js
+@@ -324,7 +324,8 @@ export default class AppContextMenu {
+             addSeparator(this.panel);
+         }
+
+-        if ((this.app.get_id ? this.app.get_id() : '') === 'dhruva-module-recycle-bin') {
++        const appId = this.app.get_id ? this.app.get_id() : '';
++        if (appId === 'dhruva-module-recycle-bin' || appId === 'dhruva-sys-trash' || (this.buttonActor && this.buttonActor._isTrash)) {
+             attachTrashActions(this);
+         }
+
+fix: sharp icons while hover zoom is on (pull request 173)
+diff --git a/src/ui/dock/DockItemBuilder.js b/src/ui/dock/DockItemBuilder.js
+index 7ac039f..77a104f 100644
+--- a/src/ui/dock/DockItemBuilder.js
++++ b/src/ui/dock/DockItemBuilder.js
+@@ -188,7 +188,10 @@ export function buildAppButton(dockUI, app, isRunning, finalActiveWindows, isFoc
+     appBox.set_pivot_point(0.5, 0.5);
+
+     const actualMaxZoom = hoverZoom ? (1.0 + (zoomFactor - 1.0) * 2.0) : 1.0;
+-    const renderSize = Math.ceil(iconSize * actualMaxZoom);
++    // Load the zoomed copy at twice its largest on-screen size. A texture of exactly
++    // that size is resampled at a near 1:1 ratio on every frame of the zoom, which
++    // smears icons the theme can scale to any size (256px, SVG or a single pixmap).
++    const renderSize = Math.ceil(iconSize * actualMaxZoom * 2.0);
+     const icon = app.create_icon_texture(iconSize);
+     icon.set_size(iconSize, iconSize);
+
+diff --git a/src/ui/modules/AppGridModule.js b/src/ui/modules/AppGridModule.js
+index 80185d4..d8047f2 100644
+--- a/src/ui/modules/AppGridModule.js
++++ b/src/ui/modules/AppGridModule.js
+@@ -57,7 +57,9 @@ export function buildAppGridModule(dockUI, iconSize, actualMaxZoom) {
+     }
+
+     const gridIconSize = Math.floor(iconSize * scaleMultiplier);
+-    const gridRenderSize = Math.ceil(gridIconSize * actualMaxZoom);
++    // Twice the largest on-screen size, so the zoomed copy is always downscaled
++    // from a larger texture (see buildAppButton in DockItemBuilder.js).
++    const gridRenderSize = Math.ceil(gridIconSize * actualMaxZoom * 2.0);
+     const gridColor = Settings.gridIconColor || '#ffffff';
+
+     let gridIcon;
+diff --git a/src/ui/modules/DockModules.js b/src/ui/modules/DockModules.js
+index d6f7fcb..6bebe98 100644
+--- a/src/ui/modules/DockModules.js
++++ b/src/ui/modules/DockModules.js
+@@ -166,7 +166,9 @@ export function buildModules(dockUI, iconSize) {
+         const isCustomFile = isString && !isEmoji && (iconOrName.startsWith('/') || iconOrName.startsWith('file://'));
+
+         const modIconSize = (isString && iconOrName.startsWith('user-trash')) ? Math.floor(iconSize * 0.95) : iconSize;
+-        const renderSize = Math.ceil(modIconSize * actualMaxZoom);
++        // Twice the largest on-screen size, so the zoomed copy is always downscaled
++        // from a larger texture (see buildAppButton in DockItemBuilder.js).
++        const renderSize = Math.ceil(modIconSize * actualMaxZoom * 2.0);
+
+         let iconActor;
+
+fix: scroll volume on the Music Pill (pull request 174)
+diff --git a/src/ui/modules/music/MusicPlayerService.js b/src/ui/modules/music/MusicPlayerService.js
+index 4502ca7..4a1cdca 100644
+--- a/src/ui/modules/music/MusicPlayerService.js
++++ b/src/ui/modules/music/MusicPlayerService.js
+@@ -564,9 +564,41 @@ export const MusicPlayerService = GObject.registerClass({
+         }
+
+         changeVolume(step) {
+-            const current = this._cachedProperty('Volume');
+-            const currentVol = current ? current.unpack() : 0.5;
+-            this._setPlayerProperty('Volume', new GLib.Variant('d', Math.max(0.0, Math.min(1.0, currentVol + step))));
++            if (!this._playerProxy || !this._cancellable) return;
++
++            // Some players (Firefox) never emit PropertiesChanged for Volume,
++            // so the proxy cache goes stale. Read the live value before each
++            // step, and batch notches that arrive while a read is in flight.
++            this._pendingVolumeStep = (this._pendingVolumeStep || 0) + step;
++            if (this._volumeQueryInFlight) return;
++            this._volumeQueryInFlight = true;
++
++            const busName = this._activePlayerBus;
++            this._playerProxy.call(
++                'org.freedesktop.DBus.Properties.Get',
++                new GLib.Variant('(ss)', [MPRIS_INTERFACE, 'Volume']),
++                Gio.DBusCallFlags.NONE,
++                1000,
++                this._cancellable,
++                (proxy, res) => {
++                    this._volumeQueryInFlight = false;
++                    const totalStep = this._pendingVolumeStep || 0;
++                    this._pendingVolumeStep = 0;
++
++                    let currentVol;
++                    try {
++                        [currentVol] = proxy.call_finish(res).recursiveUnpack();
++                    } catch (_e) {
++                        const cached = this._cachedProperty('Volume');
++                        currentVol = cached ? cached.unpack() : 0.5;
++                    }
++                    if (this._isStale(busName) || !this._playerProxy) return;
++
++                    const value = new GLib.Variant('d', Math.max(0.0, Math.min(1.0, currentVol + totalStep)));
++                    this._setPlayerProperty('Volume', value);
++                    this._playerProxy.set_cached_property('Volume', value);
++                }
++            );
+         }
+
+         toggleShuffle() {
+DHRUVA_FIXES
+
+# Where one of the fixes stands in the installed Dhruva: in, fits (it can go in) or neither. A fix has to
+# match the lines it names exactly, since other lines of Dhruva look much like them.
+dhruva_fix_state() {
+	local dir
+	dir=$(extension_dir dhruva@narkagni)
+	if patch -d "$dir" -p1 -R -F0 -f -s --dry-run <<<"$1" >/dev/null 2>&1; then
+		echo in
+	elif patch -d "$dir" -p1 -N -F0 -f -s --dry-run <<<"$1" >/dev/null 2>&1; then
+		echo fits
+	else
+		echo neither
+	fi
+}
+
+# Put the fixes into the installed Dhruva. One that does not fit is left out: that release of Dhruva changed
+# the lines, with its own fix or without.
+apply_dhruva_fixes() {
+	local i
+	[[ -d $(extension_dir dhruva@narkagni) ]] || return 0
+	command -v patch >/dev/null || apt_install patch
+	for i in "${!dhruva_fix_names[@]}"; do
+		case $(dhruva_fix_state "${dhruva_fix_diffs[i]}") in
+		fits)
+			patch -d "$(extension_dir dhruva@narkagni)" -p1 -N -F0 -f -s --no-backup-if-mismatch \
+				<<<"${dhruva_fix_diffs[i]}" >/dev/null
+			ok "Dhruva fix applied: ${dhruva_fix_names[i]}"
+			;;
+		neither) notice "A fix does not fit this release of Dhruva: ${dhruva_fix_names[i]}" ;;
+		esac
+	done
+}
+
 # Install an extension from extensions.gnome.org, in its release for this GNOME Shell, unless it is installed:
 # Extension Manager updates it from there. Sets the caller's installed=1 when it installed it.
 install_extension() {
@@ -479,6 +653,64 @@ enable_extensions() {
 	gsettings set org.gnome.shell disabled-extensions "$disabled"
 }
 
+# Succeeds when one of the given extensions is installed, for you or for every user.
+extension_installed() {
+	local extension
+	for extension; do
+		[[ ! -d $(extension_dir "$extension") && ! -d $system_extensions/$extension &&
+			! -d /usr/local/share/gnome-shell/extensions/$extension ]] || return 0
+	done
+	return 1
+}
+
+# Take out of GNOME Shell's two lists, the extensions it starts and the ones switched off, those that are not
+# installed any more: Ubuntu's own once their package is gone, and any other that was removed.
+forget_missing_extensions() {
+	local key list extension kept joined
+	for key in enabled-extensions disabled-extensions; do
+		list=$(gsettings get org.gnome.shell "$key")
+		kept=()
+		while IFS= read -r extension; do
+			! extension_installed "$extension" || kept+=("'$extension'")
+		done < <(grep -o "'[^']*'" <<<"$list" | tr -d "'")
+		joined=$(printf '%s, ' "${kept[@]}")
+		joined="[${joined%, }]"
+		[[ $list == "$joined" || $list == '@as []' ]] || gsettings set org.gnome.shell "$key" "$joined"
+	done
+}
+
+# Clear the settings of extensions that are gone. Each extension keeps its own in a folder of dconf, which its
+# schema names; a folder that no schema of an installed extension names is left from one that was removed. The
+# folders this script fills stay: the extensions step may write one before its extension is there. With no
+# schema to read at all, nothing tells which settings are in use, so every folder stays.
+forget_extension_settings() {
+	local root=/org/gnome/shell/extensions/ named dir cleared=()
+	named=$(grep -hos "path=[\"']${root}[^/\"']*/" "$HOME"/.local/share/gnome-shell/extensions/*/schemas/*.xml \
+		"$system_extensions"/*/schemas/*.xml /usr/local/share/gnome-shell/extensions/*/schemas/*.xml \
+		"${installer_override%/*}"/*.xml || true)
+	[[ -n $named ]] || return 0
+	while IFS= read -r dir; do
+		[[ $dir == */ && $named != *"$root$dir"* && $extension_settings != *"[${dir%/}]"* ]] || continue
+		dconf reset -f "$root$dir"
+		cleared+=("${dir%/}")
+	done < <(dconf list "$root" 2>/dev/null)
+	((${#cleared[@]} == 0)) || ok "Settings of removed extensions cleared: ${cleared[*]}"
+}
+
+# Ubuntu's Tiling Assistant switches GNOME's own tiling off in your settings while it runs: Super+Left and
+# Super+Right, and dragging a window to a screen edge. Removing its package leaves them off. Its settings in
+# dconf are the sign that it ran here; they go too, so tiling you switch off yourself later stays off.
+restore_gnome_tiling() {
+	local settings=/org/gnome/shell/extensions/tiling-assistant/
+	[[ -n $(dconf list "$settings" 2>/dev/null) ]] || return 0
+	! extension_installed tiling-assistant@ubuntu.com tiling-assistant@leleat-on-github || return 0
+	gsettings reset org.gnome.mutter edge-tiling
+	gsettings reset org.gnome.mutter.keybindings toggle-tiled-left
+	gsettings reset org.gnome.mutter.keybindings toggle-tiled-right
+	dconf reset -f "$settings"
+	ok "GNOME's own tiling is back: Super+Left, Super+Right and the screen edges"
+}
+
 # Succeeds when dconf holds every one of extension_settings, and Dhruva's Show Apps icon.
 extension_settings_applied() {
 	local line dir=
@@ -490,7 +722,7 @@ extension_settings_applied() {
 		*) [[ $(dconf read "$dir${line%%=*}") == "${line#*=}" ]] || return 1 ;;
 		esac
 	done <<<"$extension_settings"
-	[[ $(dconf read "$dhruva_logo_key") == "'$dhruva_logo'" ]]
+	! on_ubuntu || [[ $(dconf read "$dhruva_logo_key") == "'$dhruva_logo'" ]]
 }
 
 # Add a launcher to the dock, after the ones already there. Each argument is a name to try, the first that
@@ -635,7 +867,7 @@ state_budslink() {
 }
 
 state_gnome() {
-	local extension
+	local extension fixes=0
 	have_gnome || {
 		echo 'GNOME not found'
 		return
@@ -650,7 +882,16 @@ state_gnome() {
 			return
 		}
 	done
-	echo upstream
+	if command -v patch >/dev/null; then
+		for extension in "${dhruva_fix_diffs[@]}"; do
+			[[ $(dhruva_fix_state "$extension") != fits ]] || fixes=$((fixes + 1))
+		done
+	fi
+	case $fixes in
+	0) echo upstream ;;
+	1) echo 'upstream, 1 Dhruva fix to apply' ;;
+	*) echo "upstream, $fixes Dhruva fixes to apply" ;;
+	esac
 }
 
 state_extensions() {
@@ -693,6 +934,10 @@ count_installed() {
 
 state_updaters() {
 	local count
+	on_ubuntu || {
+		echo 'Ubuntu only'
+		return
+	}
 	count=$(count_installed "${ubuntu_updaters[@]}")
 	if ((count == 0)); then
 		echo removed
@@ -711,8 +956,31 @@ chinese_input_used() {
 	[[ $(gsettings get org.gnome.desktop.input-sources sources 2>/dev/null) =~ \'(table:|libpinyin|chewing) ]]
 }
 
+# cloud-init has no machine to set up here: it found no datasource, or it is switched off, as Ubuntu's desktop
+# installer leaves it after the first boot. Elsewhere it provisions the machine, and stays.
+cloud_init_unused() {
+	command -v cloud-id >/dev/null || return 1
+	[[ $(cloud-id 2>/dev/null) =~ ^(none|disabled)$ ]]
+}
+
+# Ubuntu's driver tool has no driver to offer for this hardware (it has them for NVIDIA graphics and some Wi-Fi
+# cards), and Software & Updates, whose Additional Drivers tab it is, is not installed. The step passes sudo
+# to run it with: only root reads the hardware details that some drivers are matched on.
+drivers_tool_unused() {
+	local drivers
+	command -v ubuntu-drivers >/dev/null || return 1
+	! pkg_installed software-properties-gtk || return 1
+	drivers=$("$@" ubuntu-drivers list 2>/dev/null) && [[ -z $drivers ]]
+}
+
 state_debloat() {
 	local count packages=("${telemetry_packages[@]}" "${unused_apps[@]}" spice-vdagent)
+	on_ubuntu || {
+		echo 'Ubuntu only'
+		return
+	}
+	! cloud_init_unused || packages+=(cloud-init cloud-init-base)
+	! drivers_tool_unused || packages+=(ubuntu-drivers-common)
 	chinese_input_used || packages+=("${chinese_input[@]}")
 	count=$(count_installed "${packages[@]}")
 	if ((count)); then echo "$count packages to remove"; else echo clean; fi
@@ -914,6 +1182,7 @@ step_gnome() {
 	}
 	# Without the GNOME session, removing the Ubuntu one would leave none to log in to.
 	apt_install gnome-session
+	command -v dconf >/dev/null || apt_install dconf-cli
 	if pkg_available gnome-shell-extension-manager; then
 		apt_install gnome-shell-extension-manager
 	else
@@ -923,6 +1192,7 @@ step_gnome() {
 	for extension in "${gnome_extensions[@]}"; do
 		install_extension "$extension"
 	done
+	apply_dhruva_fixes
 	enable_extensions "${gnome_extensions[@]}"
 
 	if gdbus call --system --dest org.freedesktop.Accounts \
@@ -932,9 +1202,21 @@ step_gnome() {
 	else
 		notice "Could not choose the session: on the login screen, pick GNOME from the gear button."
 	fi
+	# Ubuntu's settings name its own session as the one gnome-session starts when it is told none.
+	gnome_set org.gnome.desktop.session session-name gnome
 
 	# apt takes the ubuntu-desktop metapackages with them; purge_and_block keeps what those installed.
 	purge_and_block linux-toolbox-no-ubuntu-shell.pref gnome-shell-ubuntu-extensions ubuntu-session
+	# What the Ubuntu session leaves behind. Tiling Assistant handled Super+Up and Super+Down there, so
+	# nobody missed the two shortcuts the installer's setting clears.
+	if [[ -e $installer_override ]]; then
+		sudo rm -f "$installer_override"
+		sudo glib-compile-schemas "${installer_override%/*}"
+		ok "Super+Up maximizes a window again, and Super+Down restores it"
+	fi
+	restore_gnome_tiling
+	forget_missing_extensions
+	forget_extension_settings
 	ok "Upstream GNOME Shell set up"
 	notice "Log out and back in to use the GNOME session."
 }
@@ -954,9 +1236,12 @@ step_extensions() {
 	done
 	enable_extensions "${enable[@]}"
 	dconf load /org/gnome/shell/extensions/ <<<"$extension_settings"
-	mkdir -p "${dhruva_logo%/*}"
-	printf '%s\n' "$dhruva_logo_svg" >"$dhruva_logo"
-	dconf write "$dhruva_logo_key" "'$dhruva_logo'"
+	# Ubuntu's logo is for Ubuntu: elsewhere the button keeps the icon Dhruva draws.
+	if on_ubuntu; then
+		mkdir -p "${dhruva_logo%/*}"
+		printf '%s\n' "$dhruva_logo_svg" >"$dhruva_logo"
+		dconf write "$dhruva_logo_key" "'$dhruva_logo'"
+	fi
 	ok "Extension settings applied"
 	((! installed)) || notice "Log out and back in to start the extensions just installed."
 }
@@ -1042,15 +1327,16 @@ EOF
 		notice "No user session bus; the theme service starts at your next login"
 	fi
 
-	# Yaru icons and Ubuntu's orange accent stay; Yaru's GTK theme and sounds go.
-	if pkg_available yaru-theme-icon; then
+	# On Ubuntu, Yaru icons and the orange accent stay; another distribution keeps its own icons and accent.
+	# Yaru's GTK theme and sounds go.
+	if on_ubuntu && pkg_available yaru-theme-icon; then
 		apt_install yaru-theme-icon
 		sudo apt-mark manual yaru-theme-icon >/dev/null
 		gnome_set org.gnome.desktop.interface icon-theme Yaru-dark
 	fi
 	# The Ubuntu logo that this step linked onto Dash to Dock's Show Apps button before; Dhruva draws its own.
 	[[ ! -d $user_icons ]] || find "$user_icons" -type l -name 'view-app-grid-user-symbolic.*' -delete
-	gnome_set org.gnome.desktop.interface accent-color orange
+	! on_ubuntu || gnome_set org.gnome.desktop.interface accent-color orange
 	gnome_set org.gnome.desktop.sound theme-name freedesktop
 	# Yaru's shell theme styles the Ubuntu session: it goes only once that session is gone.
 	if pkg_installed ubuntu-session; then
@@ -1058,7 +1344,11 @@ EOF
 	else
 		purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}" yaru-theme-gnome-shell
 	fi
-	ok "Adwaita following light/dark, Yaru icons, orange accent"
+	if on_ubuntu; then
+		ok "Adwaita following light/dark, Yaru icons, orange accent"
+	else
+		ok "Adwaita following light/dark"
+	fi
 
 	pin_to_dock firefox.desktop
 	pin_to_dock com.anthropic.Claude.desktop
@@ -1068,6 +1358,10 @@ EOF
 # Ubuntu's own updaters give way to GNOME Software. Without it they are the only window that shows updates, so
 # they stay.
 step_updaters() {
+	on_ubuntu || {
+		notice "The updater cleanup is for Ubuntu; nothing to change on $distro_name"
+		return 0
+	}
 	if ! pkg_installed gnome-software; then
 		notice "GNOME Software is not installed, so Ubuntu's Software Updater stays; tick GNOME Software too"
 		return 0
@@ -1080,13 +1374,19 @@ step_updaters() {
 # Telemetry, crash reports, packages for servers and VMs, apps a desktop does not use, and unused input methods.
 step_debloat() {
 	local packages=("${telemetry_packages[@]}")
+	on_ubuntu || {
+		notice "The desktop cleanup is for Ubuntu; nothing to change on $distro_name"
+		return 0
+	}
 	# On a virtual machine the SPICE agent shares the clipboard and resizes the screen.
 	if [[ $(systemd-detect-virt --vm 2>/dev/null || true) == none ]]; then
 		packages+=(spice-vdagent)
 	fi
-	# Only where cloud-init found no datasource, as with the Ubuntu cleanup: elsewhere it provisions the machine.
-	if command -v cloud-id >/dev/null && [[ $(cloud-id 2>/dev/null) == none ]]; then
-		packages+=(cloud-init cloud-init-base)
+	! cloud_init_unused || packages+=(cloud-init cloud-init-base)
+	if drivers_tool_unused sudo; then
+		packages+=(ubuntu-drivers-common)
+	elif pkg_installed ubuntu-drivers-common; then
+		notice "Ubuntu's driver tool stays: it has drivers for this hardware, or Software & Updates uses it"
 	fi
 	purge_and_block linux-toolbox-no-telemetry.pref "${packages[@]}"
 	# Left behind by dpkg: the installer's cloud-init settings, old logs and crash reports.

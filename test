@@ -194,6 +194,13 @@ EOF
 	[[ $output != *'Upstream GNOME Shell done'* && $output != *'Ubuntu cleanup complete'* ]]
 	[[ $(grep -c ubuntu-cleanup.sh "$root/desktop-partial" || true) == 0 ]]
 
+	# On Debian the two cleanups of what Ubuntu adds are not on the list, nor is the Ubuntu cleanup.
+	printf '%s\n' 'ID=debian' 'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"' >"$root/os-release-debian"
+	output=$("${run[@]}" MOCK_LOG="$root/desktop-debian" LINUX_TOOLBOX_ENVIRONMENT=desktop \
+		LINUX_TOOLBOX_OS_RELEASE="$root/os-release-debian" LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh")
+	grep -Eq '\[x\] 18\) GNOME look' <<<"$output"
+	[[ $output != *'Updater cleanup'* && $output != *'Desktop cleanup'* && $output != *'Ubuntu cleanup'* ]]
+
 	# A misspelt environment stops before any step.
 	if output=$("${run[@]}" MOCK_LOG="$root/stopped" LINUX_TOOLBOX_ENVIRONMENT=laptop \
 		LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh" 2>&1); then
@@ -573,7 +580,7 @@ EOF
 }
 
 test_desktop_status() {
-	local root="$test_dir/desktop" output extension
+	local root="$test_dir/desktop" output extension state
 	mkdir -p "$root/bin" "$root/home"
 	# The packages in MOCK_INSTALLED are installed, each at version 1:1.2.3-4ubuntu1.
 	# Like dpkg-query -W, it takes several packages and prints a line for each it knows.
@@ -605,6 +612,12 @@ EOF
 	printf '#!/usr/bin/env bash\n[[ $1 == read ]] && awk -v key="$2=" %q %q\n' \
 		'index($0, key) == 1 {print substr($0, length(key) + 1); exit}' "$root/dconf" >"$root/bin/dconf"
 	: >"$root/dconf"
+	# cloud-init's and the driver tool's own commands print what MOCK_CLOUD_ID and MOCK_DRIVERS hold, whatever
+	# this machine has.
+	# shellcheck disable=SC2016 # the stubs' own variables
+	printf '#!/usr/bin/env bash\necho "${MOCK_CLOUD_ID:-}"\n' >"$root/bin/cloud-id"
+	# shellcheck disable=SC2016
+	printf '#!/usr/bin/env bash\n[[ $1 == list ]] && printf %%s "${MOCK_DRIVERS:-}"\n' >"$root/bin/ubuntu-drivers"
 	chmod +x "$root/bin/"*
 	output=$(MOCK_INSTALLED='code libreoffice-core libreoffice-writer libreoffice-calc gnome-software ubuntu-session apport yelp update-manager' PATH="$root/bin:$PATH" HOME="$root/home" \
 		bash desktop/install-desktop.sh --status)
@@ -627,7 +640,11 @@ EOF
 		/^\[.*\]$/ {dir = "/org/gnome/shell/extensions/" substr($0, 2, length($0) - 2) "/"; next}
 		/=/ && dir != "" {print dir $0}' >"$root/dconf"
 	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tsettings differ' ]]
-	# The dock's Show Apps icon is a path under the home, set apart from the rest.
+	# The dock's Show Apps icon, the Ubuntu logo, is for Ubuntu: on another distribution nothing is missing.
+	printf '%s\n' 'ID=debian' 'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"' >"$root/os-release-debian"
+	[[ $(LINUX_TOOLBOX_OS_RELEASE="$root/os-release-debian" PATH="$root/bin:$PATH" HOME="$root/home" \
+		bash desktop/install-desktop.sh --status extensions) == $'extensions\tinstalled' ]]
+	# On Ubuntu it is a path under the home, set apart from the rest.
 	echo "/org/gnome/shell/extensions/dhruva/custom-grid-icon='$root/home/.local/share/icons/hicolor/scalable/places/ubuntu-logo-orange.svg'" >>"$root/dconf"
 	grep -Fqx "/org/gnome/shell/extensions/dhruva/hide-mode='intelligent'" "$root/dconf"
 	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tinstalled' ]]
@@ -681,6 +698,21 @@ EOF
 	output=$(MOCK_INSTALLED='update-manager' PATH="$root/bin:$PATH" HOME="$root/home" \
 		bash desktop/install-desktop.sh --status updaters debloat)
 	[[ $output == $'updaters\tkept: no GNOME Software\ndebloat\tclean' ]]
+	# Both remove what Ubuntu adds to a desktop: on another distribution they say so, whatever is installed,
+	# and change nothing.
+	printf '%s\n' 'ID=debian' 'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"' >"$root/os-release"
+	output=$(MOCK_INSTALLED='gnome-software update-manager yelp apport' LINUX_TOOLBOX_OS_RELEASE="$root/os-release" \
+		PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status updaters debloat)
+	[[ $output == $'updaters\tUbuntu only\ndebloat\tUbuntu only' ]]
+	: >"$root/sudo-log"
+	printf '#!/usr/bin/env bash\necho "$*" >>%q\n' "$root/sudo-log" >"$root/bin/sudo"
+	chmod +x "$root/bin/sudo"
+	output=$(MOCK_INSTALLED='curl gnome-software update-manager yelp apport' LINUX_TOOLBOX_OS_RELEASE="$root/os-release" \
+		PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh updaters debloat)
+	grep -Fq 'The updater cleanup is for Ubuntu; nothing to change on Debian GNU/Linux 13 (trixie)' <<<"$output"
+	grep -Fq 'The desktop cleanup is for Ubuntu; nothing to change on Debian GNU/Linux 13 (trixie)' <<<"$output"
+	[[ ! -s $root/sudo-log ]]
+	rm -f "$root/bin/sudo"
 	# Chinese input methods count as packages to remove, except on a Chinese system.
 	output=$(MOCK_INSTALLED='yelp ibus-table libpinyin15' LANG=en_US.UTF-8 PATH="$root/bin:$PATH" HOME="$root/home" \
 		env -u LC_ALL -u LC_MESSAGES bash desktop/install-desktop.sh --status debloat)
@@ -688,12 +720,280 @@ EOF
 	output=$(MOCK_INSTALLED='yelp ibus-table libpinyin15' LANG=zh_TW.UTF-8 PATH="$root/bin:$PATH" HOME="$root/home" \
 		env -u LC_ALL -u LC_MESSAGES bash desktop/install-desktop.sh --status debloat)
 	[[ $output == $'debloat\t1 packages to remove' ]]
+	# cloud-init goes where it found no datasource, and where it is switched off, as Ubuntu's desktop installer
+	# leaves it after the first boot. Where it found one it provisions the machine, and stays.
+	for state in none disabled; do
+		output=$(MOCK_INSTALLED='cloud-init cloud-init-base' MOCK_CLOUD_ID=$state PATH="$root/bin:$PATH" HOME="$root/home" \
+			bash desktop/install-desktop.sh --status debloat)
+		[[ $output == $'debloat\t2 packages to remove' ]]
+	done
+	output=$(MOCK_INSTALLED='cloud-init cloud-init-base' MOCK_CLOUD_ID=aws PATH="$root/bin:$PATH" HOME="$root/home" \
+		bash desktop/install-desktop.sh --status debloat)
+	[[ $output == $'debloat\tclean' ]]
+	# Ubuntu's driver tool goes where it has no driver for this hardware. It stays where it has one, and where
+	# Software & Updates is installed, whose Additional Drivers tab it is.
+	output=$(MOCK_INSTALLED='ubuntu-drivers-common' PATH="$root/bin:$PATH" HOME="$root/home" \
+		bash desktop/install-desktop.sh --status debloat)
+	[[ $output == $'debloat\t1 packages to remove' ]]
+	output=$(MOCK_INSTALLED='ubuntu-drivers-common' MOCK_DRIVERS='nvidia-driver-580' PATH="$root/bin:$PATH" HOME="$root/home" \
+		bash desktop/install-desktop.sh --status debloat)
+	[[ $output == $'debloat\tclean' ]]
+	output=$(MOCK_INSTALLED='ubuntu-drivers-common software-properties-gtk' PATH="$root/bin:$PATH" HOME="$root/home" \
+		bash desktop/install-desktop.sh --status debloat)
+	[[ $output == $'debloat\tclean' ]]
 	# A misspelt step changes nothing and names the steps there are.
 	if output=$(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh firefx 2>&1); then
 		return 1
 	fi
 	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look updaters debloat)' <<<"$output"
 	pass 'desktop: step states, unknown step refused'
+}
+
+# The fixes to Dhruva that the desktop script carries, from their first "fix:" line to the last diff's end.
+dhruva_fixes() {
+	sed -n "/^done <<'DHRUVA_FIXES'\$/,/^DHRUVA_FIXES\$/p" desktop/install-desktop.sh | sed '1d;$d'
+}
+
+# Write, into a folder, Dhruva as extensions.gnome.org ships it: of each fix, the lines it finds there.
+dhruva_release() {
+	dhruva_fixes | awk -v dir="$1" '
+		/^\+\+\+ b\// { file = dir "/" substr($0, 7); system("mkdir -p \"$(dirname \"" file "\")\""); next }
+		/^@@/ { body = 1; next }
+		/^(fix: |diff |index |--- )/ { body = 0; next }
+		body && !/^\+/ { print substr($0, 2) >>file }'
+}
+
+test_dhruva_fixes_check() {
+	local root="$test_dir/dhruva-fixes" release output number run
+	release="$root/release"
+	mkdir -p "$root/bin" "$root/prs" "$release"
+	dhruva_release "$release"
+	echo '{"version": 40, "version-name": "5.2.2"}' >"$release/metadata.json"
+	# GitHub's answers are in MOCK_PRS: a pull request's state in <number>.state, its diff in <number>.diff.
+	cat >"$root/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == pr && $4 == -R && $5 == NarkAgni/dhruva ]] || exit 1
+case $2 in
+view) cat "$MOCK_PRS/$3.state" ;;
+diff) cat "$MOCK_PRS/$3.diff" ;;
+*) exit 1 ;;
+esac
+EOF
+	chmod +x "$root/bin/gh"
+	# Each pull request as GitHub has it: open, and with the diff the script carries. GitHub's diff has a space
+	# on a line of context that is empty; the script's copy has none, so no editor can take it away.
+	for number in 171 173 174; do
+		echo OPEN >"$root/prs/$number.state"
+		dhruva_fixes | awk -v number="$number" '/^fix: / { body = index($0, "(pull request " number ")") > 0; next } body' |
+			sed 's/^$/ /' >"$root/prs/$number.diff"
+		[[ -s $root/prs/$number.diff ]]
+	done
+	run=(env MOCK_PRS="$root/prs" PATH="$root/bin:$PATH" bash desktop/dhruva-fixes "$release")
+	output=$("${run[@]}")
+	[[ $(grep -c '^keep ' <<<"$output") == 3 && $(wc -l <<<"$output") == 3 ]]
+	grep -Fqx "keep    Empty Trash in the Recycle Bin's right-click menu (pull request 171): open, and not in Dhruva 5.2.2" <<<"$output"
+	# A merged pull request stays until a release of Dhruva has its fix: that release is what the installer gets.
+	echo MERGED >"$root/prs/173.state"
+	output=$("${run[@]}")
+	grep -Fqx 'keep    sharp icons while hover zoom is on (pull request 173): merged, and not in Dhruva 5.2.2 yet' <<<"$output"
+	# What ends the check with an error: a fix that the release has, a pull request whose diff is no longer the
+	# script's, and one that was closed without a merge.
+	patch -d "$release" -p1 -s --no-backup-if-mismatch <"$root/prs/171.diff"
+	echo '+// one more line' >>"$root/prs/173.diff"
+	echo CLOSED >"$root/prs/174.state"
+	if output=$("${run[@]}" 2>&1); then
+		return 1
+	fi
+	grep -Fqx "remove  Empty Trash in the Recycle Bin's right-click menu (pull request 171): Dhruva 5.2.2 has it" <<<"$output"
+	grep -Fqx 'update  sharp icons while hover zoom is on (pull request 173): its diff changed since it was copied' <<<"$output"
+	grep -Fqx 'look    scroll volume on the Music Pill (pull request 174): closed without a merge' <<<"$output"
+	grep -Fqx 'dhruva-fixes: 3 of the 3 fixes in desktop/install-desktop.sh need a change' <<<"$output"
+	# A release that changed the lines of a fix: the installer would leave that fix out.
+	echo 'if (isTrash(this.app)) attachTrashActions(this);' >"$release/src/ui/context-menu/AppContextMenu.js"
+	if output=$("${run[@]}" 2>&1); then
+		return 1
+	fi
+	grep -Fqx "look    Empty Trash in the Recycle Bin's right-click menu (pull request 171): does not fit Dhruva 5.2.2" <<<"$output"
+	pass 'Dhruva fixes: release check keeps, removes and flags'
+}
+
+test_desktop_ubuntu_leftovers() {
+	local root="$test_dir/leftovers" fs extensions override run command output pin
+	fs="$root/fs" extensions="$root/home/.local/share/gnome-shell/extensions"
+	override="$fs/usr/share/glib-2.0/schemas/20_ubuntu-desktop-installer-wm.gschema.override"
+	mkdir -p "$root/bin" "$fs/etc" "${override%/*}" "$fs/usr/share/gnome-shell/extensions/system@example.com" \
+		"$extensions/dhruva@narkagni" "$extensions/appindicatorsupport@rgcjonas.gmail.com"
+	# GNOME's settings are in MOCK_SETTINGS, one "schema key=value" a line, and dconf's in MOCK_DCONF, one
+	# "/path/key=value" a line. A setting that is not there reads as an empty list.
+	cat >"$root/bin/mock" <<'EOF'
+#!/usr/bin/env bash
+printf '%s %s\n' "${0##*/}" "$*" >>"$MOCK_LOG"
+drop() {
+	grep -vF -- "$1" "$2" >"$2.new" || true
+	mv "$2.new" "$2"
+}
+case ${0##*/} in
+sudo) exec "$@" ;;
+gnome-shell) echo 'GNOME Shell 50.1' ;;
+dpkg-query) [[ " $MOCK_INSTALLED " == *" ${!#} "* ]] && echo 'install ok installed' ;;
+# A laptop that Ubuntu's desktop installer set up: cloud-init switched off, and no virtual machine.
+cloud-id) echo disabled ;;
+systemd-detect-virt) echo none ;;
+ubuntu-drivers) printf %s "${MOCK_DRIVERS:-}" ;;
+gsettings)
+	case $1 in
+	get)
+		awk -v key="$2 $3=" 'index($0, key) == 1 {print substr($0, length(key) + 1); found = 1}
+			END {if (!found) print "@as []"}' "$MOCK_SETTINGS"
+		;;
+	set | reset)
+		drop "$2 $3=" "$MOCK_SETTINGS"
+		[[ $1 == reset ]] || echo "$2 $3=$4" >>"$MOCK_SETTINGS"
+		;;
+	esac
+	;;
+dconf)
+	case $1 in
+	# Like dconf list: the keys in a folder and, each once and with its slash, the folders in it.
+	list)
+		awk -v dir="$2" 'index($0, dir) == 1 {
+			sub(/=.*/, "")
+			rest = substr($0, length(dir) + 1)
+			print index(rest, "/") ? substr(rest, 1, index(rest, "/")) : rest
+		}' "$MOCK_DCONF" | sort -u
+		;;
+	reset) drop "$3" "$MOCK_DCONF" ;;
+	esac
+	;;
+esac
+EOF
+	chmod +x "$root/bin/mock"
+	for command in sudo gnome-shell dpkg-query gsettings dconf gdbus glib-compile-schemas apt-get apt-cache curl \
+		cloud-id systemd-detect-virt ubuntu-drivers; do
+		ln -s mock "$root/bin/$command"
+	done
+	sed -e "s#/etc/#$fs/etc/#g" -e "s#/var/#$fs/var/#g" -e "s#^installer_override=#&$fs#" \
+		-e "s#^system_extensions=#&$fs#" desktop/install-desktop.sh >"$root/install-desktop.sh"
+	cp common/lib.sh "$root/"
+	run=(env -u LC_ALL -u LC_MESSAGES LANG=en_US.UTF-8 MOCK_LOG="$root/log" MOCK_SETTINGS="$root/settings"
+		MOCK_DCONF="$root/dconf" PATH="$root/bin:$PATH" HOME="$root/home")
+
+	# As the Ubuntu session leaves a machine: both lists name extensions that are gone, the installer's setting
+	# clears Super+Up and Super+Down, and Tiling Assistant's settings are still there with GNOME's own tiling off.
+	printf '%s\n' \
+		"org.gnome.shell enabled-extensions=['gone@example.com', 'dhruva@narkagni', 'system@example.com', 'removed@example.com']" \
+		"org.gnome.shell disabled-extensions=['old-dock@example.com']" \
+		'org.gnome.mutter edge-tiling=false' \
+		'org.gnome.mutter.keybindings toggle-tiled-left=@as []' \
+		'org.gnome.mutter.keybindings toggle-tiled-right=@as []' >"$root/settings"
+	# An extension's schema names the dconf folder its settings are in: Dhruva's own, and one that a package
+	# installed for every user. The old dock has settings and no schema, as an extension that was removed; Vitals
+	# has too, but its folder is one the extensions step fills, before Vitals is there.
+	mkdir -p "$extensions/dhruva@narkagni/schemas"
+	echo '<schema id="org.gnome.shell.extensions.dhruva" path="/org/gnome/shell/extensions/dhruva/">' \
+		>"$extensions/dhruva@narkagni/schemas/org.gnome.shell.extensions.dhruva.gschema.xml"
+	echo "<schema id='org.gnome.shell.extensions.system' path='/org/gnome/shell/extensions/system/'>" \
+		>"${override%/*}/org.gnome.shell.extensions.system.gschema.xml"
+	printf '%s\n' '/org/gnome/shell/extensions/tiling-assistant/last-version-installed=56' \
+		"/org/gnome/shell/extensions/dhruva/hide-mode='intelligent'" \
+		"/org/gnome/shell/extensions/old-dock/dock-position='BOTTOM'" \
+		'/org/gnome/shell/extensions/old-dock/dash-max-icon-size=48' \
+		'/org/gnome/shell/extensions/system/devices/phone/paired=true' \
+		'/org/gnome/shell/extensions/vitals/show-gpu=true' \
+		"/org/gnome/desktop/interface/accent-color='orange'" >"$root/dconf"
+	echo '[org.gnome.desktop.wm.keybindings]' >"$override"
+	"${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" gnome >/dev/null
+	# The lists keep what is installed, for you or for every user.
+	diff -u - <(sort "$root/settings") <<-'EOF'
+		org.gnome.desktop.session session-name=gnome
+		org.gnome.shell disabled-extensions=[]
+		org.gnome.shell enabled-extensions=['dhruva@narkagni', 'system@example.com', 'appindicatorsupport@rgcjonas.gmail.com']
+	EOF
+	[[ ! -e $override ]]
+	grep -Fqx "glib-compile-schemas ${override%/*}" "$root/log"
+	# Of the extensions' settings, those of the ones that are gone go with them.
+	diff -u - "$root/dconf" <<-'EOF'
+		/org/gnome/shell/extensions/dhruva/hide-mode='intelligent'
+		/org/gnome/shell/extensions/system/devices/phone/paired=true
+		/org/gnome/shell/extensions/vitals/show-gpu=true
+		/org/gnome/desktop/interface/accent-color='orange'
+	EOF
+
+	# Tiling Assistant's settings were the sign that it ran here. With them gone, tiling you switch off yourself
+	# stays off, and nothing is left to remove.
+	echo 'org.gnome.mutter edge-tiling=false' >>"$root/settings"
+	: >"$root/log"
+	"${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" gnome >/dev/null
+	grep -Fqx 'org.gnome.mutter edge-tiling=false' "$root/settings"
+	if grep -Eq '^(glib-compile-schemas|gsettings reset|dconf reset) ' "$root/log"; then
+		return 1
+	fi
+	# A Tiling Assistant you installed yourself keeps GNOME's tiling off, and keeps its settings.
+	mkdir -p "$extensions/tiling-assistant@leleat-on-github/schemas"
+	echo '<schema id="org.gnome.shell.extensions.tiling-assistant" path="/org/gnome/shell/extensions/tiling-assistant/">' \
+		>"$extensions/tiling-assistant@leleat-on-github/schemas/org.gnome.shell.extensions.tiling-assistant.gschema.xml"
+	echo '/org/gnome/shell/extensions/tiling-assistant/last-version-installed=56' >>"$root/dconf"
+	"${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" gnome >/dev/null
+	grep -Fqx 'org.gnome.mutter edge-tiling=false' "$root/settings"
+	grep -Fqx '/org/gnome/shell/extensions/tiling-assistant/last-version-installed=56' "$root/dconf"
+	# With no schema to read at all, nothing tells which settings are in use: every folder stays.
+	find "$root" -name '*.gschema.xml' -delete
+	"${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" gnome >/dev/null
+	grep -Fqx '/org/gnome/shell/extensions/system/devices/phone/paired=true' "$root/dconf"
+
+	# The cleanup removes cloud-init, which the installer switched off, and Ubuntu's driver tool, asked as root
+	# and with no driver for this hardware. Both are blocked from coming back.
+	pin="$fs/etc/apt/preferences.d/linux-toolbox-no-telemetry.pref"
+	: >"$root/log"
+	"${run[@]}" MOCK_INSTALLED='cloud-init cloud-init-base ubuntu-drivers-common' \
+		bash "$root/install-desktop.sh" debloat >/dev/null
+	grep -Fqx 'sudo ubuntu-drivers list' "$root/log"
+	grep -Eq '^apt-get .* purge -y cloud-init cloud-init-base ubuntu-drivers-common$' "$root/log"
+	grep -Eq '^Package: .* cloud-init cloud-init-base ubuntu-drivers-common$' "$pin"
+	# With a driver for this hardware, the tool that installs and updates it stays.
+	: >"$root/log"
+	output=$("${run[@]}" MOCK_INSTALLED='ubuntu-drivers-common' MOCK_DRIVERS='nvidia-driver-580' \
+		bash "$root/install-desktop.sh" debloat)
+	grep -Fq "Ubuntu's driver tool stays" <<<"$output"
+	if grep -q 'ubuntu-drivers-common' "$pin" || grep -q '^apt-get .* purge ' "$root/log"; then
+		return 1
+	fi
+	pass 'desktop: Ubuntu leftovers removed with the Ubuntu session'
+
+	# Dhruva as extensions.gnome.org ships it: of each fix the script carries, the lines it finds there.
+	local dhruva="$extensions/dhruva@narkagni" trash=src/ui/context-menu/AppContextMenu.js
+	dhruva_release "$dhruva"
+	[[ -s $dhruva/$trash ]]
+	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" --status gnome)
+	[[ $output == $'gnome\tupstream, 3 Dhruva fixes to apply' ]]
+	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" gnome)
+	[[ $(grep -c 'Dhruva fix applied: ' <<<"$output") == 3 ]]
+	grep -Fq "appId === 'dhruva-sys-trash'" "$dhruva/$trash"
+	grep -Fq 'Math.ceil(iconSize * actualMaxZoom * 2.0)' "$dhruva/src/ui/dock/DockItemBuilder.js"
+	grep -Fq 'Math.ceil(gridIconSize * actualMaxZoom * 2.0)' "$dhruva/src/ui/modules/AppGridModule.js"
+	grep -Fq 'Math.ceil(modIconSize * actualMaxZoom * 2.0)' "$dhruva/src/ui/modules/DockModules.js"
+	grep -Fq "this._pendingVolumeStep = (this._pendingVolumeStep || 0) + step;" \
+		"$dhruva/src/ui/modules/music/MusicPlayerService.js"
+	# patch leaves nothing of its own beside the files.
+	[[ -z $(find "$dhruva" -name '*.orig' -o -name '*.rej') ]]
+	# A fix that is in, from this step or from a release of Dhruva that has it, is passed over without a word.
+	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" --status gnome)
+	[[ $output == $'gnome\tupstream' ]]
+	cp "$dhruva/$trash" "$root/trash.js"
+	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" gnome)
+	if grep -qi ' fix ' <<<"$output"; then
+		return 1
+	fi
+	cmp -s "$dhruva/$trash" "$root/trash.js"
+	# A release of Dhruva that rewrote the lines of a fix keeps its own, and the step says which fix it left out.
+	echo 'if (isTrash(this.app)) attachTrashActions(this);' >"$dhruva/$trash"
+	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" gnome)
+	grep -Fq 'does not fit this release of Dhruva: Empty Trash' <<<"$output"
+	[[ $(grep -ci ' fix ' <<<"$output") == 1 ]]
+	[[ $(<"$dhruva/$trash") == 'if (isTrash(this.app)) attachTrashActions(this);' ]]
+	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" --status gnome)
+	[[ $output == $'gnome\tupstream' ]]
+	pass 'desktop: Dhruva fixes from open pull requests applied'
 }
 
 test_node_installer() {
@@ -1627,7 +1927,7 @@ EOF
 	pass 'Git setup: identity and GitHub auth independent'
 }
 
-tests=(test_installer_orchestration test_bundle test_menu test_download_helper test_lib_loading test_desktop_status test_desktop_firefox test_node_installer
+tests=(test_installer_orchestration test_bundle test_menu test_download_helper test_lib_loading test_desktop_status test_desktop_ubuntu_leftovers test_dhruva_fixes_check test_desktop_firefox test_node_installer
 	test_shell_env test_dependency_output test_go_installer test_shell_tools test_ubuntu_cleanup test_release_flow
 	test_prompt_setup test_ai_tools test_git_setup_modes)
 for run in "${tests[@]}"; do
