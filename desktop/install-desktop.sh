@@ -18,9 +18,9 @@
 #   gnome           Dhruva (the dock) and AppIndicator from extensions.gnome.org, Extension Manager, and the
 #                   GNOME session in place of the Ubuntu session and Ubuntu's extensions
 #   extensions      Bluetooth Battery Meter and Vitals (left off) from extensions.gnome.org, with the settings
-#                   of every extension the toolbox installs
+#                   of every extension the toolbox installs and the Ubuntu logo on the dock's Show Apps button
 #   look           Adwaita in every app (following light/dark), Yaru icons, orange accent, Ubuntu wallpaper,
-#                   minimize/maximize buttons, Super+E to show the desktop, and Firefox, Claude and VS Code
+#                   minimize/maximize buttons, Super+D to show the desktop, and Firefox, Claude and VS Code
 #                   pinned to the dock
 #   updaters        Remove Ubuntu's Software Updater, its notices and its release-upgrade window, where
 #                   GNOME Software shows the updates
@@ -91,8 +91,10 @@ more_extensions=(Bluetooth-Battery-Meter@maniacx.github.com Vitals@CoreCoding.co
 # Installed but not turned on: switch it on in Extension Manager when you want it.
 off_extensions=(Vitals@CoreCoding.com)
 # The settings of the extensions from both steps, as dconf dump /org/gnome/shell/extensions/ prints them; other
-# settings keep their defaults. Left out: what belongs to one machine (Bluetooth Battery Meter's paired devices)
-# and what is a record rather than a choice (the version and the defaults that Dhruva last saw).
+# settings keep their defaults. Dhruva's are those of desktop/dhruva_config.json, the file its Export button
+# writes. Left out: what belongs to one machine (Bluetooth Battery Meter's paired devices, the path of Dhruva's
+# Show Apps icon, which the extensions step sets) and what is a record rather than a choice (the version and
+# the defaults that Dhruva last saw).
 extension_settings=$(
 	cat <<'EOF'
 [dhruva]
@@ -114,7 +116,7 @@ dynamic-panel=true
 grid-button-position='END'
 hide-mode='intelligent'
 hover-zoom=true
-hover-zoom-factor=1.6000000000000001
+hover-zoom-factor=1.3999999999999999
 hybrid-panel-mode=false
 icon-size=46
 independent-dock=false
@@ -126,10 +128,13 @@ music-pill-progress='pill'
 panel-workspace-indicator=true
 peek-effect=false
 running-separator-opacity=20
+scroll-action-app=true
+scroll-action-dock=true
 show-app-separator=true
 show-apps-preview=true
-show-clock=true
-show-desktop-button=true
+show-clock=false
+show-desktop-button=false
+show-home=true
 show-module-separator=true
 show-music-pill=true
 show-notification-badges=true
@@ -186,6 +191,26 @@ libreoffice_apps=(writer calc impress)
 budslink=io.github.maniacx.BudsLink
 theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
 user_icons=$HOME/.local/share/icons/hicolor
+# Dhruva's Show Apps button gets the Ubuntu logo in orange with no tile behind it: Yaru's one-colour logo,
+# recoloured and cropped to its edges. Dhruva takes the icon as a file's path, which is under your home, so
+# the extensions step sets it apart from extension_settings. The icon is desktop/ubuntu-logo-orange.svg, kept
+# here too since this script also runs with no file beside it.
+dhruva_logo=$user_icons/scalable/places/ubuntu-logo-orange.svg
+dhruva_logo_key=/org/gnome/shell/extensions/dhruva/custom-grid-icon
+dhruva_logo_svg=$(
+	cat <<'EOF'
+<svg version="1.1" viewBox="1.77 2.23 12 12" xmlns="http://www.w3.org/2000/svg">
+ <g fill="#E95420">
+  <path d="m10.176 10.551a1.675 1.675 0 0 1 1.6738 1.6738 1.675 1.675 0 0 1-1.6738 1.6758 1.675 1.675 0 0 1-1.6758-1.6758 1.675 1.675 0 0 1 1.6758-1.6738z"/>
+  <path d="m4.5898 10.086a4.04 4.04 0 0 0 2.7754 2.125 1.445 1.445 0 0 0 0.41016 0.06445 2.355 2.355 0 0 0 0.5 1.4004 5.5 5.5 0 0 1-1.1855-0.125 5.435 5.435 0 0 1-3.9258-3.291 2.415 2.415 0 0 0 1.4258-0.17383z"/>
+  <path d="m3.5898 6.2344a1.675 1.675 0 0 1 1.6758 1.6758 1.675 1.675 0 0 1-1.6758 1.6758 1.675 1.675 0 0 1-1.6758-1.6758 1.675 1.675 0 0 1 1.6758-1.6758z"/>
+  <path d="m12.775 5.1992a5.5 5.5 0 0 1-0.27539 6.416 2.29 2.29 0 0 0-0.80078-1.2402 4.04 4.04 0 0 0 0.52539-1.3008 4.11 4.11 0 0 0-0.38867-2.7734 2.425 2.425 0 0 0 0.93945-1.1016z"/>
+  <path d="m8.1191 2.7402a5.5 5.5 0 0 1 0.51562 0.015625 2.315 2.315 0 0 0-0.45898 0.97461 3.21 3.21 0 0 0-0.050781 0.375 4.06 4.06 0 0 0-3.2891 1.7598 2.42 2.42 0 0 0-0.76172-0.31445 2.325 2.325 0 0 0-0.5-0.050781h-0.125a5.5 5.5 0 0 1 4.6699-2.7598z"/>
+  <path d="m10.551 2.5645a1.675 1.675 0 0 1 1.6738 1.6758 1.675 1.675 0 0 1-1.6738 1.6738 1.675 1.675 0 0 1-1.6758-1.6738 1.675 1.675 0 0 1 1.6758-1.6758z"/>
+ </g>
+</svg>
+EOF
+)
 # The dock gets one launcher for the whole suite, the Start Center, in place of the Writer that Ubuntu pins. Yaru
 # draws its own icon under the launcher's icon name and a theme's icon wins over your hicolor folder, so the
 # toolbox's icon goes there under a name of its own, with a copy of the launcher in your applications folder
@@ -459,7 +484,7 @@ enable_extensions() {
 	gsettings set org.gnome.shell disabled-extensions "$disabled"
 }
 
-# Succeeds when dconf holds every one of extension_settings.
+# Succeeds when dconf holds every one of extension_settings, and Dhruva's Show Apps icon.
 extension_settings_applied() {
 	local line dir=
 	command -v dconf >/dev/null || return 1
@@ -470,6 +495,7 @@ extension_settings_applied() {
 		*) [[ $(dconf read "$dir${line%%=*}") == "${line#*=}" ]] || return 1 ;;
 		esac
 	done <<<"$extension_settings"
+	[[ $(dconf read "$dhruva_logo_key") == "'$dhruva_logo'" ]]
 }
 
 # Add a launcher to the dock, after the ones already there. Each argument is a name to try, the first that
@@ -933,6 +959,9 @@ step_extensions() {
 	done
 	enable_extensions "${enable[@]}"
 	dconf load /org/gnome/shell/extensions/ <<<"$extension_settings"
+	mkdir -p "${dhruva_logo%/*}"
+	printf '%s\n' "$dhruva_logo_svg" >"$dhruva_logo"
+	dconf write "$dhruva_logo_key" "'$dhruva_logo'"
 	ok "Extension settings applied"
 	((! installed)) || notice "Log out and back in to start the extensions just installed."
 }
@@ -955,12 +984,9 @@ step_look() {
 
 	# Minimize, maximize and close (upstream GNOME shows close only), set close together in GTK 4 apps as Yaru does.
 	gsettings set org.gnome.desktop.wm.preferences button-layout 'appmenu:minimize,maximize,close'
-	# Super+E hides every window and shows the desktop, as Windows does with Super+D. GNOME gives Super+E to
-	# the home folder, which then gives it up.
-	[[ $(gsettings get org.gnome.settings-daemon.plugins.media-keys home 2>/dev/null) != *"'<Super>e'"* ]] ||
-		gsettings set org.gnome.settings-daemon.plugins.media-keys home "[]"
-	gsettings set org.gnome.desktop.wm.keybindings show-desktop "['<Super>e']"
-	ok "Super+E shows the desktop"
+	# Super+D hides every window and shows the desktop, as Windows does with Super+D.
+	gsettings set org.gnome.desktop.wm.keybindings show-desktop "['<Super>d']"
+	ok "Super+D shows the desktop"
 	css_text='/* linux-toolbox: window buttons set close together, as in Ubuntu'"'"'s Yaru */
 windowcontrols {
   border-spacing: 0;
