@@ -18,7 +18,7 @@
 #   gnome           Dhruva (the dock) and AppIndicator from extensions.gnome.org, Extension Manager, and the
 #                   GNOME session in place of the Ubuntu session and Ubuntu's extensions; then it switches
 #                   back on what those left off (Super+Up/Down, Super+Left/Right, dragging a window to a
-#                   screen edge) and forgets extensions that are no longer installed
+#                   screen edge) and forgets extensions that are no longer installed, with their settings
 #   extensions      Bluetooth Battery Meter, Hide Top Bar and Vitals (left off) from extensions.gnome.org, with
 #                   the settings of every extension the toolbox installs and the Ubuntu logo on the dock's
 #                   Show Apps button
@@ -511,6 +511,24 @@ forget_missing_extensions() {
 		joined="[${joined%, }]"
 		[[ $list == "$joined" || $list == '@as []' ]] || gsettings set org.gnome.shell "$key" "$joined"
 	done
+}
+
+# Clear the settings of extensions that are gone. Each extension keeps its own in a folder of dconf, which its
+# schema names; a folder that no schema of an installed extension names is left from one that was removed. The
+# folders this script fills stay: the extensions step may write one before its extension is there. With no
+# schema to read at all, nothing tells which settings are in use, so every folder stays.
+forget_extension_settings() {
+	local root=/org/gnome/shell/extensions/ named dir cleared=()
+	named=$(grep -hos "path=[\"']${root}[^/\"']*/" "$HOME"/.local/share/gnome-shell/extensions/*/schemas/*.xml \
+		"$system_extensions"/*/schemas/*.xml /usr/local/share/gnome-shell/extensions/*/schemas/*.xml \
+		"${installer_override%/*}"/*.xml || true)
+	[[ -n $named ]] || return 0
+	while IFS= read -r dir; do
+		[[ $dir == */ && $named != *"$root$dir"* && $extension_settings != *"[${dir%/}]"* ]] || continue
+		dconf reset -f "$root$dir"
+		cleared+=("${dir%/}")
+	done < <(dconf list "$root" 2>/dev/null)
+	((${#cleared[@]} == 0)) || ok "Settings of removed extensions cleared: ${cleared[*]}"
 }
 
 # Ubuntu's Tiling Assistant switches GNOME's own tiling off in your settings while it runs: Super+Left and
@@ -1014,6 +1032,7 @@ step_gnome() {
 	fi
 	restore_gnome_tiling
 	forget_missing_extensions
+	forget_extension_settings
 	ok "Upstream GNOME Shell set up"
 	notice "Log out and back in to use the GNOME session."
 }

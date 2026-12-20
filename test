@@ -760,7 +760,14 @@ gsettings)
 	;;
 dconf)
 	case $1 in
-	list) awk -v dir="$2" 'index($0, dir) == 1 {sub(/=.*/, ""); print substr($0, length(dir) + 1)}' "$MOCK_DCONF" ;;
+	# Like dconf list: the keys in a folder and, each once and with its slash, the folders in it.
+	list)
+		awk -v dir="$2" 'index($0, dir) == 1 {
+			sub(/=.*/, "")
+			rest = substr($0, length(dir) + 1)
+			print index(rest, "/") ? substr(rest, 1, index(rest, "/")) : rest
+		}' "$MOCK_DCONF" | sort -u
+		;;
 	reset) drop "$3" "$MOCK_DCONF" ;;
 	esac
 	;;
@@ -785,8 +792,21 @@ EOF
 		'org.gnome.mutter edge-tiling=false' \
 		'org.gnome.mutter.keybindings toggle-tiled-left=@as []' \
 		'org.gnome.mutter.keybindings toggle-tiled-right=@as []' >"$root/settings"
+	# An extension's schema names the dconf folder its settings are in: Dhruva's own, and one that a package
+	# installed for every user. The old dock has settings and no schema, as an extension that was removed; Vitals
+	# has too, but its folder is one the extensions step fills, before Vitals is there.
+	mkdir -p "$extensions/dhruva@narkagni/schemas"
+	echo '<schema id="org.gnome.shell.extensions.dhruva" path="/org/gnome/shell/extensions/dhruva/">' \
+		>"$extensions/dhruva@narkagni/schemas/org.gnome.shell.extensions.dhruva.gschema.xml"
+	echo "<schema id='org.gnome.shell.extensions.system' path='/org/gnome/shell/extensions/system/'>" \
+		>"${override%/*}/org.gnome.shell.extensions.system.gschema.xml"
 	printf '%s\n' '/org/gnome/shell/extensions/tiling-assistant/last-version-installed=56' \
-		"/org/gnome/shell/extensions/dhruva/hide-mode='intelligent'" >"$root/dconf"
+		"/org/gnome/shell/extensions/dhruva/hide-mode='intelligent'" \
+		"/org/gnome/shell/extensions/old-dock/dock-position='BOTTOM'" \
+		'/org/gnome/shell/extensions/old-dock/dash-max-icon-size=48' \
+		'/org/gnome/shell/extensions/system/devices/phone/paired=true' \
+		'/org/gnome/shell/extensions/vitals/show-gpu=true' \
+		"/org/gnome/desktop/interface/accent-color='orange'" >"$root/dconf"
 	echo '[org.gnome.desktop.wm.keybindings]' >"$override"
 	"${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" gnome >/dev/null
 	# The lists keep what is installed, for you or for every user.
@@ -797,7 +817,13 @@ EOF
 	EOF
 	[[ ! -e $override ]]
 	grep -Fqx "glib-compile-schemas ${override%/*}" "$root/log"
-	[[ $(<"$root/dconf") == "/org/gnome/shell/extensions/dhruva/hide-mode='intelligent'" ]]
+	# Of the extensions' settings, those of the ones that are gone go with them.
+	diff -u - "$root/dconf" <<-'EOF'
+		/org/gnome/shell/extensions/dhruva/hide-mode='intelligent'
+		/org/gnome/shell/extensions/system/devices/phone/paired=true
+		/org/gnome/shell/extensions/vitals/show-gpu=true
+		/org/gnome/desktop/interface/accent-color='orange'
+	EOF
 
 	# Tiling Assistant's settings were the sign that it ran here. With them gone, tiling you switch off yourself
 	# stays off, and nothing is left to remove.
@@ -809,11 +835,17 @@ EOF
 		return 1
 	fi
 	# A Tiling Assistant you installed yourself keeps GNOME's tiling off, and keeps its settings.
-	mkdir "$extensions/tiling-assistant@leleat-on-github"
+	mkdir -p "$extensions/tiling-assistant@leleat-on-github/schemas"
+	echo '<schema id="org.gnome.shell.extensions.tiling-assistant" path="/org/gnome/shell/extensions/tiling-assistant/">' \
+		>"$extensions/tiling-assistant@leleat-on-github/schemas/org.gnome.shell.extensions.tiling-assistant.gschema.xml"
 	echo '/org/gnome/shell/extensions/tiling-assistant/last-version-installed=56' >>"$root/dconf"
 	"${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" gnome >/dev/null
 	grep -Fqx 'org.gnome.mutter edge-tiling=false' "$root/settings"
 	grep -Fqx '/org/gnome/shell/extensions/tiling-assistant/last-version-installed=56' "$root/dconf"
+	# With no schema to read at all, nothing tells which settings are in use: every folder stays.
+	find "$root" -name '*.gschema.xml' -delete
+	"${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" gnome >/dev/null
+	grep -Fqx '/org/gnome/shell/extensions/system/devices/phone/paired=true' "$root/dconf"
 
 	# The cleanup removes cloud-init, which the installer switched off, and Ubuntu's driver tool, asked as root
 	# and with no driver for this hardware. Both are blocked from coming back.
