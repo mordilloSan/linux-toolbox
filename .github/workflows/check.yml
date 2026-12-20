@@ -31,3 +31,19 @@ jobs:
       # A pseudo-terminal whose input never ends: a prompt that ignores non-interactive mode hangs and fails the step.
       - name: Test installer behavior
         run: timeout 300 script -qec 'make test' /dev/null < <(sleep 600)
+
+  # Before a release, the fixes to Dhruva that the desktop script carries are checked against Dhruva's release
+  # and their pull requests. A fix to take out or to copy again fails the job, and the release with it.
+  dhruva:
+    name: Dhruva fixes
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'dev/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the fixes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: make dhruva-fixes

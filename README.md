@@ -278,7 +278,7 @@ The targets and this `make` behaviour belong to gh-release-flow: the installer r
 
 Open a new terminal after first installing the targets, or when the installer or `make rf-upgrade` says so. Release branches use the `dev/v*` naming convention. If a project Makefile already defines `start-dev`, `open-pr` or `merge-release`, make warns "overriding recipe" on every run there; delete those targets from the project Makefile.
 
-Run `make check` for syntax and style checks, and `make test` for the isolated installer behavior tests. After exporting Dhruva's settings over `desktop/dhruva_config.json`, run `make dhruva` to write them into the desktop script, which carries its own copy. Pull requests run both targets, and a release is published only when the PR's Check workflow passed. Merging a release PR then creates the tag and publishes the bundled `install.sh` as the release's one file.
+Run `make check` for syntax and style checks, and `make test` for the isolated installer behavior tests. After exporting Dhruva's settings over `desktop/dhruva_config.json`, run `make dhruva` to write them into the desktop script, which carries its own copy. `make dhruva-fixes` checks the fixes to Dhruva that the desktop script carries against Dhruva's release on extensions.gnome.org and their pull requests (it needs `gh`): it fails when a fix can come out because the release has it, no longer fits the release, or differs from its pull request. A release's pull request runs it too, so a release waits until the fixes are in order. Pull requests run both targets, and a release is published only when the PR's Check workflow passed. Merging a release PR then creates the tag and publishes the bundled `install.sh` as the release's one file.
 
 ## Security and privacy
 

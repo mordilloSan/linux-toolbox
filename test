@@ -745,6 +745,74 @@ EOF
 	pass 'desktop: step states, unknown step refused'
 }
 
+# The fixes to Dhruva that the desktop script carries, from their first "fix:" line to the last diff's end.
+dhruva_fixes() {
+	sed -n "/^done <<'DHRUVA_FIXES'\$/,/^DHRUVA_FIXES\$/p" desktop/install-desktop.sh | sed '1d;$d'
+}
+
+# Write, into a folder, Dhruva as extensions.gnome.org ships it: of each fix, the lines it finds there.
+dhruva_release() {
+	dhruva_fixes | awk -v dir="$1" '
+		/^\+\+\+ b\// { file = dir "/" substr($0, 7); system("mkdir -p \"$(dirname \"" file "\")\""); next }
+		/^@@/ { body = 1; next }
+		/^(fix: |diff |index |--- )/ { body = 0; next }
+		body && !/^\+/ { print substr($0, 2) >>file }'
+}
+
+test_dhruva_fixes_check() {
+	local root="$test_dir/dhruva-fixes" release output number run
+	release="$root/release"
+	mkdir -p "$root/bin" "$root/prs" "$release"
+	dhruva_release "$release"
+	echo '{"version": 40, "version-name": "5.2.2"}' >"$release/metadata.json"
+	# GitHub's answers are in MOCK_PRS: a pull request's state in <number>.state, its diff in <number>.diff.
+	cat >"$root/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == pr && $4 == -R && $5 == NarkAgni/dhruva ]] || exit 1
+case $2 in
+view) cat "$MOCK_PRS/$3.state" ;;
+diff) cat "$MOCK_PRS/$3.diff" ;;
+*) exit 1 ;;
+esac
+EOF
+	chmod +x "$root/bin/gh"
+	# Each pull request as GitHub has it: open, and with the diff the script carries. GitHub's diff has a space
+	# on a line of context that is empty; the script's copy has none, so no editor can take it away.
+	for number in 171 173 174; do
+		echo OPEN >"$root/prs/$number.state"
+		dhruva_fixes | awk -v number="$number" '/^fix: / { body = index($0, "(pull request " number ")") > 0; next } body' |
+			sed 's/^$/ /' >"$root/prs/$number.diff"
+		[[ -s $root/prs/$number.diff ]]
+	done
+	run=(env MOCK_PRS="$root/prs" PATH="$root/bin:$PATH" bash desktop/dhruva-fixes "$release")
+	output=$("${run[@]}")
+	[[ $(grep -c '^keep ' <<<"$output") == 3 && $(wc -l <<<"$output") == 3 ]]
+	grep -Fqx "keep    Empty Trash in the Recycle Bin's right-click menu (pull request 171): open, and not in Dhruva 5.2.2" <<<"$output"
+	# A merged pull request stays until a release of Dhruva has its fix: that release is what the installer gets.
+	echo MERGED >"$root/prs/173.state"
+	output=$("${run[@]}")
+	grep -Fqx 'keep    sharp icons while hover zoom is on (pull request 173): merged, and not in Dhruva 5.2.2 yet' <<<"$output"
+	# What ends the check with an error: a fix that the release has, a pull request whose diff is no longer the
+	# script's, and one that was closed without a merge.
+	patch -d "$release" -p1 -s --no-backup-if-mismatch <"$root/prs/171.diff"
+	echo '+// one more line' >>"$root/prs/173.diff"
+	echo CLOSED >"$root/prs/174.state"
+	if output=$("${run[@]}" 2>&1); then
+		return 1
+	fi
+	grep -Fqx "remove  Empty Trash in the Recycle Bin's right-click menu (pull request 171): Dhruva 5.2.2 has it" <<<"$output"
+	grep -Fqx 'update  sharp icons while hover zoom is on (pull request 173): its diff changed since it was copied' <<<"$output"
+	grep -Fqx 'look    scroll volume on the Music Pill (pull request 174): closed without a merge' <<<"$output"
+	grep -Fqx 'dhruva-fixes: 3 of the 3 fixes in desktop/install-desktop.sh need a change' <<<"$output"
+	# A release that changed the lines of a fix: the installer would leave that fix out.
+	echo 'if (isTrash(this.app)) attachTrashActions(this);' >"$release/src/ui/context-menu/AppContextMenu.js"
+	if output=$("${run[@]}" 2>&1); then
+		return 1
+	fi
+	grep -Fqx "look    Empty Trash in the Recycle Bin's right-click menu (pull request 171): does not fit Dhruva 5.2.2" <<<"$output"
+	pass 'Dhruva fixes: release check keeps, removes and flags'
+}
+
 test_desktop_ubuntu_leftovers() {
 	local root="$test_dir/leftovers" fs extensions override run command output pin
 	fs="$root/fs" extensions="$root/home/.local/share/gnome-shell/extensions"
@@ -890,11 +958,7 @@ EOF
 
 	# Dhruva as extensions.gnome.org ships it: of each fix the script carries, the lines it finds there.
 	local dhruva="$extensions/dhruva@narkagni" trash=src/ui/context-menu/AppContextMenu.js
-	sed -n "/^done <<'DHRUVA_FIXES'\$/,/^DHRUVA_FIXES\$/p" desktop/install-desktop.sh | awk -v dir="$dhruva" '
-		/^\+\+\+ b\// { file = dir "/" substr($0, 7); system("mkdir -p \"$(dirname \"" file "\")\""); next }
-		/^@@/ { body = 1; next }
-		/^(fix: |diff |index |--- )/ { body = 0; next }
-		body && !/^\+/ { print substr($0, 2) >>file }'
+	dhruva_release "$dhruva"
 	[[ -s $dhruva/$trash ]]
 	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" --status gnome)
 	[[ $output == $'gnome\tupstream, 3 Dhruva fixes to apply' ]]
@@ -1859,7 +1923,7 @@ EOF
 	pass 'Git setup: identity and GitHub auth independent'
 }
 
-tests=(test_installer_orchestration test_bundle test_menu test_download_helper test_lib_loading test_desktop_status test_desktop_ubuntu_leftovers test_desktop_firefox test_node_installer
+tests=(test_installer_orchestration test_bundle test_menu test_download_helper test_lib_loading test_desktop_status test_desktop_ubuntu_leftovers test_dhruva_fixes_check test_desktop_firefox test_node_installer
 	test_shell_env test_dependency_output test_go_installer test_shell_tools test_ubuntu_cleanup test_release_flow
 	test_prompt_setup test_ai_tools test_git_setup_modes)
 for run in "${tests[@]}"; do

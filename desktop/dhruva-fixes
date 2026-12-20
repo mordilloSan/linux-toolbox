@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Check the fixes to Dhruva that install-desktop.sh carries against Dhruva's current release and against
+# their pull requests at github.com/NarkAgni/dhruva: run it (make dhruva-fixes) before a release of the
+# toolbox. A fix that the release has can come out of the script. One whose pull request is merged stays
+# until then, since the release on extensions.gnome.org is what the installer gets. It ends with an error
+# when a fix needs a change: the release has it, it no longer fits the release, its pull request's diff is
+# not the one that was copied, or the pull request was closed without a merge. It needs gh, and curl and
+# unzip to get the release. This file has no .sh in its name, so a release's installer leaves it out.
+# Usage: bash desktop/dhruva-fixes [release-folder [script]]
+set -euo pipefail
+
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+release=${1:-}
+script=${2:-$here/install-desktop.sh}
+uuid=dhruva@narkagni
+repo=NarkAgni/dhruva
+
+refuse() {
+	echo "dhruva-fixes: $1" >&2
+	exit 1
+}
+
+# The release for the newest GNOME Shell that Dhruva has one for, unless a folder with a release was given.
+if [[ -z $release ]]; then
+	tmp_dir=$(mktemp -d)
+	trap 'rm -rf "$tmp_dir"' EXIT
+	shell=$(curl -fsSL --retry 3 "https://extensions.gnome.org/extension-info/?uuid=$uuid" |
+		jq -r '.shell_version_map | keys | map(tonumber) | max') || refuse "could not read Dhruva's releases"
+	curl -fsSL --retry 3 -o "$tmp_dir/dhruva.zip" \
+		"https://extensions.gnome.org/download-extension/$uuid.shell-extension.zip?shell_version=$shell" ||
+		refuse "could not download Dhruva's release for GNOME Shell $shell"
+	release=$tmp_dir/release
+	unzip -q "$tmp_dir/dhruva.zip" -d "$release"
+fi
+version=$(jq -r '."version-name" // .version' "$release/metadata.json") || refuse "$release is not a release of Dhruva"
+
+# The fixes as the script has them: under each "fix:" line, which names the fix and its pull request, a diff.
+names=() diffs=()
+while IFS= read -r line; do
+	if [[ $line == 'fix: '* ]]; then
+		names+=("${line#fix: }")
+		diffs+=('')
+	elif ((${#names[@]} > 0)); then
+		diffs[-1]+=$line$'\n'
+	fi
+done < <(sed -n "/^done <<'DHRUVA_FIXES'\$/,/^DHRUVA_FIXES\$/p" "$script" | sed '1d;$d')
+((${#names[@]} > 0)) || refuse "$script carries no fixes to Dhruva"
+
+# The same questions the installer asks of the installed Dhruva: is the fix in, or can it go in.
+fix_fits() {
+	patch -d "$release" -p1 "$1" -F0 -f -s --dry-run <<<"$2" >/dev/null 2>&1
+}
+
+changes=0
+for i in "${!names[@]}"; do
+	name=${names[i]} diff=${diffs[i]}
+	[[ $name =~ \(pull\ request\ ([0-9]+)\)$ ]] || refuse "no pull request named in: $name"
+	number=${BASH_REMATCH[1]}
+	if fix_fits -R "$diff"; then
+		echo "remove  $name: Dhruva $version has it"
+	elif ! fix_fits -N "$diff"; then
+		echo "look    $name: does not fit Dhruva $version"
+	else
+		state=$(gh pr view "$number" -R "$repo" --json state --jq .state) || refuse "could not read pull request $number"
+		# GitHub's diff has a space on an empty line of context, and the script's copy has none.
+		theirs=$(gh pr diff "$number" -R "$repo" | sed 's/^ $//') || refuse "could not read pull request $number"
+		if [[ $state == CLOSED ]]; then
+			echo "look    $name: closed without a merge"
+		elif [[ $theirs != "$(printf %s "$diff")" ]]; then
+			echo "update  $name: its diff changed since it was copied"
+		elif [[ $state == MERGED ]]; then
+			echo "keep    $name: merged, and not in Dhruva $version yet"
+			continue
+		else
+			echo "keep    $name: open, and not in Dhruva $version"
+			continue
+		fi
+	fi
+	changes=$((changes + 1))
+done
+((changes == 0)) || refuse "$changes of the ${#names[@]} fixes in ${script#"${here%/*}/"} need a change"
