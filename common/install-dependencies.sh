@@ -53,6 +53,12 @@ fetch_gh_key() {
 		fail "The keyring from cli.github.com does not hold the GitHub CLI signing key the toolbox knows; the repository was left as it was."
 }
 
+# Print an apt source file without what does not change the source: PackageKit (GNOME Software's Software
+# Repositories) rewrites every file with a slash after each URL, a space at the end of each line and blank lines.
+apt_source_text() {
+	sed -E 's#(https?://[^[:space:]]*[^/[:space:]])/+([[:space:]])#\1\2#; s#[[:space:]]+$##; /^$/d' -- "$1"
+}
+
 # Add GitHub's repository for the GitHub CLI, after the few packages that doing so needs.
 add_gh_repository() {
 	local bootstrap=()
@@ -83,14 +89,14 @@ add_gh_repository() {
 		if grep -qsE --exclude=github-cli.list '^[^#]*cli\.github\.com/packages' \
 			/etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; then
 			notice "Kept the GitHub CLI repository that is already configured"
-		elif [[ -e $source_file && $(<"$source_file") != "$source_line" ]] &&
+		elif [[ -e $source_file && $(apt_source_text "$source_file") != "$source_line" ]] &&
 			! confirm "$source_file has different content. Replace it with the official GitHub CLI source?"; then
 			notice "Kept the existing GitHub CLI repository"
 		else
 			fetch_gh_key "$tmp_dir/keyring"
 			install -d -m 755 /etc/apt/keyrings /etc/apt/sources.list.d
 			install -m 644 "$tmp_dir/keyring" /etc/apt/keyrings/githubcli-archive-keyring.gpg
-			[[ ! -e $source_file || $(<"$source_file") == "$source_line" ]] || backup_file "$source_file"
+			[[ ! -e $source_file || $(apt_source_text "$source_file") == "$source_line" ]] || backup_file "$source_file"
 			printf '%s\n' "$source_line" >"$source_file"
 		fi
 	else

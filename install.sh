@@ -55,15 +55,16 @@ step() {
 selected() { [[ " $components " == *" $1 "* ]]; }
 
 # The desktop items, in the order they run: apps before the dock pins them.
-desktop_keys=(upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look updaters debloat)
+desktop_keys=(upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look boot updaters debloat)
 desktop_labels=('System upgrade: apt upgrade and autoremove' 'Firefox .deb from the Mozilla repository'
 	'VS Code .deb from the Microsoft repository' 'Claude Desktop .deb from the Anthropic repository'
 	'LibreOffice .debs: Writer, Calc, Impress, scanner' 'GNOME Software: apps from apt and Flathub'
 	'BudsLink Flatpak: earbud battery and controls' 'GNOME upstream: session, dock, AppIndicator'
-	'GNOME extensions: Battery Meter, Vitals, settings' 'GNOME look: Adwaita, window buttons, dock pins' 'Updater cleanup: Software Updater, notices'
+	'GNOME extensions: Battery Meter, Vitals, settings' 'GNOME look: Adwaita, window buttons, dock pins'
+	"Boot screen: maker's logo, hidden GRUB menu" 'Updater cleanup: Software Updater, notices'
 	'Desktop cleanup: telemetry, crash reports, Help')
 desktop_titles=('System upgrade' Firefox 'VS Code' 'Claude Desktop' LibreOffice 'GNOME Software' BudsLink 'Upstream GNOME Shell'
-	'GNOME extensions' 'GNOME look' 'Updater cleanup' 'Desktop cleanup')
+	'GNOME extensions' 'GNOME look' 'Boot screen' 'Updater cleanup' 'Desktop cleanup')
 desktop_script=
 
 # Set environment to server or desktop. LINUX_TOOLBOX_ENVIRONMENT answers without asking. With no terminal,
@@ -253,8 +254,10 @@ choose_components() {
 		done < <(cat -- "$state_dir/desktop" 2>/dev/null || true)
 		for i in "${!desktop_keys[@]}"; do
 			name=${desktop_keys[i]}
-			# The two cleanups of what Ubuntu adds to a desktop are offered on Ubuntu alone.
+			# The two cleanups of what Ubuntu adds to a desktop are offered on Ubuntu alone, and the boot screen,
+			# which Ubuntu and Fedora have already, on Debian alone.
 			[[ $distro == ubuntu || ($name != updaters && $name != debloat) ]] || continue
+			[[ $distro == debian || $name != boot ]] || continue
 			keys+=("$name")
 			labels+=("${desktop_labels[i]}")
 			states+=("${desktop_state[$name]:-unknown}")

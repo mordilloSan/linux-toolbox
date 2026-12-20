@@ -18,6 +18,8 @@ trap 'printf " %s %s, line %s: %s\n" "$fail_tag" "${FUNCNAME[0]:-main}" "$LINENO
 # would make the installer suggest the desktop environment.
 unset SHELLCHECK_OPTS XDG_CURRENT_DESKTOP CLAUDE_CONFIG_DIR CODEX_HOME XDG_STATE_HOME MAKELEVEL MAKEFLAGS MFLAGS ZDOTDIR GOBIN GOPATH \
 	"${!LINUX_TOOLBOX_@}"
+# apt_update switches off an installation disc in apt's sources: never in this machine's own.
+export LINUX_TOOLBOX_APT_DIR="$test_dir/etc-apt"
 : >"$test_dir/.shellcheckrc"
 # Every script reads this in place of the machine's /etc/os-release, so the checks give the same result on any
 # distribution. The fake apt-get and dpkg of each test stand for its package manager.
@@ -37,7 +39,7 @@ case ${0##*/} in
 # The installer downloads no part of the toolbox, so its own run calls neither.
 curl | wget) echo "$*" >>"$MOCK_DOWNLOADS" ;;
 # A cleared environment, like real sudo. MOCK_LOG is the test's own, for the stubs that run as root.
-sudo) [[ ${1:-} == -v ]] || exec env -i PATH="$PATH" MOCK_LOG="$MOCK_LOG" "$@" ;;
+sudo) [[ ${1:-} == -v ]] || exec env -i PATH="$PATH" MOCK_LOG="$MOCK_LOG" LINUX_TOOLBOX_APT_DIR="$LINUX_TOOLBOX_APT_DIR" "$@" ;;
 go) [[ " $* " != *" ${MOCK_GO_FAIL:-none}@latest "* ]] || exit 1 ;;
 esac
 EOF
@@ -422,6 +424,8 @@ apt-get)
 	done
 	;;
 # Flathub is there once remote-add has run, and an app once install has.
+# The GTK check of the GNOME Software step: draws, fails, or nothing when it cannot tell.
+python3) echo "${MOCK_GTK_JXL:-}" ;;
 flatpak)
 	case $1 in
 	remotes) [[ ! -e $MOCK_STATE.flathub ]] || echo flathub ;;
@@ -433,14 +437,16 @@ flatpak)
 esac
 EOF
 	chmod +x "$root/bin/mock"
-	for command in sudo curl gpg dpkg dpkg-query apt-cache apt-get gnome-shell gsettings flatpak; do
+	for command in sudo curl gpg dpkg dpkg-query apt-cache apt-get gnome-shell gsettings flatpak python3; do
 		ln -s mock "$root/bin/$command"
 	done
 	# Run with the system's settings folder moved into the test folder; the fake sudo runs each command as it is.
 	sed -e "s#/etc/#$fs/etc/#g" -e "s#/proc/#$fs/proc/#g" -e "s#^system_apps=#&$fs#" \
+		-e "s#/var/lib/swcatalog/#$fs/var/lib/swcatalog/#g" -e "s#/usr/local/libexec/#$fs/usr/local/libexec/#g" \
 		desktop/install-desktop.sh >"$root/install-desktop.sh"
 	cp common/lib.sh "$root/"
-	run=(env -u LC_ALL -u LC_MESSAGES MOCK_LOG="$root/log" MOCK_STATE="$root/state" PATH="$root/bin:$PATH"
+	# No display: the GNOME Software step cannot check GTK, and converts the icons.
+	run=(env -u LC_ALL -u LC_MESSAGES -u WAYLAND_DISPLAY -u DISPLAY MOCK_LOG="$root/log" MOCK_STATE="$root/state" PATH="$root/bin:$PATH"
 		HOME="$root/home" MOCK_PACKS='firefox-l10n-pt-pt firefox-l10n-de')
 
 	# apt-get update succeeds without Mozilla's repository. The step stops before the Snap installer is installed.
@@ -553,14 +559,42 @@ EOF
 	grep -Fq 'GNOME Software 50.3 with Flatpak and Flathub' <<<"$output"
 	grep -q '^apt-get .* install -y gnome-software gnome-software-plugin-flatpak$' "$root/log"
 	grep -Fq "unattended-upgrades is back to the distribution's settings" <<<"$output"
-	[[ $(ls "$fs/etc/apt/apt.conf.d") == 50unattended-upgrades ]]
+	# The apt hook that converts the app catalogue's JPEG XL icons to PNG, and the script it runs.
+	grep -q '^apt-get .* install -y libjxl-tools$' "$root/log"
+	grep -Fq "App catalogue icons converted from JPEG XL to PNG" <<<"$output"
+	[[ -x $fs/usr/local/libexec/linux-toolbox/png-catalog-icons ]]
+	grep -Fq "$fs/usr/local/libexec/linux-toolbox/png-catalog-icons || true" \
+		"$fs/etc/apt/apt.conf.d/60linux-toolbox-png-catalog-icons"
+	rm "$fs/etc/apt/apt.conf.d/60linux-toolbox-png-catalog-icons"
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\t50.3, JPEG XL icons not converted' ]]
+	"${run[@]}" bash "$root/install-desktop.sh" software >/dev/null
+	[[ $(ls "$fs/etc/apt/apt.conf.d") == $'50unattended-upgrades\n60linux-toolbox-png-catalog-icons' ]]
 	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\t50.3' ]]
 	touch "$fs/etc/apt/apt.conf.d/51unattended-upgrades-vscode"
 	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\t50.3, earlier update settings left' ]]
 	# A second run removes it, and has nothing more to say about unattended-upgrades.
 	"${run[@]}" bash "$root/install-desktop.sh" software >/dev/null
 	output=$("${run[@]}" bash "$root/install-desktop.sh" software)
-	[[ $output != *unattended-upgrades* && $(ls "$fs/etc/apt/apt.conf.d") == 50unattended-upgrades ]]
+	[[ $output != *unattended-upgrades* &&
+		$(ls "$fs/etc/apt/apt.conf.d") == $'50unattended-upgrades\n60linux-toolbox-png-catalog-icons' ]]
+	# In a session where GTK still draws nothing for a JPEG XL icon, the conversion stays.
+	output=$("${run[@]}" WAYLAND_DISPLAY=wayland-0 MOCK_GTK_JXL=fails bash "$root/install-desktop.sh" software)
+	grep -Fq "App catalogue icons converted from JPEG XL to PNG" <<<"$output"
+	[[ -e $fs/usr/local/libexec/linux-toolbox/png-catalog-icons ]]
+	# Once GTK draws it, the status says so and the step removes the hook and its script; a second run is quiet.
+	[[ $("${run[@]}" WAYLAND_DISPLAY=wayland-0 MOCK_GTK_JXL=draws bash "$root/install-desktop.sh" --status software) == $'software\t50.3, icon conversion no longer needed' ]]
+	: >"$root/log"
+	output=$("${run[@]}" WAYLAND_DISPLAY=wayland-0 MOCK_GTK_JXL=draws bash "$root/install-desktop.sh" software)
+	grep -Fq "GTK draws JPEG XL icons: the icon conversion is removed" <<<"$output"
+	[[ $(ls "$fs/etc/apt/apt.conf.d") == 50unattended-upgrades && ! -e $fs/usr/local/libexec/linux-toolbox/png-catalog-icons ]]
+	if grep -q 'install -y libjxl-tools' "$root/log"; then
+		return 1
+	fi
+	[[ $("${run[@]}" WAYLAND_DISPLAY=wayland-0 MOCK_GTK_JXL=draws bash "$root/install-desktop.sh" --status software) == $'software\t50.3' ]]
+	output=$("${run[@]}" WAYLAND_DISPLAY=wayland-0 MOCK_GTK_JXL=draws bash "$root/install-desktop.sh" software)
+	[[ $output != *'icon conversion'* ]]
+	# Without the hook, while GTK still fails, the status asks for the step again.
+	[[ $("${run[@]}" WAYLAND_DISPLAY=wayland-0 MOCK_GTK_JXL=fails bash "$root/install-desktop.sh" --status software) == $'software\t50.3, JPEG XL icons not converted' ]]
 	# BudsLink from Flathub for every user. Alone, it adds Flathub itself; a second run installs nothing.
 	rm "$root/state.flathub"
 	: >"$root/log"
@@ -580,7 +614,7 @@ EOF
 }
 
 test_desktop_status() {
-	local root="$test_dir/desktop" output extension state
+	local root="$test_dir/desktop" output extension state run
 	mkdir -p "$root/bin" "$root/home"
 	# The packages in MOCK_INSTALLED are installed, each at version 1:1.2.3-4ubuntu1.
 	# Like dpkg-query -W, it takes several packages and prints a line for each it knows.
@@ -623,7 +657,7 @@ EOF
 		bash desktop/install-desktop.sh --status)
 	diff -u - <(printf '%s\t%s\n' upgrade '2 to upgrade' firefox 'not installed' vscode '1.2.3, no Claude extension' \
 		claude-desktop 'not installed' libreoffice '1.2.3, no impress' software '1.2.3, no Flatpak plugin' budslink 'not installed' gnome 'Ubuntu session' extensions '3 to install' look 'not applied' \
-		updaters '1 packages to remove' debloat '2 packages to remove') \
+		boot 'Debian only' updaters '1 packages to remove' debloat '2 packages to remove') \
 		<<<"$output"
 	# Upstream GNOME once the Ubuntu session is gone and both extensions are in place.
 	mkdir -p "$root/home/.local/share/gnome-shell/extensions/dhruva@narkagni" \
@@ -712,7 +746,43 @@ EOF
 	grep -Fq 'The updater cleanup is for Ubuntu; nothing to change on Debian GNU/Linux 13 (trixie)' <<<"$output"
 	grep -Fq 'The desktop cleanup is for Ubuntu; nothing to change on Debian GNU/Linux 13 (trixie)' <<<"$output"
 	[[ ! -s $root/sudo-log ]]
-	rm -f "$root/bin/sudo"
+	# The boot screen is Debian's: its state reads Plymouth's theme and the GRUB settings in place of /etc/default.
+	# shellcheck disable=SC2016 # the stub's own variable
+	printf '#!/usr/bin/env bash\necho "${MOCK_THEME:-ceratopsian}"\n' >"$root/bin/plymouth-set-default-theme"
+	chmod +x "$root/bin/plymouth-set-default-theme"
+	mkdir -p "$root/etc-default/grub.d"
+	run=(env LINUX_TOOLBOX_OS_RELEASE="$root/os-release" LINUX_TOOLBOX_DEFAULT_DIR="$root/etc-default"
+		PATH="$root/bin:$PATH" HOME="$root/home")
+	[[ $("${run[@]}" bash desktop/install-desktop.sh --status boot) == $'boot\tno logo, no GRUB' ]]
+	echo 'GRUB_TIMEOUT=5' >"$root/etc-default/grub"
+	[[ $("${run[@]}" bash desktop/install-desktop.sh --status boot) == $'boot\tno logo, menu shown' ]]
+	sed -n '/^grub_boot_settings=/,/^EOF$/p' desktop/install-desktop.sh | sed '1,2d;$d' \
+		>"$root/etc-default/grub.d/linux-toolbox-boot.cfg"
+	[[ $("${run[@]}" MOCK_THEME=bgrt bash desktop/install-desktop.sh --status boot) == $'boot\tlogo, menu hidden' ]]
+	# A settings file that differs from the step's counts as not done.
+	echo 'GRUB_TIMEOUT=0' >>"$root/etc-default/grub.d/linux-toolbox-boot.cfg"
+	[[ $("${run[@]}" MOCK_THEME=bgrt bash desktop/install-desktop.sh --status boot) == $'boot\tlogo, menu shown' ]]
+	# The step sets the theme, writes the GRUB settings and updates GRUB, as root.
+	rm "$root/etc-default/grub.d/linux-toolbox-boot.cfg"
+	output=$("${run[@]}" MOCK_INSTALLED='curl plymouth plymouth-themes' bash desktop/install-desktop.sh boot)
+	grep -Fq 'GRUB menu hidden: press Esc while the system starts to see it' <<<"$output"
+	diff -u - "$root/sudo-log" <<EOF
+plymouth-set-default-theme -R bgrt
+install -d -m 755 $root/etc-default/grub.d
+tee $root/etc-default/grub.d/linux-toolbox-boot.cfg
+update-grub
+EOF
+	# Without GRUB only the logo is set.
+	rm "$root/etc-default/grub"
+	: >"$root/sudo-log"
+	output=$("${run[@]}" MOCK_INSTALLED='curl plymouth plymouth-themes' MOCK_THEME=bgrt bash desktop/install-desktop.sh boot)
+	grep -Fq 'GRUB does not start this system: add splash to the kernel options for the logo to show' <<<"$output"
+	[[ ! -s $root/sudo-log ]]
+	# Ubuntu has its own boot screen: the step changes nothing there.
+	output=$(MOCK_INSTALLED='curl' PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh boot)
+	grep -Fq 'The boot screen is for Debian; Ubuntu 26.10 has its own' <<<"$output"
+	[[ ! -s $root/sudo-log ]]
+	rm -f "$root/bin/sudo" "$root/bin/plymouth-set-default-theme"
 	# Chinese input methods count as packages to remove, except on a Chinese system.
 	output=$(MOCK_INSTALLED='yelp ibus-table libpinyin15' LANG=en_US.UTF-8 PATH="$root/bin:$PATH" HOME="$root/home" \
 		env -u LC_ALL -u LC_MESSAGES bash desktop/install-desktop.sh --status debloat)
@@ -745,7 +815,7 @@ EOF
 	if output=$(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh firefx 2>&1); then
 		return 1
 	fi
-	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look updaters debloat)' <<<"$output"
+	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look boot updaters debloat)' <<<"$output"
 	pass 'desktop: step states, unknown step refused'
 }
 
@@ -1183,9 +1253,19 @@ test_dependency_output() (
 			return 100
 		}
 	}
+	# The installation disc left as a source is switched off first; other sources stay as they are.
+	mkdir -p "$test_dir/apt/sources.list.d"
+	printf '%s\n' 'deb cdrom:[Debian DVD]/ forky main' 'deb http://deb.debian.org/debian/ forky main' \
+		>"$test_dir/apt/sources.list"
+	printf '%s\n' 'deb-src [arch=amd64] cdrom:[Debian DVD]/ forky main' >"$test_dir/apt/sources.list.d/disc.list"
 	# shellcheck disable=SC2119 # as root: nothing goes in front of apt-get
-	apt_update
+	output=$(LINUX_TOOLBOX_APT_DIR="$test_dir/apt" apt_update 2>&1)
 	[[ $(wc -l <"$log.update") == 3 ]]
+	[[ $output == *'Switched off the installation disc'* ]]
+	diff -u <(printf '%s\n' '# deb cdrom:[Debian DVD]/ forky main' 'deb http://deb.debian.org/debian/ forky main') \
+		"$test_dir/apt/sources.list"
+	diff -u <(printf '%s\n' '# deb-src [arch=amd64] cdrom:[Debian DVD]/ forky main') \
+		"$test_dir/apt/sources.list.d/disc.list"
 
 	# Mint finds apt through ID_LIKE, and RHEL installs through dnf.
 	# shellcheck disable=SC2317,SC2329
@@ -1259,6 +1339,12 @@ test_dependency_output() (
 	rm "$list.bak"
 	(install_packages) >/dev/null
 	[[ ! -e $list.bak ]]
+	# The same source as PackageKit rewrites it (a slash after the URL, a space at the end, a blank line) is the
+	# toolbox's own too: nothing to confirm, no copy, and it is written back as the toolbox writes it.
+	printf '%s\n' "deb [arch=amd64 signed-by=$keyring] https://cli.github.com/packages/ stable main " '' >"$list"
+	output=$(LINUX_TOOLBOX_NONINTERACTIVE=1 install_packages)
+	[[ $output != *'Kept the existing GitHub CLI repository'* && ! -e $list.bak ]]
+	[[ $(<"$list") == "deb [arch=amd64 signed-by=$keyring] https://cli.github.com/packages stable main" ]]
 	# install.sh has the repository added alone first, with no packages. After its one update of apt's lists,
 	# the install leaves the repository as it is and does not update them again.
 	rm "$list" "$log.repo"

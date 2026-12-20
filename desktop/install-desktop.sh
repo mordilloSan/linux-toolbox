@@ -5,14 +5,15 @@
 #        install-desktop.sh --snap-profile
 #   upgrade         apt upgrade, then autoremove and autoclean
 #   firefox         Firefox .deb from Mozilla's apt repository with the language pack for your locale; copies
-#                   the Snap profile
+#                   the Snap profile and removes Debian's Firefox ESR
 #   vscode          VS Code .deb from Microsoft's apt repository, with the Claude Code extension
 #   claude-desktop  Claude Desktop from Anthropic's apt repository
 #   libreoffice     LibreOffice Writer, Calc and Impress .debs from the distribution, with the language pack for
 #                   your locale and, on GNOME, its GNOME integration and GNOME's Document Scanner; the dock gets
 #                   the Start Center with the toolbox's icon in place of Writer
 #   software        GNOME Software, the app store, with its plugins for apt packages and Flatpak, and Flathub;
-#                   it is the updater, as on Fedora, and unattended-upgrades keeps the distribution's settings
+#                   it is the updater, as on Fedora, and unattended-upgrades keeps the distribution's settings;
+#                   an apt hook converts the app catalogue's JPEG XL icons to PNG, which GTK can draw
 #   budslink        BudsLink, a Flatpak from Flathub for every user: battery levels and noise control for
 #                   Bluetooth earbuds; adds Flatpak and Flathub where they are missing
 #   gnome           Dhruva (the dock, with the fixes that wait in its pull requests) and AppIndicator from
@@ -26,6 +27,9 @@
 #   look           Adwaita in every app (following light/dark), minimize/maximize buttons, Super+D to show
 #                   the desktop, and Firefox, Claude and VS Code pinned to the dock; on Ubuntu also Yaru
 #                   icons, the orange accent and Ubuntu's wallpaper
+#   boot            Debian only. The maker's logo from the firmware while the system starts (Plymouth's bgrt
+#                   theme, as on Ubuntu and Fedora) in place of the kernel's messages, and the GRUB menu hidden
+#                   (Esc during its one second brings it up)
 #   updaters        Ubuntu only. Remove Ubuntu's Software Updater, its notices and its release-upgrade
 #                   window, where GNOME Software shows the updates
 #   debloat         Ubuntu only. Remove telemetry, crash reporters, server and VM packages, the Help app,
@@ -46,7 +50,7 @@ declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/li
 	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_user
 
-all_steps=(upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look updaters debloat)
+all_steps=(upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look boot updaters debloat)
 status=0
 mode=steps
 case ${1:-} in
@@ -73,6 +77,9 @@ detect_distro
 # ID in /etc/os-release, as for the Ubuntu cleanup). Elsewhere their state reads "Ubuntu only" and they change
 # nothing: Debian installs little of it, and what it shares by name (the Help app) is its own choice to keep.
 on_ubuntu() { [[ $distro == ubuntu ]]; }
+# The boot step sets up on Debian what Ubuntu and Fedora already have (ID=debian alone: a derivative such as
+# Ubuntu or Mint has its own boot screen).
+on_debian() { [[ $distro == debian ]]; }
 
 # What the steps remove. The status reads these lists too, so they come before any step.
 telemetry_packages=(
@@ -95,6 +102,28 @@ chinese_input=(
 # The command-line do-release-upgrade stays, in ubuntu-release-upgrader-core.
 ubuntu_updaters=(update-manager update-notifier ubuntu-release-upgrader-gtk)
 yaru_packages=(yaru-theme-gtk yaru-theme-sound)
+# The boot step's GRUB settings, in a file of their own that grub-mkconfig reads after /etc/default/grub.
+# LINUX_TOOLBOX_DEFAULT_DIR stands in for /etc/default, for the tests.
+default_dir=${LINUX_TOOLBOX_DEFAULT_DIR:-/etc/default}
+grub_boot_file=$default_dir/grub.d/linux-toolbox-boot.cfg
+# grub-mkconfig sources it with /bin/sh. One second of a hidden menu, not none: GRUB looks for Esc only while it
+# waits. splash starts Plymouth's logo, and loglevel=3 keeps the firmware's ACPI complaints off the screen, should
+# the logo fail; each is added once to the options already there.
+grub_boot_settings=$(
+	cat <<'EOF'
+# Written by linux-toolbox (install-desktop.sh): the maker's logo while the system starts, and no GRUB menu.
+# Press Esc while the system starts to see the menu. To undo it, delete this file and run sudo update-grub.
+GRUB_TIMEOUT=1
+GRUB_TIMEOUT_STYLE=hidden
+for linux_toolbox_option in quiet splash loglevel=3; do
+	case " $GRUB_CMDLINE_LINUX_DEFAULT " in
+	*" $linux_toolbox_option "*) ;;
+	*) GRUB_CMDLINE_LINUX_DEFAULT="${GRUB_CMDLINE_LINUX_DEFAULT:+$GRUB_CMDLINE_LINUX_DEFAULT }$linux_toolbox_option" ;;
+	esac
+done
+unset linux_toolbox_option
+EOF
+)
 gnome_extensions=(dhruva@narkagni appindicatorsupport@rgcjonas.gmail.com)
 # Where extensions installed for every user are; your own are under your home (extension_dir).
 system_extensions=/usr/share/gnome-shell/extensions
@@ -267,6 +296,69 @@ EOF
 # These are the files this script wrote before to change them: one more origin to install from each, and the
 # one that switched it off.
 apt_conf=/etc/apt/apt.conf.d
+
+# Debian's app catalogue ships its icons in JPEG XL, and GTK 4.24 draws nothing for a JPEG XL file given as an app
+# icon: GNOME Software shows most apps without one. After each apt update, this converts them to PNG under the
+# same names, which GTK draws by their content. The step first checks that GTK still draws nothing for one, and
+# removes both files once it draws it (Debian bug report sent on 2026-12-20).
+png_icons_script=/usr/local/libexec/linux-toolbox/png-catalog-icons
+png_icons_hook=$apt_conf/60linux-toolbox-png-catalog-icons
+png_icons_content=$(
+	cat <<'EOF'
+#!/bin/sh
+# Written by linux-toolbox (install-desktop.sh). apt runs it after each update, through
+# /etc/apt/apt.conf.d/60linux-toolbox-png-catalog-icons: it converts the app catalogue's JPEG XL icons to PNG,
+# under the same names, because GTK draws nothing for a JPEG XL app icon.
+command -v djxl >/dev/null || exit 0
+is_jxl() {
+	case $(head -c 2 "$1" | od -An -tx1 | tr -d ' \n') in
+	ff0a | 0000) return 0 ;;
+	esac
+	return 1
+}
+# An update replaces a whole folder, so its first icon tells whether the folder is converted.
+for dir in /var/lib/swcatalog/icons/*/*/; do
+	set -- "$dir"*.jxl
+	if [ ! -f "$1" ] || ! is_jxl "$1"; then
+		continue
+	fi
+	find "$dir" -maxdepth 1 -name '*.jxl' -type f -print0 |
+		xargs -0 -r -n 16 -P "$(nproc)" sh -c '
+			for file; do
+				if djxl --quiet "$file" "$file.png" >/dev/null 2>&1; then
+					mv -f "$file.png" "$file"
+				else
+					rm -f "$file.png"
+				fi
+			done' sh
+done
+EOF
+)
+png_icons_hook_content="// Written by linux-toolbox (install-desktop.sh): convert the app catalogue's JPEG XL icons to PNG.
+// It runs after 50appstream's refresh, which unpacks the icons.
+APT::Update::Post-Invoke-Success {
+	\"if [ -x $png_icons_script ]; then $png_icons_script || true; fi\";
+};"
+# The check: a JPEG XL icon of 16 by 16 pixels, drawn as GNOME Software draws an app icon from a file. Python
+# prints draws or fails; it prints nothing when it cannot tell (no display, or no GTK 4 for Python).
+png_icons_sample=/wpDwEoIABAAeABLGIsVANSIMSfGiXkAZ3C4A8BCSz2MOq9deqFb+AM=
+png_icons_check=$(
+	cat <<'EOF'
+import sys
+try:
+    import gi
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gio, Gtk
+except (ImportError, ValueError):
+    sys.exit()
+if not Gtk.init_check():
+    sys.exit()
+icon = Gtk.IconPaintable.new_for_file(Gio.File.new_for_path(sys.argv[1]), 16, 1)
+snapshot = Gtk.Snapshot()
+icon.snapshot(snapshot, 16, 16)
+print("draws" if snapshot.to_node() else "fails")
+EOF
+)
 old_unattended_files=(51unattended-upgrades-mozilla 51unattended-upgrades-vscode 51unattended-upgrades-claude-desktop
 	51unattended-upgrades-ubuntu-updates 99linux-toolbox-no-unattended-upgrades)
 
@@ -839,8 +931,19 @@ have_flathub() {
 	grep -qx flathub < <(flatpak remotes --system --columns=name 2>/dev/null)
 }
 
+# Print draws when GTK draws a JPEG XL file as an app icon, fails when it draws nothing, or nothing when it cannot
+# tell: outside a desktop session, or without GTK 4 for Python.
+gtk_jxl_icons() {
+	local sample
+	[[ -n ${WAYLAND_DISPLAY:-}${DISPLAY:-} ]] && command -v python3 >/dev/null || return 0
+	sample=$(mktemp --suffix=.jxl) || return 0
+	base64 -d <<<"$png_icons_sample" >"$sample"
+	timeout 20 python3 -I -c "$png_icons_check" "$sample" 2>/dev/null || true
+	rm -f -- "$sample"
+}
+
 state_software() {
-	local version
+	local version gtk
 	version=$(deb_version gnome-software)
 	if [[ $version == 'not installed' ]]; then
 		echo "$version"
@@ -851,7 +954,14 @@ state_software() {
 	elif old_unattended_left; then
 		echo "$version, earlier update settings left"
 	else
-		echo "$version"
+		gtk=$(gtk_jxl_icons)
+		if [[ $gtk == draws && -e $png_icons_hook ]]; then
+			echo "$version, icon conversion no longer needed"
+		elif [[ $gtk != draws && ! -e $png_icons_hook ]]; then
+			echo "$version, JPEG XL icons not converted"
+		else
+			echo "$version"
+		fi
 	fi
 }
 
@@ -930,6 +1040,29 @@ state_look() {
 # has never heard of.
 count_installed() {
 	dpkg-query -W -f='${Status}\n' "$@" 2>/dev/null | grep -cx 'install ok installed' || true
+}
+
+# Plymouth's theme, as plymouth-set-default-theme prints it; the command is in /usr/sbin, off a user's PATH.
+plymouth_theme() {
+	PATH=$PATH:/usr/sbin:/sbin plymouth-set-default-theme 2>/dev/null
+}
+
+# GRUB starts this system: its settings file is there. With systemd-boot or another loader it is not.
+uses_grub() { [[ -f $default_dir/grub ]]; }
+
+state_boot() {
+	local logo=logo menu='menu hidden'
+	on_debian || {
+		echo 'Debian only'
+		return
+	}
+	[[ $(plymouth_theme) == bgrt ]] || logo='no logo'
+	if ! uses_grub; then
+		menu='no GRUB'
+	elif [[ ! -f $grub_boot_file || $(<"$grub_boot_file") != "$grub_boot_settings" ]]; then
+		menu='menu shown'
+	fi
+	echo "$logo, $menu"
 }
 
 state_updaters() {
@@ -1052,6 +1185,13 @@ step_firefox() {
 		apt_get install -y --allow-downgrades firefox
 	fi
 	ok "Firefox $(deb_version firefox) from Mozilla"
+	# Debian installs Firefox ESR as its browser, and Mozilla's pin then moves it to Mozilla's ESR build: two
+	# Firefoxes in the menu. GNOME takes either one (gnome-core recommends firefox-esr | firefox).
+	if pkg_installed firefox-esr; then
+		info "Removing Firefox ESR, which the Mozilla Firefox replaces..."
+		apt_get purge -y firefox-esr
+		ok "Firefox ESR removed"
+	fi
 	pack=$(language_pack firefox-l10n)
 	[[ -z $pack ]] || apt_install "$pack"
 }
@@ -1085,7 +1225,13 @@ step_vscode() {
 		ok "Claude Code extension already installed"
 	else
 		info "Installing the Claude Code extension..."
-		code --install-extension "$claude_extension" >/dev/null
+		# The Marketplace download drops now and then (read ECONNRESET): try it three times.
+		local tries=0
+		until code --install-extension "$claude_extension" >/dev/null; do
+			((++tries < 3)) || fail "Unable to install the Claude Code extension. Check the connection, then run this again."
+			info "Trying the Claude Code extension again..."
+			sleep 5
+		done
 		ok "Claude Code extension installed"
 	fi
 }
@@ -1142,6 +1288,26 @@ add_flathub() {
 	ok "Flathub added"
 }
 
+# See png_icons_content. Converts the icons there already, so they show without waiting for an apt update. Once
+# GTK draws JPEG XL icons, removes the hook and its script; the icons it converted stay PNG until the next
+# catalogue update unpacks them again.
+png_catalog_icons() {
+	local changed=0
+	if [[ $(gtk_jxl_icons) == draws ]]; then
+		if [[ -e $png_icons_hook || -e $png_icons_script ]]; then
+			sudo rm -f -- "$png_icons_hook" "$png_icons_script"
+			ok "GTK draws JPEG XL icons: the icon conversion is removed"
+		fi
+		return 0
+	fi
+	apt_install libjxl-tools
+	write_root_file "$png_icons_script" "$png_icons_content"
+	sudo chmod 755 "$png_icons_script"
+	write_root_file "$png_icons_hook" "$png_icons_hook_content"
+	sudo "$png_icons_script"
+	ok "App catalogue icons converted from JPEG XL to PNG"
+}
+
 # GNOME Software from the distribution: on Ubuntu it takes the place of the App Center, a Snap that the Ubuntu
 # cleanup removes. Its Recommends bring the plugin that lists and updates apt packages; the Flatpak plugin adds
 # Flatpak apps, from Flathub, set up for every user. unattended-upgrades goes back to the distribution's settings.
@@ -1155,6 +1321,7 @@ step_software() {
 		done
 		ok "unattended-upgrades is back to the distribution's settings"
 	fi
+	png_catalog_icons
 	ok "GNOME Software $(deb_version gnome-software) with Flatpak and Flathub"
 }
 
@@ -1353,6 +1520,31 @@ EOF
 	pin_to_dock firefox.desktop
 	pin_to_dock com.anthropic.Claude.desktop
 	pin_to_dock com.microsoft.VSCode.desktop code.desktop
+}
+
+# The maker's logo and a hidden GRUB menu, as Ubuntu and Fedora start. -R rebuilds the initramfs, which carries
+# the theme. A system that GRUB does not start keeps its own kernel options: splash goes there by hand.
+step_boot() {
+	local changed=0
+	on_debian || {
+		notice "The boot screen is for Debian; $distro_name has its own"
+		return 0
+	}
+	apt_install plymouth plymouth-themes
+	if [[ $(plymouth_theme) != bgrt ]]; then
+		info "Setting the maker's logo as the boot screen and rebuilding the initramfs..."
+		sudo plymouth-set-default-theme -R bgrt
+		ok "Boot screen set to the maker's logo"
+	fi
+	if ! uses_grub; then
+		notice "GRUB does not start this system: add splash to the kernel options for the logo to show"
+		return 0
+	fi
+	write_root_file "$grub_boot_file" "$grub_boot_settings"
+	if ((changed)); then
+		sudo update-grub
+	fi
+	ok "GRUB menu hidden: press Esc while the system starts to see it"
 }
 
 # Ubuntu's own updaters give way to GNOME Software. Without it they are the only window that shows updates, so
