@@ -22,6 +22,12 @@ The installer takes no options. These environment variables answer its questions
   LINUX_TOOLBOX_NONINTERACTIVE=1            no menu and no questions: the suggested components,
                                             and anything you set up yourself is kept
   LINUX_TOOLBOX_ENVIRONMENT=server|desktop  the environment, without being asked
+  LINUX_TOOLBOX_SCOPE=full|partial          the scope, without being asked; full with no menu takes every
+                                            item, the ones that remove parts of the system too
+  LINUX_TOOLBOX_PART=system|user            one part of the setup, with no menu and no questions: system
+                                            (packages and system files) as root, as an OS installer's last
+                                            step, then user (your settings and home folder) as you, without
+                                            sudo, as at the first login. Git setup waits for a later run
   LINUX_TOOLBOX_SKIP_AGENT_GUIDANCE=1       leave the AI agents' guidance, permission rules and hooks alone
 EOF
 }
@@ -63,6 +69,21 @@ desktop_labels=('System upgrade: apt upgrade and autoremove' 'Firefox .deb from 
 	'GNOME extensions: Battery Meter, Vitals, settings' 'GNOME look: Adwaita, window buttons, dock pins'
 	"Boot screen: maker's logo, hidden GRUB menu" 'Updater cleanup: Software Updater, notices'
 	'Desktop cleanup: telemetry, crash reports, Help')
+# The desktop steps with a user half (settings, launchers, extensions, Flatpak remotes, files in your home folder).
+# Every step has a system half.
+desktop_user_steps=(firefox vscode libreoffice gnome extensions look debloat)
+
+# Succeeds when the component has something to do in this run's part (LINUX_TOOLBOX_PART). The AI agents and
+# Git setup wait for a run of every part.
+in_part() {
+	case $part:$1 in
+	all:*) return 0 ;;
+	*:claude | *:codex | *:git | system:node | system:release | system:aisetup) return 1 ;;
+	user:cleanup | user:packages | user:shell) return 1 ;;
+	user:*) [[ " ${desktop_keys[*]} " != *" $1 "* || " ${desktop_user_steps[*]} " == *" $1 "* ]] ;;
+	*) return 0 ;;
+	esac
+}
 desktop_titles=('System upgrade' Firefox 'VS Code' 'Claude Desktop' LibreOffice 'GNOME Software' BudsLink 'Upstream GNOME Shell'
 	'GNOME extensions' 'GNOME look' 'Boot screen' 'Updater cleanup' 'Desktop cleanup')
 desktop_script=
@@ -104,11 +125,17 @@ choose_scope() {
 		menu_cursor=1
 	fi
 	scope=suggested
-	if open_terminal; then
-		menu one "${environment^} install" 'Up/Down or 1/2 choose, Enter confirms'
-		exec 3>&-
-		scope=${names[menu_cursor]}
-	fi
+	case ${LINUX_TOOLBOX_SCOPE:-} in
+	full | partial) scope=$LINUX_TOOLBOX_SCOPE ;;
+	'')
+		if open_terminal; then
+			menu one "${environment^} install" 'Up/Down or 1/2 choose, Enter confirms'
+			exec 3>&-
+			scope=${names[menu_cursor]}
+		fi
+		;;
+	*) fail "LINUX_TOOLBOX_SCOPE is '$LINUX_TOOLBOX_SCOPE'; use full or partial." ;;
+	esac
 }
 
 # Succeeds when the agent is installed. Claude Code also comes inside the VS Code extension and Claude Desktop,
@@ -269,6 +296,17 @@ choose_components() {
 		if command -v snap >/dev/null; then states+=('Snap present'); else states+=('Snap not present'); fi
 	fi
 	rm -rf -- "$state_dir"
+	# One part lists only its own items.
+	if [[ $part != all ]]; then
+		local part_keys=() part_labels=() part_states=()
+		for i in "${!keys[@]}"; do
+			in_part "${keys[i]}" || continue
+			part_keys+=("${keys[i]}")
+			part_labels+=("${labels[i]}")
+			part_states+=("${states[i]}")
+		done
+		keys=("${part_keys[@]}") labels=("${part_labels[@]}") states=("${part_states[@]}")
+	fi
 	# One row an item, for the menu and for the printed list. Items that remove parts of the system start
 	# unchecked, except in a full desktop install, which is every item.
 	local menu_rows=() menu_picked=() menu_cursor=0 removals=0
@@ -357,8 +395,15 @@ main() {
 	ok "$(uname -m) is supported"
 	require_distro
 	ok "$distro_name ($pkg_manager) is supported"
-	command -v sudo >/dev/null || fail "sudo is required."
-	sudo -v || fail "Unable to authenticate with sudo."
+	# One part runs with nobody to ask. The user part uses no sudo, and the system part as root needs none.
+	if [[ $part != all ]]; then
+		export LINUX_TOOLBOX_NONINTERACTIVE=1
+		ok "Part of the setup: $part"
+	fi
+	if [[ $part != user ]] && ((EUID != 0)); then
+		command -v sudo >/dev/null || fail "sudo is required."
+		sudo -v || fail "Unable to authenticate with sudo."
+	fi
 
 	# Detect tools from earlier runs that are not on the default PATH yet.
 	export PATH="${NVM_DIR:-$HOME/.nvm}/versions/node/current/bin:$HOME/.local/bin:$PATH"
@@ -407,7 +452,7 @@ main() {
 
 	# Then every apt repository and its key, and one update of apt's lists for all the steps below, which the
 	# system upgrade starts with. LINUX_TOOLBOX_APT_FRESH=1 tells each step that the lists have its repository.
-	if [[ $pkg_manager == apt ]]; then
+	if [[ $pkg_manager == apt ]] && system_part; then
 		desktop_sources=()
 		for component in firefox vscode claude-desktop; do
 			! selected "$component" || desktop_sources+=("$component")
@@ -450,11 +495,14 @@ main() {
 
 	if selected go; then
 		run_step "Go"
-		load_script common/install-go.sh | "${as_root[@]}"
+		! system_part || load_script common/install-go.sh | "${as_root[@]}"
 		go_path=$(command -v go || true)
 		# The root step cannot see a Go on the user's PATH.
 		[[ -z $go_path || $(readlink -f "$go_path") == /usr/local/go/* ]] ||
 			notice "go on your PATH is $go_path, not /usr/local/bin/go."
+		commands+=(go)
+	fi
+	if selected go && user_part; then
 		# Built as the user into Go's tools folder (~/go/bin unless GOBIN or GOPATH says otherwise), where VS Code's Go extension looks for and updates
 		# them too. gopls also serves Claude Code's gopls-lsp plugin; dlv, impl and goplay are the extension's own.
 		go_tools=(
@@ -475,7 +523,6 @@ main() {
 				notice "Could not install ${module##*/}; run: go install $module@latest"
 			fi
 		done
-		commands+=(go)
 	fi
 
 	if selected node; then
@@ -498,10 +545,17 @@ main() {
 		commands+=(starship)
 	fi
 
+	release_ran=0
 	if selected release; then
 		run_step "GitHub release flow"
-		load_script common/install-release-flow.sh | bash
-		ok "GitHub release flow installed"
+		# gh installs extensions with your GitHub sign-in, which a first login does not have yet.
+		if [[ $part == user ]] && ! gh auth status >/dev/null 2>&1; then
+			notice "Not signed in to GitHub yet: run install.sh again with Git setup and the release flow ticked."
+		else
+			load_script common/install-release-flow.sh | bash
+			ok "GitHub release flow installed"
+			release_ran=1
+		fi
 	fi
 
 	# Before the AI steps: the VS Code item installs the Claude extension, which the AI setup then applies to.
@@ -542,7 +596,7 @@ main() {
 	fi
 
 	# A gh Snap pointed Git's GitHub sign-in into /snap, which the cleanup removed at the start.
-	if selected cleanup && command -v gh >/dev/null &&
+	if [[ $part == all ]] && selected cleanup && command -v gh >/dev/null &&
 		[[ $(git config --global --get-regexp '^credential\..*helper$' 2>/dev/null) == *'!/snap/'* ]]; then
 		gh auth setup-git --hostname github.com </dev/null ||
 			notice "Run gh auth setup-git to repair Git's GitHub sign-in."
@@ -554,17 +608,20 @@ main() {
 	for command in "${commands[@]}"; do
 		command -v "$command" >/dev/null || fail "$command was not found after installation."
 	done
-	if selected release; then
+	if ((release_ran)); then
 		gh release-flow --help >/dev/null || fail "gh-release-flow was not found after installation."
 	fi
 	ok "All installed commands are available"
 
-	# Every run: one file gives bash the folders of the tools above, nvm on first use, history and the prompt.
-	step "Shell setup"
-	shell_env_script=$(load_script common/install-shell-env.sh)
-	# The text the shell setup writes, not a script: no lib.sh in front of it.
-	shell_env=$(toolbox_file common/shell-env.sh) || fail "Unable to read common/shell-env.sh."
-	bash -c "$shell_env_script" -- "$shell_env" </dev/null || fail "Unable to set up the shell environment."
+	# Every run with your part: one file gives bash the folders of the tools above, nvm on first use, history and
+	# the prompt.
+	if user_part; then
+		step "Shell setup"
+		shell_env_script=$(load_script common/install-shell-env.sh)
+		# The text the shell setup writes, not a script: no lib.sh in front of it.
+		shell_env=$(toolbox_file common/shell-env.sh) || fail "Unable to read common/shell-env.sh."
+		bash -c "$shell_env_script" -- "$shell_env" </dev/null || fail "Unable to set up the shell environment."
+	fi
 
 	if selected git; then
 		git_setup=$(load_script common/setup-git.sh)

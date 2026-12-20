@@ -93,6 +93,21 @@ EOF
 	# Every step got the prompt mode, the root ones too: the fake sudo clears the environment like real sudo.
 	diff -u "$root/expected" "$root/piped"
 
+	# The system part runs the system halves alone: no Node, release flow, AI agents or setup, or shell setup.
+	output=$("${run[@]}" MOCK_LOG="$root/system" LINUX_TOOLBOX_PART=system bash <"$root/install.sh" 2>&1)
+	grep -Fq 'Part of the setup: system' <<<"$output"
+	[[ $output != *' gopls installed'* ]]
+	diff -u <(printf 'common/%s 1\n' install-ai-tools.sh install-dependencies.sh install-dependencies.sh install-go.sh \
+		install-shell-tools.sh install-prompt.sh) "$root/system"
+	# The user part runs the rest, with no sudo: the Go tools without Go itself, the prompt's settings, and the
+	# release flow while gh is signed in.
+	output=$("${run[@]}" MOCK_LOG="$root/user" LINUX_TOOLBOX_PART=user bash <"$root/install.sh" 2>&1)
+	grep -Fq 'Part of the setup: user' <<<"$output"
+	grep -Fq ' gopls installed' <<<"$output"
+	diff -u <(printf 'common/%s 1\n' install-ai-tools.sh install-node.sh install-prompt.sh install-release-flow.sh \
+		install-ai-tools.sh install-shell-env.sh) "$root/user"
+	[[ $output != *'sudo'* ]]
+
 	# On a terminal, Enter takes the suggested environment (server, with no graphical session) and then a full
 	# install: the items as listed, with no list to tick. With no Git identity the Git item starts checked and
 	# runs both Git steps.
@@ -437,7 +452,7 @@ flatpak)
 esac
 EOF
 	chmod +x "$root/bin/mock"
-	for command in sudo curl gpg dpkg dpkg-query apt-cache apt-get gnome-shell gsettings flatpak python3; do
+	for command in sudo curl gpg dpkg dpkg-query apt-cache apt-get gnome-shell gsettings flatpak python3 code systemctl; do
 		ln -s mock "$root/bin/$command"
 	done
 	# Run with the system's settings folder moved into the test folder; the fake sudo runs each command as it is.
@@ -550,6 +565,25 @@ EOF
 	grep -Fqx "gsettings set org.gnome.shell favorite-apps ['firefox.desktop']" "$root/log"
 	grep -Fqx "gsettings set org.gnome.shell favorite-apps ['firefox.desktop', 'libreoffice-writer.desktop', 'libreoffice-startcenter.desktop']" "$root/log"
 	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status libreoffice) == $'libreoffice\t26.8.2.2' ]]
+	# Its system part leaves your launchers and dock alone; its user part installs nothing, and adds no
+	# repository or package pin either, with VS Code and the GNOME look beside it.
+	rm "$root/home/.local/share/applications/libreoffice-startcenter.desktop"
+	: >"$root/log"
+	"${run[@]}" LINUX_TOOLBOX_PART=system bash "$root/install-desktop.sh" libreoffice >/dev/null
+	[[ ! -e $root/home/.local/share/applications/libreoffice-startcenter.desktop ]]
+	if grep -q '^gsettings ' "$root/log"; then
+		return 1
+	fi
+	: >"$root/log"
+	# It may read what is installed, as the look step does for Yaru's icons, but runs nothing as root.
+	output=$("${run[@]}" LINUX_TOOLBOX_PART=user bash "$root/install-desktop.sh" vscode libreoffice look)
+	[[ $output != *'LibreOffice 26.8.2.2'* && -e $root/home/.local/share/applications/libreoffice-startcenter.desktop ]]
+	grep -Fq 'Claude Code extension installed' <<<"$output"
+	grep -Fq 'Super+D shows the desktop' <<<"$output"
+	if grep -Eq '^(apt-get|sudo) ' "$root/log"; then
+		return 1
+	fi
+	grep -q '^gsettings set org.gnome.shell favorite-apps ' "$root/log"
 	# GNOME Software with the Flatpak plugin and Flathub. unattended-upgrades goes back to the distribution's
 	# settings: the files this script wrote before are removed, and the distribution's own stay.
 	mkdir -p "$fs/etc/apt/apt.conf.d"

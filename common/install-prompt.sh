@@ -17,8 +17,9 @@ mkdir -p "$HOME/.cache" "$config_dir"
 tmp_dir=$(mktemp -d "$HOME/.cache/linux-toolbox.XXXXXX")
 trap 'rm -rf "$tmp_dir"' EXIT
 
-# Starship from its latest release, checked against the checksum published beside it.
-if wanted starship; then
+# Starship from its latest release, checked against the checksum published beside it: the system part. Its
+# settings, in your home folder, are the user part.
+if system_part && wanted starship; then
 	info "Installing or updating Starship..."
 	url=https://github.com/starship/starship/releases/latest/download/starship-$machine_arch-unknown-linux-musl.tar.gz
 	checksum=$(fetch_url "$url.sha256")
@@ -31,6 +32,7 @@ if wanted starship; then
 	ok "Starship installed"
 fi
 
+user_part || exit 0
 toml=$config_dir/starship.toml
 fresh=
 [[ -e $toml ]] || fresh=1

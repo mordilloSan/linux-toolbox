@@ -216,6 +216,21 @@ Choose the environment without being asked. Without a terminal, or with `LINUX_T
 LINUX_TOOLBOX_ENVIRONMENT=desktop bash install.sh
 ```
 
+Choose the scope without being asked. `full` with no menu takes every item, the ones that remove parts of the system too, as a full install does when you choose it:
+
+```bash
+LINUX_TOOLBOX_NONINTERACTIVE=1 LINUX_TOOLBOX_ENVIRONMENT=desktop LINUX_TOOLBOX_SCOPE=full bash install.sh
+```
+
+Run one part of the setup, with no menu and no questions. The **system** part installs the packages and writes the system files: it runs as root, needs no desktop session, and is what an OS installer can run as its last step. The **user** part sets up your settings, launchers, GNOME extensions and the tools in your home folder: it runs as you, never uses sudo, and is what your first login can run. Together they do what one run of the installer does, except Git identity and GitHub sign-in, which ask questions and wait for a run by hand; the release flow, which installs with your GitHub sign-in, waits for it too:
+
+```bash
+sudo LINUX_TOOLBOX_PART=system LINUX_TOOLBOX_ENVIRONMENT=desktop LINUX_TOOLBOX_SCOPE=full bash install.sh
+LINUX_TOOLBOX_PART=user LINUX_TOOLBOX_ENVIRONMENT=desktop LINUX_TOOLBOX_SCOPE=full bash install.sh
+```
+
+The AI agents (Claude Code and Codex CLI, on a server) install in a run of every part only.
+
 Install the AI tools for a single agent directly (Node.js and jq must already be installed, for example by components 3 and 4):
 
 ```bash

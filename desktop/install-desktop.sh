@@ -1177,7 +1177,8 @@ Pin-Priority: 1000"
 # The same as Mozilla's script on linux.firefox.com, plus background updates and a copy of the Snap profile.
 step_firefox() {
 	local changed=0 pack
-	copy_snap_profile
+	! user_part || copy_snap_profile
+	system_part || return 0
 	sources_firefox
 	if ((changed)) || ! pkg_installed firefox || ! from_mozilla "$(dpkg-query -W -f='${Version}' firefox)"; then
 		refresh_lists
@@ -1217,12 +1218,15 @@ Signed-By: $key"
 
 step_vscode() {
 	local changed=0
-	sources_vscode
-	if ((changed)) || ! pkg_installed code; then
-		refresh_lists
+	if system_part; then
+		sources_vscode
+		if ((changed)) || ! pkg_installed code; then
+			refresh_lists
+		fi
+		apt_install code
+		ok "VS Code $(deb_version code) from Microsoft"
 	fi
-	apt_install code
-	ok "VS Code $(deb_version code) from Microsoft"
+	user_part || return 0
 	# VS Code updates its extensions itself, so one already there is left as it is. The AI setup applies to the
 	# Claude Code inside it.
 	if [[ " $(code --list-extensions 2>/dev/null | tr '\n' ' ') " == *" $claude_extension "* ]]; then
@@ -1269,11 +1273,13 @@ step_libreoffice() {
 	! have_gnome || packages+=(libreoffice-gnome simple-scan)
 	pack=$(language_pack libreoffice-l10n)
 	[[ -z $pack ]] || packages+=("$pack")
-	apt_install "${packages[@]}"
-	ok "LibreOffice $(deb_version libreoffice-core): Writer, Calc and Impress"
-	! pkg_installed simple-scan || ok "Document Scanner $(deb_version simple-scan)"
+	if system_part; then
+		apt_install "${packages[@]}"
+		ok "LibreOffice $(deb_version libreoffice-core): Writer, Calc and Impress"
+		! pkg_installed simple-scan || ok "Document Scanner $(deb_version simple-scan)"
+	fi
 
-	have_gnome && [[ -f $system_apps/$startcenter.desktop ]] || return 0
+	user_part && have_gnome && [[ -f $system_apps/$startcenter.desktop ]] || return 0
 	mkdir -p "$user_icons/scalable/apps" "$user_apps"
 	printf '%s\n' "$startcenter_icon" >"$user_icons/scalable/apps/$startcenter-custom.svg"
 	# Only the launcher's own icon: its actions (Writer, Calc and the rest) name none.
@@ -1358,15 +1364,39 @@ step_gnome() {
 		notice "GNOME Shell not found; nothing to change"
 		return 0
 	}
-	# Without the GNOME session, removing the Ubuntu one would leave none to log in to.
-	apt_install gnome-session
-	command -v dconf >/dev/null || apt_install dconf-cli
-	if pkg_available gnome-shell-extension-manager; then
-		apt_install gnome-shell-extension-manager
-	else
-		notice "Extension Manager is not packaged here; extensions update from extensions.gnome.org instead"
+	if system_part; then
+		# Without the GNOME session, removing the Ubuntu one would leave none to log in to.
+		apt_install gnome-session
+		command -v dconf >/dev/null || apt_install dconf-cli
+		if pkg_available gnome-shell-extension-manager; then
+			apt_install gnome-shell-extension-manager
+		else
+			notice "Extension Manager is not packaged here; extensions update from extensions.gnome.org instead"
+		fi
 	fi
+	! user_part || gnome_user_setup
+	if system_part; then
+		# apt takes the ubuntu-desktop metapackages with them; purge_and_block keeps what those installed.
+		purge_and_block linux-toolbox-no-ubuntu-shell.pref gnome-shell-ubuntu-extensions ubuntu-session
+		# What the Ubuntu session leaves behind. Tiling Assistant handled Super+Up and Super+Down there, so
+		# nobody missed the two shortcuts the installer's setting clears.
+		if [[ -e $installer_override ]]; then
+			sudo rm -f "$installer_override"
+			sudo glib-compile-schemas "${installer_override%/*}"
+			ok "Super+Up maximizes a window again, and Super+Down restores it"
+		fi
+	fi
+	if user_part; then
+		restore_gnome_tiling
+		forget_missing_extensions
+		forget_extension_settings
+	fi
+	ok "Upstream GNOME Shell set up"
+	! user_part || notice "Log out and back in to use the GNOME session."
+}
 
+# The user half of step_gnome: the dock and AppIndicator, and the GNOME session as the one you log in to.
+gnome_user_setup() {
 	for extension in "${gnome_extensions[@]}"; do
 		install_extension "$extension"
 	done
@@ -1382,21 +1412,6 @@ step_gnome() {
 	fi
 	# Ubuntu's settings name its own session as the one gnome-session starts when it is told none.
 	gnome_set org.gnome.desktop.session session-name gnome
-
-	# apt takes the ubuntu-desktop metapackages with them; purge_and_block keeps what those installed.
-	purge_and_block linux-toolbox-no-ubuntu-shell.pref gnome-shell-ubuntu-extensions ubuntu-session
-	# What the Ubuntu session leaves behind. Tiling Assistant handled Super+Up and Super+Down there, so
-	# nobody missed the two shortcuts the installer's setting clears.
-	if [[ -e $installer_override ]]; then
-		sudo rm -f "$installer_override"
-		sudo glib-compile-schemas "${installer_override%/*}"
-		ok "Super+Up maximizes a window again, and Super+Down restores it"
-	fi
-	restore_gnome_tiling
-	forget_missing_extensions
-	forget_extension_settings
-	ok "Upstream GNOME Shell set up"
-	notice "Log out and back in to use the GNOME session."
 }
 
 # More extensions, and the settings of these and of the gnome step's: the dock's wait in dconf where that step
@@ -1407,7 +1422,10 @@ step_extensions() {
 		notice "GNOME Shell not found; nothing to change"
 		return 0
 	}
-	command -v dconf >/dev/null || apt_install dconf-cli
+	if system_part; then
+		command -v dconf >/dev/null || apt_install dconf-cli
+	fi
+	user_part || return 0
 	for extension in "${more_extensions[@]}"; do
 		install_extension "$extension"
 		[[ " ${off_extensions[*]} " == *" $extension "* ]] || enable+=("$extension")
@@ -1430,8 +1448,23 @@ step_look() {
 		notice "GNOME Shell not found; nothing to change"
 		return 0
 	}
-	# Ubuntu's wallpaper, for light and dark style and the lock screen.
-	! pkg_available ubuntu-wallpapers || apt_install ubuntu-wallpapers
+	if system_part; then
+		# Ubuntu's wallpaper, for light and dark style and the lock screen.
+		! pkg_available ubuntu-wallpapers || apt_install ubuntu-wallpapers
+		# On Ubuntu, Yaru icons and the orange accent stay; another distribution keeps its own icons and
+		# accent. Yaru's GTK theme and sounds go.
+		if on_ubuntu && pkg_available yaru-theme-icon; then
+			apt_install yaru-theme-icon
+			sudo apt-mark manual yaru-theme-icon >/dev/null
+		fi
+		# Yaru's shell theme styles the Ubuntu session: it goes only once that session is gone.
+		if pkg_installed ubuntu-session; then
+			purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}"
+		else
+			purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}" yaru-theme-gnome-shell
+		fi
+	fi
+	user_part || return 0
 	light=/usr/share/backgrounds/warty-final-ubuntu.png dark=/usr/share/backgrounds/ubuntu-wallpaper-d.png
 	if [[ -f $light && -f $dark ]]; then
 		gsettings set org.gnome.desktop.background picture-uri "file://$light"
@@ -1505,23 +1538,11 @@ EOF
 		notice "No user session bus; the theme service starts at your next login"
 	fi
 
-	# On Ubuntu, Yaru icons and the orange accent stay; another distribution keeps its own icons and accent.
-	# Yaru's GTK theme and sounds go.
-	if on_ubuntu && pkg_available yaru-theme-icon; then
-		apt_install yaru-theme-icon
-		sudo apt-mark manual yaru-theme-icon >/dev/null
-		gnome_set org.gnome.desktop.interface icon-theme Yaru-dark
-	fi
+	! on_ubuntu || ! pkg_installed yaru-theme-icon || gnome_set org.gnome.desktop.interface icon-theme Yaru-dark
 	# The Ubuntu logo that this step linked onto Dash to Dock's Show Apps button before; Dhruva draws its own.
 	[[ ! -d $user_icons ]] || find "$user_icons" -type l -name 'view-app-grid-user-symbolic.*' -delete
 	! on_ubuntu || gnome_set org.gnome.desktop.interface accent-color orange
 	gnome_set org.gnome.desktop.sound theme-name freedesktop
-	# Yaru's shell theme styles the Ubuntu session: it goes only once that session is gone.
-	if pkg_installed ubuntu-session; then
-		purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}"
-	else
-		purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}" yaru-theme-gnome-shell
-	fi
 	if on_ubuntu; then
 		ok "Adwaita following light/dark, Yaru icons, orange accent"
 	else
@@ -1581,6 +1602,9 @@ step_debloat() {
 		notice "The desktop cleanup is for Ubuntu; nothing to change on $distro_name"
 		return 0
 	}
+	# The Help app goes below; its launcher leaves your dock.
+	! user_part || unpin_from_dock org.gnome.Yelp.desktop
+	system_part || return 0
 	# On a virtual machine the SPICE agent shares the clipboard and resizes the screen.
 	if [[ $(systemd-detect-virt --vm 2>/dev/null || true) == none ]]; then
 		packages+=(spice-vdagent)
@@ -1599,7 +1623,6 @@ step_debloat() {
 	sudo rm -rf /var/lib/apport /var/crash
 
 	purge_and_block linux-toolbox-no-unused-apps.pref "${unused_apps[@]}"
-	unpin_from_dock org.gnome.Yelp.desktop
 
 	if chinese_input_used; then
 		notice "Chinese input is in use here; its packages stay"
@@ -1620,10 +1643,10 @@ if [[ $mode == snap-profile ]]; then
 	copy_snap_profile
 	exit 0
 fi
-# Every repository first, so that the first update of apt's lists reads them all.
+# Every repository first, so that the first update of apt's lists reads them all. The user part adds none.
 changed=0
 for step; do
-	! declare -F "sources_${step//-/_}" >/dev/null || "sources_${step//-/_}"
+	! system_part || ! declare -F "sources_${step//-/_}" >/dev/null || "sources_${step//-/_}"
 done
 [[ $mode != sources ]] || exit 0
 for step; do
