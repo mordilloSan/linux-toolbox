@@ -55,13 +55,14 @@ step() {
 selected() { [[ " $components " == *" $1 "* ]]; }
 
 # The desktop items, in the order they run: apps before the dock pins them.
-desktop_keys=(upgrade firefox vscode claude-desktop libreoffice software gnome extensions look updaters debloat)
+desktop_keys=(upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look updaters debloat)
 desktop_labels=('System upgrade: apt upgrade and autoremove' 'Firefox .deb from Mozilla, auto-updated'
 	'VS Code .deb from Microsoft, auto-updated' 'Claude Desktop .deb from Anthropic, auto-updated'
-	'LibreOffice .debs: Writer, Calc, Impress, scanner' 'GNOME Software: apps from apt and Flathub' 'GNOME upstream: session, dock, AppIndicator'
+	'LibreOffice .debs: Writer, Calc, Impress, scanner' 'GNOME Software: apps from apt and Flathub'
+	'BudsLink Flatpak: earbud battery and controls' 'GNOME upstream: session, dock, AppIndicator'
 	'GNOME extensions: Dock Genie, Vitals, settings' 'GNOME look: Adwaita, Yaru icons, dock pins' 'Updater cleanup: Software Updater, notices'
 	'Desktop cleanup: telemetry, crash reports, Help')
-desktop_titles=('System upgrade' Firefox 'VS Code' 'Claude Desktop' LibreOffice 'GNOME Software' 'Upstream GNOME Shell'
+desktop_titles=('System upgrade' Firefox 'VS Code' 'Claude Desktop' LibreOffice 'GNOME Software' BudsLink 'Upstream GNOME Shell'
 	'GNOME extensions' 'GNOME look' 'Updater cleanup' 'Desktop cleanup')
 desktop_script=
 

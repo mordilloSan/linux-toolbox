@@ -153,23 +153,24 @@ EOF
 	grep -Eq '\[x\] 10\) Firefox' <<<"$output"
 	# The items that remove parts of the system start unchecked.
 	grep -Eq '\[x\] 13\) LibreOffice' <<<"$output"
-	grep -Eq '\[ \] 15\) GNOME upstream' <<<"$output"
-	grep -Eq '\[x\] 16\) GNOME extensions' <<<"$output"
-	grep -Eq '\[ \] 18\) Updater cleanup' <<<"$output"
-	grep -Eq '\[ \] 19\) Desktop cleanup' <<<"$output"
+	grep -Eq '\[x\] 15\) BudsLink' <<<"$output"
+	grep -Eq '\[ \] 16\) GNOME upstream' <<<"$output"
+	grep -Eq '\[x\] 17\) GNOME extensions' <<<"$output"
+	grep -Eq '\[ \] 19\) Updater cleanup' <<<"$output"
+	grep -Eq '\[ \] 20\) Desktop cleanup' <<<"$output"
 	[[ $output != *'AI tools installed'* ]]
 	# The upgrade is the first step; the GNOME look runs after the apps it pins to the dock.
-	grep -Fq '1/15 System upgrade' <<<"$output"
+	grep -Fq '1/16 System upgrade' <<<"$output"
 	grep -Fq 'VS Code done' <<<"$output"
 	[[ $(grep -o 'Claude Desktop done\|GNOME look done' <<<"$output" | tr '\n' ' ') == 'Claude Desktop done GNOME look done ' ]]
 	[[ $output != *'Upstream GNOME Shell done'* ]]
 	# The menu asks the AI script and the desktop script for their states at once, so those two come in either
 	# order. Then the repositories of the system packages and of the desktop apps, the upgrade, the server steps,
-	# the seven other desktop steps, and the AI setup alone.
+	# the eight other desktop steps, and the AI setup alone.
 	diff -u <(printf '%s 1\n' common/install-ai-tools.sh desktop/install-desktop.sh) <(head -n 2 "$root/desktop" | sort)
 	diff -u <(printf '%s 1\n' common/install-dependencies.sh desktop/install-desktop.sh desktop/install-desktop.sh &&
 		sed -n 4,9p "$root/expected" &&
-		printf 'desktop/install-desktop.sh 1\n%.0s' {1..7} &&
+		printf 'desktop/install-desktop.sh 1\n%.0s' {1..8} &&
 		printf 'common/%s 1\n' install-ai-tools.sh install-shell-env.sh) <(tail -n +3 "$root/desktop")
 
 	# On a terminal the desktop question starts on Partial. A full desktop install (1, then Enter) is every item:
@@ -178,10 +179,10 @@ EOF
 		timeout 20 script -qfec "bash <'$root/install.sh'" /dev/null)
 	grep -Fq 'Desktop install' <<<"$output"
 	[[ $output != *'Space or number toggles'* ]]
-	grep -Eq '\[x\] 15\) GNOME upstream' <<<"$output"
-	grep -Eq '\[x\] 18\) Updater cleanup' <<<"$output"
-	grep -Eq '\[x\] 19\) Desktop cleanup' <<<"$output"
-	grep -Eq '\[x\] 20\) Ubuntu cleanup' <<<"$output"
+	grep -Eq '\[x\] 16\) GNOME upstream' <<<"$output"
+	grep -Eq '\[x\] 19\) Updater cleanup' <<<"$output"
+	grep -Eq '\[x\] 20\) Desktop cleanup' <<<"$output"
+	grep -Eq '\[x\] 21\) Ubuntu cleanup' <<<"$output"
 	grep -Fq 'Upstream GNOME Shell done' <<<"$output"
 	grep -Fq 'Desktop cleanup done' <<<"$output"
 	grep -Fq 'Ubuntu cleanup complete' <<<"$output"
@@ -407,11 +408,13 @@ apt-get)
 		esac >>"$MOCK_STATE"
 	done
 	;;
-# Flathub is there once remote-add has run.
+# Flathub is there once remote-add has run, and an app once install has.
 flatpak)
 	case $1 in
 	remotes) [[ ! -e $MOCK_STATE.flathub ]] || echo flathub ;;
 	remote-add) touch "$MOCK_STATE.flathub" ;;
+	install) printf '%s\t0.2.2\n' "$last" >>"$MOCK_STATE.flatpaks" ;;
+	list) [[ ! -e $MOCK_STATE.flatpaks ]] || cat "$MOCK_STATE.flatpaks" ;;
 	esac
 	;;
 esac
@@ -528,7 +531,22 @@ EOF
 	[[ $output != *'bug-fix updates'* && ! -e $fs/etc/apt/apt.conf.d/51unattended-upgrades-ubuntu-updates ]]
 	output=$("${run[@]}" LINUX_TOOLBOX_OS_RELEASE="$root/os-release" bash "$root/install-desktop.sh" --status software)
 	[[ $output == $'software\t50.3' ]]
-	pass 'Firefox: unreachable repository refused, language pack, sources alone, Snap profile, existing Mozilla source kept; LibreOffice; GNOME Software'
+	# BudsLink from Flathub for every user. Alone, it adds Flathub itself; a second run installs nothing.
+	rm "$root/state.flathub"
+	: >"$root/log"
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status budslink) == $'budslink\tnot installed' ]]
+	output=$("${run[@]}" bash "$root/install-desktop.sh" budslink)
+	grep -Fq 'BudsLink 0.2.2' <<<"$output"
+	grep -q '^flatpak remote-add --if-not-exists flathub ' "$root/log"
+	grep -Fqx 'flatpak install --system --noninteractive flathub io.github.maniacx.BudsLink' "$root/log"
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status budslink) == $'budslink\t0.2.2' ]]
+	: >"$root/log"
+	output=$("${run[@]}" bash "$root/install-desktop.sh" budslink)
+	grep -Fq 'BudsLink 0.2.2' <<<"$output"
+	if grep -Eq '^flatpak (remote-add|install) ' "$root/log"; then
+		return 1
+	fi
+	pass 'Firefox: unreachable repository refused, language pack, sources alone, Snap profile, existing Mozilla source kept; LibreOffice; GNOME Software; BudsLink'
 }
 
 test_desktop_status() {
@@ -554,6 +572,8 @@ EOF
 [[ $1 != -s ]] || printf 'Inst libfoo [1] (2 Ubuntu)\nInst libbar [1] (2 Ubuntu)\nConf libfoo\n'
 EOF
 	printf '#!/usr/bin/env bash\nexit 1\n' >"$root/bin/snap"
+	# No Flatpak apps, whatever this machine has.
+	printf '#!/usr/bin/env bash\n' >"$root/bin/flatpak"
 	printf '#!/usr/bin/env bash\n' >"$root/bin/dpkg"
 	printf '#!/usr/bin/env bash\necho "GNOME Shell 49.1"\n' >"$root/bin/gnome-shell"
 	printf '#!/usr/bin/env bash\necho %q\n' "'Yaru'" >"$root/bin/gsettings"
@@ -566,7 +586,7 @@ EOF
 	output=$(MOCK_INSTALLED='code libreoffice-core libreoffice-writer libreoffice-calc gnome-software ubuntu-session apport yelp update-manager' PATH="$root/bin:$PATH" HOME="$root/home" \
 		bash desktop/install-desktop.sh --status)
 	diff -u - <(printf '%s\t%s\n' upgrade '2 to upgrade' firefox 'not installed' vscode '1.2.3, no Claude extension' \
-		claude-desktop 'not installed' libreoffice '1.2.3, no impress' software '1.2.3, no Flatpak plugin' gnome 'Ubuntu session' extensions '4 to install' look 'not applied' \
+		claude-desktop 'not installed' libreoffice '1.2.3, no impress' software '1.2.3, no Flatpak plugin' budslink 'not installed' gnome 'Ubuntu session' extensions '4 to install' look 'not applied' \
 		updaters '1 packages to remove' debloat '2 packages to remove') \
 		<<<"$output"
 	# Upstream GNOME once the Ubuntu session is gone and both extensions are in place.
@@ -604,7 +624,7 @@ EOF
 	if output=$(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh firefx 2>&1); then
 		return 1
 	fi
-	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop libreoffice software gnome extensions look updaters debloat)' <<<"$output"
+	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look updaters debloat)' <<<"$output"
 	pass 'desktop: step states, unknown step refused'
 }
 

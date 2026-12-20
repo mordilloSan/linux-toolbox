@@ -13,6 +13,8 @@
 #                   the Start Center with the toolbox's icon in place of Writer
 #   software        GNOME Software, the app store, with its plugins for apt packages and Flatpak, and Flathub;
 #                   on Ubuntu, unattended-upgrades also installs Ubuntu's bug-fix updates (-updates)
+#   budslink        BudsLink, a Flatpak from Flathub for every user: battery levels and noise control for
+#                   Bluetooth earbuds; adds Flatpak and Flathub where they are missing
 #   gnome           Dash to Dock and AppIndicator from extensions.gnome.org, Extension Manager, and the GNOME
 #                   session in place of the Ubuntu session and Ubuntu's extensions
 #   extensions      Bluetooth Battery Meter, Media Controls and Vitals (left off) from extensions.gnome.org, and
@@ -39,7 +41,7 @@ declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/li
 	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_user
 
-all_steps=(upgrade firefox vscode claude-desktop libreoffice software gnome extensions look updaters debloat)
+all_steps=(upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look updaters debloat)
 status=0
 mode=steps
 case ${1:-} in
@@ -172,6 +174,7 @@ EOF
 snap_profile=$HOME/snap/firefox/common/.mozilla/firefox
 claude_extension=anthropic.claude-code
 libreoffice_apps=(writer calc impress)
+budslink=io.github.maniacx.BudsLink
 theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
 # Dash to Dock asks the icon theme for view-app-grid-<session mode>-symbolic on its Show Apps button, and shows
 # the plain grid when there is none: Yaru has the Ubuntu logo under the Ubuntu session's name only. The look step
@@ -612,6 +615,17 @@ state_software() {
 	fi
 }
 
+# The version of a Flatpak app, installed for the system or for this user, as its maker names it: "0.2.2".
+# awk reads every line: stopping at the first match would end flatpak early, which pipefail would count.
+flatpak_version() {
+	flatpak list --app --columns=application,version 2>/dev/null |
+		awk -F'\t' -v app="$1" '!found && $1 == app {print ($2 == "" ? "installed" : $2); found = 1} END {exit !found}'
+}
+
+state_budslink() {
+	flatpak_version "$budslink" || echo 'not installed'
+}
+
 state_gnome() {
 	local extension
 	have_gnome || {
@@ -846,17 +860,22 @@ step_libreoffice() {
 	pin_to_dock "$startcenter.desktop"
 }
 
+# Flatpak from the distribution, with Flathub as a system-wide remote: its apps are there for every user.
+add_flathub() {
+	command -v flatpak >/dev/null || apt_install flatpak
+	have_flathub && return 0
+	info "Adding Flathub..."
+	sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+	ok "Flathub added"
+}
+
 # GNOME Software from the distribution: on Ubuntu it takes the place of the App Center, a Snap that the Ubuntu
 # cleanup removes. Its Recommends bring the plugin that lists and updates apt packages; the Flatpak plugin adds
 # Flatpak apps, from Flathub, set up for every user.
 step_software() {
 	local changed=0
 	apt_install gnome-software gnome-software-plugin-flatpak
-	if ! have_flathub; then
-		info "Adding Flathub..."
-		sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-		ok "Flathub added"
-	fi
+	add_flathub
 	# GNOME Software installs apt updates only on "Restart & Update", so unattended-upgrades installs Ubuntu's
 	# bug-fix updates (-updates) in the background as well as its security fixes. Debian's default settings already
 	# take its point releases. unattended-upgrades fills in ${distro_codename} itself, so it follows a release
@@ -868,6 +887,18 @@ step_software() {
 		ok "Ubuntu's bug-fix updates install in the background"
 	fi
 	ok "GNOME Software $(deb_version gnome-software) with Flatpak and Flathub"
+}
+
+# BudsLink shows the battery of Bluetooth earbuds and their case, and sets their noise control. It is a Flatpak
+# from Flathub, by the maker of the Bluetooth Battery Meter extension, installed for every user; GNOME Software
+# updates it with the other Flatpak apps. A copy already installed, for the system or for this user, stays.
+step_budslink() {
+	add_flathub
+	if ! flatpak_version "$budslink" >/dev/null; then
+		info "Installing BudsLink from Flathub..."
+		sudo flatpak install --system --noninteractive flathub "$budslink"
+	fi
+	ok "BudsLink $(flatpak_version "$budslink")"
 }
 
 # Ubuntu's additions to GNOME Shell give way to GNOME's own: Dash to Dock and AppIndicator from
