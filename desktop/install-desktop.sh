@@ -11,11 +11,12 @@
 #   libreoffice     LibreOffice Writer, Calc and Impress .debs from the distribution, with the language pack for
 #                   your locale and, on GNOME, its GNOME integration and GNOME's Document Scanner; the dock gets
 #                   the Start Center with the toolbox's icon in place of Writer
-#   software        GNOME Software, the app store, with its plugins for apt packages and Flatpak, and Flathub;
+#   software        GNOME Software, the app store, with its plugins for apt packages and Flatpak, and the
+#                   Flathub and FlatPark remotes for every user;
 #                   it is the updater, as on Fedora, and unattended-upgrades keeps the distribution's settings;
 #                   an apt hook converts the app catalogue's JPEG XL icons to PNG, which GTK can draw
 #   budslink        BudsLink, a Flatpak from Flathub for every user: battery levels and noise control for
-#                   Bluetooth earbuds; adds Flatpak and Flathub where they are missing
+#                   Bluetooth earbuds; adds Flatpak, Flathub and FlatPark where they are missing
 #   gnome           Dhruva (the dock, with the fixes that wait in its pull requests) and AppIndicator from
 #                   extensions.gnome.org, Extension Manager, and the GNOME session in place of the Ubuntu
 #                   session and Ubuntu's extensions; then it switches back on what those left off
@@ -926,9 +927,10 @@ old_unattended_left() {
 	return 1
 }
 
-# Flathub is a system-wide Flatpak remote. Not a pipe: grep -q stops reading early, which pipefail would count.
-have_flathub() {
-	grep -qx flathub < <(flatpak remotes --system --columns=name 2>/dev/null)
+# Succeeds when the Flatpak remote named (flathub) is a system-wide one. Not a pipe: grep -q stops reading early,
+# which pipefail would count.
+have_remote() {
+	grep -qx "$1" < <(flatpak remotes --system --columns=name 2>/dev/null)
 }
 
 # Print draws when GTK draws a JPEG XL file as an app icon, fails when it draws nothing, or nothing when it cannot
@@ -949,8 +951,10 @@ state_software() {
 		echo "$version"
 	elif ! pkg_installed gnome-software-plugin-flatpak; then
 		echo "$version, no Flatpak plugin"
-	elif ! have_flathub; then
+	elif ! have_remote flathub; then
 		echo "$version, no Flathub"
+	elif ! have_remote flatpark; then
+		echo "$version, no FlatPark"
 	elif old_unattended_left; then
 		echo "$version, earlier update settings left"
 	else
@@ -1279,13 +1283,20 @@ step_libreoffice() {
 	pin_to_dock "$startcenter.desktop"
 }
 
-# Flatpak from the distribution, with Flathub as a system-wide remote: its apps are there for every user.
-add_flathub() {
+# Add a system-wide Flatpak remote, by its name, its title and the file that describes it, where it is missing.
+add_remote() {
+	have_remote "$1" && return 0
+	info "Adding $2..."
+	sudo flatpak remote-add --system --if-not-exists "$1" "$3"
+	ok "$2 added"
+}
+
+# Flatpak from the distribution, with Flathub and FlatPark as system-wide remotes: their apps are there for every
+# user, and GNOME Software lists them.
+add_flatpak_remotes() {
 	command -v flatpak >/dev/null || apt_install flatpak
-	have_flathub && return 0
-	info "Adding Flathub..."
-	sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-	ok "Flathub added"
+	add_remote flathub Flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+	add_remote flatpark FlatPark https://dl.flatpark.org/flatpark.flatpakrepo
 }
 
 # See png_icons_content. Converts the icons there already, so they show without waiting for an apt update. Once
@@ -1310,11 +1321,11 @@ png_catalog_icons() {
 
 # GNOME Software from the distribution: on Ubuntu it takes the place of the App Center, a Snap that the Ubuntu
 # cleanup removes. Its Recommends bring the plugin that lists and updates apt packages; the Flatpak plugin adds
-# Flatpak apps, from Flathub, set up for every user. unattended-upgrades goes back to the distribution's settings.
+# Flatpak apps, from Flathub and FlatPark, set up for every user. unattended-upgrades goes back to the distribution's settings.
 step_software() {
 	local file
 	apt_install gnome-software gnome-software-plugin-flatpak
-	add_flathub
+	add_flatpak_remotes
 	if old_unattended_left; then
 		for file in "${old_unattended_files[@]}"; do
 			sudo rm -f -- "$apt_conf/$file"
@@ -1322,14 +1333,14 @@ step_software() {
 		ok "unattended-upgrades is back to the distribution's settings"
 	fi
 	png_catalog_icons
-	ok "GNOME Software $(deb_version gnome-software) with Flatpak and Flathub"
+	ok "GNOME Software $(deb_version gnome-software) with Flatpak, Flathub and FlatPark"
 }
 
 # BudsLink shows the battery of Bluetooth earbuds and their case, and sets their noise control. It is a Flatpak
 # from Flathub, by the maker of the Bluetooth Battery Meter extension, installed for every user; GNOME Software
 # updates it with the other Flatpak apps. A copy already installed, for the system or for this user, stays.
 step_budslink() {
-	add_flathub
+	add_flatpak_remotes
 	if ! flatpak_version "$budslink" >/dev/null; then
 		info "Installing BudsLink from Flathub..."
 		sudo flatpak install --system --noninteractive flathub "$budslink"

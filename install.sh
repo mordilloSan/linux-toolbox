@@ -58,7 +58,7 @@ selected() { [[ " $components " == *" $1 "* ]]; }
 desktop_keys=(upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look boot updaters debloat)
 desktop_labels=('System upgrade: apt upgrade and autoremove' 'Firefox .deb from the Mozilla repository'
 	'VS Code .deb from the Microsoft repository' 'Claude Desktop .deb from the Anthropic repository'
-	'LibreOffice .debs: Writer, Calc, Impress, scanner' 'GNOME Software: apps from apt and Flathub'
+	'LibreOffice .debs: Writer, Calc, Impress, scanner' 'GNOME Software: apt, Flathub and FlatPark apps'
 	'BudsLink Flatpak: earbud battery and controls' 'GNOME upstream: session, dock, AppIndicator'
 	'GNOME extensions: Battery Meter, Vitals, settings' 'GNOME look: Adwaita, window buttons, dock pins'
 	"Boot screen: maker's logo, hidden GRUB menu" 'Updater cleanup: Software Updater, notices'

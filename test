@@ -423,13 +423,13 @@ apt-get)
 		esac >>"$MOCK_STATE"
 	done
 	;;
-# Flathub is there once remote-add has run, and an app once install has.
+# A remote is there once remote-add has run for it (its name comes before the file), and an app once install has.
 # The GTK check of the GNOME Software step: draws, fails, or nothing when it cannot tell.
 python3) echo "${MOCK_GTK_JXL:-}" ;;
 flatpak)
 	case $1 in
-	remotes) [[ ! -e $MOCK_STATE.flathub ]] || echo flathub ;;
-	remote-add) touch "$MOCK_STATE.flathub" ;;
+	remotes) for remote in flathub flatpark; do [[ ! -e $MOCK_STATE.$remote ]] || echo "$remote"; done ;;
+	remote-add) touch "$MOCK_STATE.${*: -2:1}" ;;
 	install) printf '%s\t0.2.2\n' "$last" >>"$MOCK_STATE.flatpaks" ;;
 	list) [[ ! -e $MOCK_STATE.flatpaks ]] || cat "$MOCK_STATE.flatpaks" ;;
 	esac
@@ -556,7 +556,9 @@ EOF
 	touch "$fs/etc/apt/apt.conf.d/"{51unattended-upgrades-mozilla,99linux-toolbox-no-unattended-upgrades,50unattended-upgrades}
 	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\tnot installed' ]]
 	output=$("${run[@]}" bash "$root/install-desktop.sh" software)
-	grep -Fq 'GNOME Software 50.3 with Flatpak and Flathub' <<<"$output"
+	grep -Fq 'GNOME Software 50.3 with Flatpak, Flathub and FlatPark' <<<"$output"
+	grep -Fqx 'flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo' "$root/log"
+	grep -Fqx 'flatpak remote-add --system --if-not-exists flatpark https://dl.flatpark.org/flatpark.flatpakrepo' "$root/log"
 	grep -q '^apt-get .* install -y gnome-software gnome-software-plugin-flatpak$' "$root/log"
 	grep -Fq "unattended-upgrades is back to the distribution's settings" <<<"$output"
 	# The apt hook that converts the app catalogue's JPEG XL icons to PNG, and the script it runs.
@@ -595,13 +597,17 @@ EOF
 	[[ $output != *'icon conversion'* ]]
 	# Without the hook, while GTK still fails, the status asks for the step again.
 	[[ $("${run[@]}" WAYLAND_DISPLAY=wayland-0 MOCK_GTK_JXL=fails bash "$root/install-desktop.sh" --status software) == $'software\t50.3, JPEG XL icons not converted' ]]
-	# BudsLink from Flathub for every user. Alone, it adds Flathub itself; a second run installs nothing.
+	# Without FlatPark the status asks for the step again.
+	rm "$root/state.flatpark"
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\t50.3, no FlatPark' ]]
+	# BudsLink from Flathub for every user. Alone, it adds Flathub and FlatPark itself; a second run installs nothing.
 	rm "$root/state.flathub"
 	: >"$root/log"
 	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status budslink) == $'budslink\tnot installed' ]]
 	output=$("${run[@]}" bash "$root/install-desktop.sh" budslink)
 	grep -Fq 'BudsLink 0.2.2' <<<"$output"
-	grep -q '^flatpak remote-add --if-not-exists flathub ' "$root/log"
+	grep -q '^flatpak remote-add --system --if-not-exists flathub ' "$root/log"
+	grep -q '^flatpak remote-add --system --if-not-exists flatpark ' "$root/log"
 	grep -Fqx 'flatpak install --system --noninteractive flathub io.github.maniacx.BudsLink' "$root/log"
 	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status budslink) == $'budslink\t0.2.2' ]]
 	: >"$root/log"
