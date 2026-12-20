@@ -71,7 +71,7 @@ desktop_labels=('System upgrade: apt upgrade and autoremove' 'Firefox .deb from 
 	'Desktop cleanup: telemetry, crash reports, Help')
 # The desktop steps with a user half (settings, launchers, extensions, Flatpak remotes, files in your home folder).
 # Every step has a system half.
-desktop_user_steps=(firefox vscode libreoffice gnome extensions look debloat)
+desktop_user_steps=(firefox vscode libreoffice software budslink gnome extensions look debloat)
 
 # Succeeds when the component has something to do in this run's part (LINUX_TOOLBOX_PART). The AI agents and
 # Git setup wait for a run of every part.

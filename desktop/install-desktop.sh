@@ -12,7 +12,7 @@
 #                   your locale and, on GNOME, its GNOME integration and GNOME's Document Scanner; the dock gets
 #                   the Start Center with the toolbox's icon in place of Writer
 #   software        GNOME Software, the app store, with its plugins for apt packages and Flatpak, and the
-#                   Flathub and FlatPark remotes for every user;
+#                   Flathub and FlatPark remotes for every user, and Flathub for your own account too;
 #                   it is the updater, as on Fedora, and unattended-upgrades keeps the distribution's settings;
 #                   an apt hook converts the app catalogue's JPEG XL icons to PNG, which GTK can draw
 #   budslink        BudsLink, a Flatpak from Flathub for every user: battery levels and noise control for
@@ -927,10 +927,10 @@ old_unattended_left() {
 	return 1
 }
 
-# Succeeds when the Flatpak remote named (flathub) is a system-wide one. Not a pipe: grep -q stops reading early,
-# which pipefail would count.
+# Succeeds when the Flatpak remote named (flathub) is a system-wide one, or with --user one of your account's. Not
+# a pipe: grep -q stops reading early, which pipefail would count.
 have_remote() {
-	grep -qx "$1" < <(flatpak remotes --system --columns=name 2>/dev/null)
+	grep -qx "$1" < <(flatpak remotes "${2:---system}" --columns=name 2>/dev/null)
 }
 
 # Print draws when GTK draws a JPEG XL file as an app icon, fails when it draws nothing, or nothing when it cannot
@@ -955,6 +955,8 @@ state_software() {
 		echo "$version, no Flathub"
 	elif ! have_remote flatpark; then
 		echo "$version, no FlatPark"
+	elif user_part && ! have_remote flathub --user; then
+		echo "$version, no Flathub for your account"
 	elif old_unattended_left; then
 		echo "$version, earlier update settings left"
 	else
@@ -1305,6 +1307,16 @@ add_flatpak_remotes() {
 	add_remote flatpark FlatPark https://dl.flatpark.org/flatpark.flatpakrepo
 }
 
+# FlatPark's setup guide adds Flathub for your account as well, beside the system-wide one, for its apps installed
+# for you alone. Each user adds it as themselves, with no sudo: root adding it would set it up for root.
+add_user_flathub() {
+	command -v flatpak >/dev/null || return 0
+	have_remote flathub --user && return 0
+	info "Adding Flathub for your account..."
+	flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+	ok "Flathub added for your account"
+}
+
 # See png_icons_content. Converts the icons there already, so they show without waiting for an apt update. Once
 # GTK draws JPEG XL icons, removes the hook and its script; the icons it converted stay PNG until the next
 # catalogue update unpacks them again.
@@ -1327,31 +1339,38 @@ png_catalog_icons() {
 
 # GNOME Software from the distribution: on Ubuntu it takes the place of the App Center, a Snap that the Ubuntu
 # cleanup removes. Its Recommends bring the plugin that lists and updates apt packages; the Flatpak plugin adds
-# Flatpak apps, from Flathub and FlatPark, set up for every user. unattended-upgrades goes back to the distribution's settings.
+# Flatpak apps, from Flathub and FlatPark, set up for every user, and Flathub for your account too.
+# unattended-upgrades goes back to the distribution's settings.
 step_software() {
 	local file
-	apt_install gnome-software gnome-software-plugin-flatpak
-	add_flatpak_remotes
-	if old_unattended_left; then
-		for file in "${old_unattended_files[@]}"; do
-			sudo rm -f -- "$apt_conf/$file"
-		done
-		ok "unattended-upgrades is back to the distribution's settings"
+	if system_part; then
+		apt_install gnome-software gnome-software-plugin-flatpak
+		add_flatpak_remotes
+		if old_unattended_left; then
+			for file in "${old_unattended_files[@]}"; do
+				sudo rm -f -- "$apt_conf/$file"
+			done
+			ok "unattended-upgrades is back to the distribution's settings"
+		fi
+		png_catalog_icons
+		ok "GNOME Software $(deb_version gnome-software) with Flatpak, Flathub and FlatPark"
 	fi
-	png_catalog_icons
-	ok "GNOME Software $(deb_version gnome-software) with Flatpak, Flathub and FlatPark"
+	! user_part || add_user_flathub
 }
 
 # BudsLink shows the battery of Bluetooth earbuds and their case, and sets their noise control. It is a Flatpak
 # from Flathub, by the maker of the Bluetooth Battery Meter extension, installed for every user; GNOME Software
 # updates it with the other Flatpak apps. A copy already installed, for the system or for this user, stays.
 step_budslink() {
-	add_flatpak_remotes
-	if ! flatpak_version "$budslink" >/dev/null; then
-		info "Installing BudsLink from Flathub..."
-		sudo flatpak install --system --noninteractive flathub "$budslink"
+	if system_part; then
+		add_flatpak_remotes
+		if ! flatpak_version "$budslink" >/dev/null; then
+			info "Installing BudsLink from Flathub..."
+			sudo flatpak install --system --noninteractive flathub "$budslink"
+		fi
+		ok "BudsLink $(flatpak_version "$budslink")"
 	fi
-	ok "BudsLink $(flatpak_version "$budslink")"
+	! user_part || add_user_flathub
 }
 
 # Ubuntu's additions to GNOME Shell give way to GNOME's own: the Dhruva dock and AppIndicator from
