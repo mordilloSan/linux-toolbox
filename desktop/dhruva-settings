@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Write Dhruva's settings into install-desktop.sh from dhruva_config.json, the file that the Export button in
+# Dhruva's preferences writes: run it (make dhruva) after exporting over that file. The installer also runs
+# with no file beside it, so it carries the settings itself, in dconf's notation, under [dhruva]. Only the
+# settings that are not Dhruva's defaults go there. This file has no .sh in its name, so a release's
+# installer, which holds desktop/*.sh, leaves it out.
+# Usage: bash desktop/dhruva-settings [export.json [script]]
+set -euo pipefail
+
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+export=${1:-$here/dhruva_config.json}
+script=${2:-$here/install-desktop.sh}
+
+refuse() {
+	echo "dhruva-settings: $1" >&2
+	exit 1
+}
+
+# One line a setting: its kind, name, default and value, with tabs between. The export has each number as JSON
+# does (310 for 310.0), and its settings-defaults record has every default in dconf's notation, which tells a
+# whole number (32) from a fraction (40.0); awk then writes a fraction as dconf does. Left out: Dhruva's two
+# records, and the path of the Show Apps icon, which is under the home and set by the installer itself.
+# shellcheck disable=SC2016 # jq's own $variables
+rows=$(jq -r '
+	# A string as dconf prints it: between double quotes when it has a single one, with \ before what needs it.
+	def text: (if contains("\u0027") then "\"" else "\u0027" end) as $quote
+		| $quote + (gsub("\\\\"; "\\\\") | gsub($quote; "\\" + $quote)
+			| gsub("\n"; "\\n") | gsub("\t"; "\\t") | gsub("\r"; "\\r")) + $quote;
+	(.settings["settings-defaults"] | fromjson) as $defaults
+	| .settings | del(.["settings-defaults"], .["settings-version"], .["custom-grid-icon"]) | to_entries[]
+	| .key as $key
+	| ($defaults[$key] // error("no default recorded for \($key): export again from Dhruva")) as $default
+	| .value
+	| if type == "number" and ($default | test("^-?[0-9]+$") | not) then ["fraction", $key, $default, tojson]
+		elif type == "string" then ["other", $key, $default, text]
+		elif type == "array" and length == 0 then ["other", $key, $default, "@as []"]
+		elif type == "array" then ["other", $key, $default, "[" + (map(text) | join(", ")) + "]"]
+		else ["other", $key, $default, tojson] end
+	| join("\t")' "$export") || refuse "could not read Dhruva's settings in $export"
+
+settings=$(awk -F '\t' '
+	$1 == "fraction" {
+		$4 = sprintf("%.17g", $4)
+		if ($4 ~ /^-?[0-9]+$/) $4 = $4 ".0"
+	}
+	($4 "") != ($3 "") { print $2 "=" $4 }' <<<"$rows" | LC_ALL=C sort -t = -k 1,1)
+[[ -n $settings ]] || refuse "every setting in $export is Dhruva's default"
+
+# The lines from [dhruva] to the empty line that ends them give way to the new ones.
+rewritten=$(mktemp)
+trap 'rm -f "$rewritten"' EXIT
+settings=$settings awk '
+	$0 == "[dhruva]" {
+		print
+		print ENVIRON["settings"]
+		inside = found = 1
+		next
+	}
+	inside && $0 == "" { inside = 0 }
+	!inside { print }
+	END { exit !found }' "$script" >"$rewritten" || refuse "$script has no [dhruva] line"
+# Into the file, not over it: it keeps its permissions.
+cmp -s "$rewritten" "$script" || cat "$rewritten" >"$script"

@@ -93,19 +93,17 @@ more_extensions=(Bluetooth-Battery-Meter@maniacx.github.com hidetopbar@mathieu.b
 off_extensions=(Vitals@CoreCoding.com)
 # The settings of the extensions from both steps, as dconf dump /org/gnome/shell/extensions/ prints them; other
 # settings keep their defaults. Dhruva's are those of desktop/dhruva_config.json, the file its Export button
-# writes. Left out: what belongs to one machine (Bluetooth Battery Meter's paired devices, the path of Dhruva's
+# writes, put here by make dhruva. Left out: what belongs to one machine (Bluetooth Battery Meter's paired devices, the path of Dhruva's
 # Show Apps icon, which the extensions step sets) and what is a record rather than a choice (the version and
 # the defaults that Dhruva last saw).
 extension_settings=$(
 	cat <<'EOF'
 [dhruva]
 active-preset='macos'
-background-opacity=75
 blur-brightness=0.26000000000000001
 blur-enabled=true
 blur-highlight-angle=310.0
 blur-intensity=9.0
-blur-mode='dynamic'
 blur-tint-opacity=0.20000000000000001
 blur-vibrancy=1.6000000000000001
 border-radius=33
@@ -118,35 +116,19 @@ grid-button-position='END'
 hide-mode='intelligent'
 hover-zoom=true
 hover-zoom-factor=1.3999999999999999
-hybrid-panel-mode=false
 icon-size=46
-independent-dock=false
 indicator-glow=true
-isolate-workspaces=false
 minimize-effect='magic-lamp'
-minimized-thumbnails=false
-music-pill-progress='pill'
-panel-workspace-indicator=true
-peek-effect=false
-running-separator-opacity=20
 scroll-action-app=true
 scroll-action-dock=true
 show-app-separator=true
 show-apps-preview=true
-show-clock=false
-show-desktop-button=false
-show-home=false
-show-module-separator=true
 show-mounts=true
 show-music-pill=true
 show-notification-badges=true
 show-on-all-monitors=true
 show-trash=true
-show-unpinned-apps=true
-stroke-opacity=10
-stroke-width=1
 use-24h-clock=true
-use-old-grid-icon=false
 
 [appindicator]
 compact-mode-enabled=true

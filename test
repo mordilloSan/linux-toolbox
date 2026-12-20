@@ -634,23 +634,49 @@ EOF
 	# One setting changed since.
 	sed -i "s#/dhruva/hide-mode='intelligent'#/dhruva/hide-mode='none'#" "$root/dconf"
 	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tsettings differ' ]]
-	# The icon in the script is the one in desktop/, and Dhruva's settings there are the ones in its own export,
-	# desktop/dhruva_config.json: each of the script's has the export's value, and each of the export's that is
-	# not Dhruva's default is in the script. \u0027 is the quote around a string in dconf's notation, and + 0
-	# makes 0.26000000000000001 there the 0.26 of the export.
+	# The icon in the script is the one in desktop/, and Dhruva's settings there are the ones of its own export,
+	# desktop/dhruva_config.json, as make dhruva writes them: writing them again changes nothing.
 	diff -u desktop/ubuntu-logo-orange.svg <(sed -n '/^dhruva_logo_svg=/,/^EOF$/p' desktop/install-desktop.sh | sed '1,2d;$d')
-	jq -e --arg block "$(sed -n '/^\[dhruva\]$/,/^$/p' desktop/install-desktop.sh | grep '=')" '
-		def value: if type == "number" then . + 0 elif type == "string" then . else tojson end;
-		def variant: if test("^-?[0-9.]+$") then tonumber + 0
-			elif startswith("@as ") then .[4:]
-			elif startswith("[") then gsub("\u0027"; "\"")
-			else ltrimstr("\u0027") | rtrimstr("\u0027") end;
-		(.settings["settings-defaults"] | fromjson | map_values(variant)) as $defaults
-		| ($block | split("\n") | map(index("=") as $i | {key: .[:$i], value: (.[$i + 1:] | variant)}) | from_entries) as $script
-		| (.settings["custom-grid-icon"] | endswith("/.local/share/icons/hicolor/scalable/places/ubuntu-logo-orange.svg")) as $icon
-		| .settings | del(.["settings-defaults"], .["settings-version"], .["custom-grid-icon"]) | map_values(value)
-		| $icon and (. as $export | $script | to_entries | all(.value == $export[.key]))
-			and (to_entries | all(.key as $key | .value == $defaults[$key] or ($script | has($key))))' desktop/dhruva_config.json >/dev/null
+	cp desktop/install-desktop.sh "$root/rewritten.sh"
+	bash desktop/dhruva-settings desktop/dhruva_config.json "$root/rewritten.sh"
+	diff -u desktop/install-desktop.sh "$root/rewritten.sh"
+	jq -e '.settings["custom-grid-icon"] | endswith("/.local/share/icons/hicolor/scalable/places/ubuntu-logo-orange.svg")' \
+		desktop/dhruva_config.json >/dev/null
+	# make dhruva writes each kind of setting as dconf prints it, and leaves out the defaults, Dhruva's records
+	# and the icon's path: a whole number, fractions, a string with a quote in it, lists.
+	jq -n '{settings: {"icon-size": 46, "border-radius": 18, "blur-intensity": 9, "blur-vibrancy": 2, "hover-zoom-factor": 1.4,
+		"hover-zoom": true, "dock-theme": "ash", "panel-date-format": "it\u0027s", "tray-order": ["a", "b"],
+		"start-menu-pinned": [], "custom-grid-icon": "/home/me/logo.svg", "settings-version": "1",
+		"settings-defaults": ({"icon-size": "32", "border-radius": "18", "blur-intensity": "40.0", "blur-vibrancy": "2.0",
+			"hover-zoom-factor": "2.0", "hover-zoom": "false", "dock-theme": "\u0027default\u0027",
+			"panel-date-format": "\u0027%d\u0027", "tray-order": "@as []", "start-menu-pinned": "@as []",
+			"custom-grid-icon": "\u0027\u0027"} | tojson)}}' >"$root/export.json"
+	printf '%s\n' 'before' '[dhruva]' 'old=1' '' '[appindicator]' 'icon-size=0' >"$root/rewritten.sh"
+	bash desktop/dhruva-settings "$root/export.json" "$root/rewritten.sh"
+	diff -u - "$root/rewritten.sh" <<-'EOF'
+		before
+		[dhruva]
+		blur-intensity=9.0
+		dock-theme='ash'
+		hover-zoom=true
+		hover-zoom-factor=1.3999999999999999
+		icon-size=46
+		panel-date-format="it's"
+		tray-order=['a', 'b']
+
+		[appindicator]
+		icon-size=0
+	EOF
+	# An export with a setting whose default it does not record is refused, and so is a script with no [dhruva].
+	jq '.settings["new-setting"] = 1' "$root/export.json" >"$root/newer.json"
+	if output=$(bash desktop/dhruva-settings "$root/newer.json" "$root/rewritten.sh" 2>&1); then
+		return 1
+	fi
+	[[ $output == *'no default recorded for new-setting: export again from Dhruva'*$'\n'"dhruva-settings: could not read Dhruva's settings in $root/newer.json" ]]
+	if output=$(bash desktop/dhruva-settings "$root/export.json" "$root/dconf" 2>&1); then
+		return 1
+	fi
+	[[ $output == "dhruva-settings: $root/dconf has no [dhruva] line" ]]
 	# Ubuntu's updaters are removed only where GNOME Software shows the updates instead.
 	output=$(MOCK_INSTALLED='update-manager' PATH="$root/bin:$PATH" HOME="$root/home" \
 		bash desktop/install-desktop.sh --status updaters debloat)
