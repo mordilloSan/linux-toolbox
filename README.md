@@ -110,6 +110,28 @@ bash install.sh
 
 The Go step builds its tools from source with `go install`, as you, into Go's tools folder (`~/go/bin` unless you set `GOBIN` or `GOPATH`), the folder VS Code's Go extension uses too; the first run takes a few minutes. A tool that fails to build is reported with the command to retry, and the others still install.
 
+## Automated Debian install
+
+Each release also has answers for the Debian installer, so that a new Debian testing install with GNOME asks only what is yours to answer. Boot Debian's installer, choose **Advanced options > Automated install**, or press `e` (UEFI) or `Tab` (BIOS) at **Graphical install**, and add to the kernel line:
+
+```text
+auto=true priority=high url=https://github.com/mordilloSan/linux-toolbox/releases/latest/download/debian-preseed.cfg
+```
+
+The installer then asks for the host name and domain, your name, user name and password, and how to partition the disk. Everything else is answered by [`installers/debian-preseed.cfg`](installers/debian-preseed.cfg):
+
+| | |
+|---|---|
+| Language and formats | English (US), with Portuguese dates, numbers, currency, paper size and units |
+| Keyboard and time | Portuguese keyboard (pc105), Europe/Lisbon, clock from the network |
+| Package sources | Debian's mirror (`deb.debian.org`) with security updates, updates and firmware; never the installation disc |
+| Accounts | No root password: your user gets `sudo` |
+| Software | The GNOME desktop and Debian's standard tools, upgraded during the install; no popularity contest |
+
+At the end, the installer runs [`installers/debian-late.sh`](installers/debian-late.sh), which it downloads from beside the answers. It removes apps of Debian's GNOME that the toolbox leaves out: Evolution, Contacts, Calendar, the Help app and its documents, the Orca screen reader, Weather, Maps, Clocks, Characters and the GNOME Tour. Connections stays, and so does Tecla, the on-screen keyboard, which GNOME Shell depends on. They come with the `gnome-core` package, which goes with them, so the script first marks the rest of what it brings as installed on purpose, with the color emoji font and Geoclue (location for the automatic time zone and Night Light): apt's autoremove then keeps GNOME. It also sets the formats above.
+
+The install sets up Debian only. Log in, then run the toolbox as on any other distribution.
+
 ## Desktop
 
 Choosing Desktop adds these items to the menu, after Git setup and before the Ubuntu cleanup. They run as you (GNOME settings belong to each user) through `install-desktop.sh`, which uses `sudo` for system changes. They were made on Ubuntu 26.10 with GNOME; on Debian, the parts that are Ubuntu's own look (its logo on the dock, Yaru icons, the orange accent, its wallpaper) are left out, and the GNOME items do nothing without GNOME Shell. The Updater cleanup and the Desktop cleanup remove what Ubuntu adds to a desktop, so the menu lists them on Ubuntu alone (`ID=ubuntu` in `/etc/os-release`, as for the Ubuntu cleanup); run by name on another distribution, `install-desktop.sh` reports their state as `Ubuntu only` and changes nothing. The Boot screen sets up on Debian what Ubuntu and Fedora start with, so the menu lists it on Debian alone (`ID=debian`); elsewhere its state reads `Debian only`.

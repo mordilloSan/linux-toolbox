@@ -2013,9 +2013,51 @@ EOF
 	pass 'Git setup: identity and GitHub auth independent'
 }
 
+# The answers for the Debian installer, and the script they run at its end.
+test_debian_install() {
+	local root="$test_dir/debian-install" output boot_line
+	mkdir -p "$root/bin"
+	if command -v debconf-set-selections >/dev/null; then
+		debconf-set-selections -c installers/debian-preseed.cfg
+	fi
+	# The installer fetches the script from beside the answers, under its release name.
+	grep -Fqx 'd-i preseed/late_command string preseed_fetch debian-late.sh /target/tmp/debian-late.sh && in-target sh /tmp/debian-late.sh' \
+		installers/debian-preseed.cfg
+	# The README gives the same boot line as the answers.
+	boot_line=$(sed -n 's/^#   \(auto=true .*\)/\1/p' installers/debian-preseed.cfg)
+	[[ $boot_line == *'/releases/latest/download/debian-preseed.cfg' ]]
+	grep -Fqx "$boot_line" README.md
+	# gnome-core brings an app left out, one kept, one not installed, a choice among browsers and a virtual
+	# package. Only the installed ones it keeps are marked, with the emoji font; the installed apps left out go.
+	cat >"$root/bin/mock" <<'EOF'
+#!/usr/bin/env bash
+printf '%s %s\n' "${0##*/}" "$*" >>"$MOCK_LOG"
+case ${0##*/} in
+apt-cache) printf '%s\n' gnome-core '  Depends: gnome-shell' '  Depends: orca' '  Depends: gnome-weather' \
+	'  Depends: gnome-connections' '  Depends: nautilus' '  |Recommends: firefox-esr' '  Recommends: <gnome-www-browser>' \
+	'    firefox-esr' ;;
+dpkg-query) [[ " $MOCK_INSTALLED " != *" ${!#} "* ]] || echo 'ii ' ;;
+esac
+EOF
+	chmod +x "$root/bin/mock"
+	for command in apt-cache dpkg-query apt-mark apt-get update-locale; do
+		ln -s mock "$root/bin/$command"
+	done
+	cp installers/debian-late.sh "$root/late.sh"
+	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_INSTALLED='gnome-shell orca gnome-connections firefox-esr fonts-noto-color-emoji' \
+		sh "$root/late.sh"
+	grep -Fqx 'apt-mark manual fonts-noto-color-emoji gnome-shell gnome-connections firefox-esr' "$root/log"
+	grep -Fqx 'apt-get purge -y orca' "$root/log"
+	grep -Fqx 'apt-get autoremove --purge -y' "$root/log"
+	grep -q '^update-locale LANG=en_US.UTF-8 LANGUAGE=en_US:en LC_NUMERIC=pt_PT.UTF-8 .* LC_TELEPHONE=pt_PT.UTF-8$' "$root/log"
+	# It deletes itself from the new system.
+	[[ ! -e $root/late.sh ]]
+	pass 'Debian install: answers, GNOME apps left out and kept, formats'
+}
+
 tests=(test_installer_orchestration test_bundle test_menu test_download_helper test_lib_loading test_desktop_status test_desktop_ubuntu_leftovers test_dhruva_fixes_check test_desktop_firefox test_node_installer
 	test_shell_env test_dependency_output test_go_installer test_shell_tools test_ubuntu_cleanup test_release_flow
-	test_prompt_setup test_ai_tools test_git_setup_modes)
+	test_prompt_setup test_ai_tools test_git_setup_modes test_debian_install)
 for run in "${tests[@]}"; do
 	"$run"
 done
