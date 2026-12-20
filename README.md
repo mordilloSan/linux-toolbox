@@ -112,13 +112,15 @@ The Go step builds its tools from source with `go install`, as you, into Go's to
 
 ## Automated Debian install
 
-Each release also has answers for the Debian installer, so that a new Debian testing install with GNOME asks only what is yours to answer. Boot Debian's installer, choose **Advanced options > Automated install**, or press `e` (UEFI) or `Tab` (BIOS) at **Graphical install**, and add to the kernel line:
+Each release also has an installer image for Debian testing with GNOME that asks only what is yours to answer: `linux-toolbox-debian-testing-amd64.iso`, with its SHA-256 checksum in `linux-toolbox-debian-testing-amd64.iso.sha256`. Write it to a USB stick (in GNOME Disks, **Restore Disk Image**), start the computer from it and choose **Install Linux Toolbox**. It is Debian's weekly netinst image from the day of the release, checked against Debian's signed checksums, with the answers, `debian-late.sh` and the release's `install.sh` inside, built by [`installers/build-debian-iso.sh`](installers/build-debian-iso.sh). Debian's signed boot loader and kernel are left as they are, so it starts with Secure Boot on.
+
+Debian's testing installer follows its archive, which moves on every week, so an image some weeks old can fail to load parts of the installer from the mirror. Then take a newer release's image, or Debian's current netinst with the answers from the network: press `e` (UEFI) or `Tab` (BIOS) at **Graphical install** and add to the kernel line:
 
 ```text
 auto=true priority=high domain=lan url=https://github.com/mordilloSan/linux-toolbox/releases/latest/download/debian-preseed.cfg
 ```
 
-The installer then asks for the host name (`domain=lan` answers the network domain, which it asks before reading the answers), your name, user name and password, and how to partition the disk. Everything else is answered by [`installers/debian-preseed.cfg`](installers/debian-preseed.cfg):
+`domain=lan` answers the network domain, which the installer asks before it has downloaded the answers; the image's answers are read before the network starts and say it themselves. Either way the installer asks for the host name, your name, user name and password, and how to partition the disk. Everything else is answered by [`installers/debian-preseed.cfg`](installers/debian-preseed.cfg):
 
 | | |
 |---|---|
@@ -128,9 +130,9 @@ The installer then asks for the host name (`domain=lan` answers the network doma
 | Accounts | No root password: your user gets `sudo` |
 | Software | The GNOME desktop and Debian's standard tools, upgraded during the install; no popularity contest |
 
-At the end, the installer runs [`installers/debian-late.sh`](installers/debian-late.sh), which it downloads from beside the answers. It removes apps of Debian's GNOME that the toolbox leaves out: Evolution, Contacts, Calendar, the Help app and its documents, the Orca screen reader, Weather, Maps, Clocks, Characters and the GNOME Tour. Connections stays, and so does Tecla, the on-screen keyboard, which GNOME Shell depends on. They come with the `gnome-core` package, which goes with them, so the script first marks the rest of what it brings as installed on purpose, with the color emoji font and Geoclue (location for the automatic time zone and Night Light): apt's autoremove then keeps GNOME. It also sets the formats above.
+At the end, the installer runs [`installers/debian-late.sh`](installers/debian-late.sh), from the image or downloaded from beside the answers. It removes apps of Debian's GNOME that the toolbox leaves out: Evolution, Contacts, Calendar, the Help app and its documents, the Orca screen reader, Weather, Maps, Clocks, Characters and the GNOME Tour. Connections stays, and so does Tecla, the on-screen keyboard, which GNOME Shell depends on. They come with the `gnome-core` package, which goes with them, so the script first marks the rest of what it brings as installed on purpose, with the color emoji font and Geoclue (location for the automatic time zone and Night Light): apt's autoremove then keeps GNOME. It also sets the formats above.
 
-Then it runs the toolbox, from the release's `install.sh`, also downloaded from beside the answers: its [system part](#options) right away, as root, logged to `/var/log/linux-toolbox/system.log`, and its user part at each user's first login, as that user, from a login item in `/etc/xdg/autostart`. That one runs once a user, logs to `~/.local/state/linux-toolbox/first-login.log`, says when it is done, and tries again at the next login if it did not finish. Log out and back in afterwards to start the GNOME extensions. Git identity and GitHub sign-in, and the release flow that needs it, wait for a run of `install.sh` with Git setup ticked.
+Then it runs the toolbox, from the release's `install.sh` beside it: its [system part](#options) right away, as root, logged to `/var/log/linux-toolbox/system.log`, and its user part at each user's first login, as that user, from a login item in `/etc/xdg/autostart`. That one runs once a user, logs to `~/.local/state/linux-toolbox/first-login.log`, says when it is done, and tries again at the next login if it did not finish. Log out and back in afterwards to start the GNOME extensions. Git identity and GitHub sign-in, and the release flow that needs it, wait for a run of `install.sh` with Git setup ticked.
 
 ## Desktop
 
