@@ -392,6 +392,10 @@ apt-cache)
 		;;
 	esac
 	;;
+# The dock as Ubuntu leaves it, cut to two launchers.
+gsettings)
+	[[ $* != 'get org.gnome.shell favorite-apps' ]] || echo "['firefox.desktop', 'libreoffice-writer.desktop']"
+	;;
 apt-get)
 	[[ " $* " == *' install '* ]] || exit 0
 	for package; do
@@ -416,7 +420,8 @@ EOF
 		ln -s mock "$root/bin/$command"
 	done
 	# Run with the system's settings folder moved into the test folder; the fake sudo runs each command as it is.
-	sed -e "s#/etc/#$fs/etc/#g" -e "s#/proc/#$fs/proc/#g" desktop/install-desktop.sh >"$root/install-desktop.sh"
+	sed -e "s#/etc/#$fs/etc/#g" -e "s#/proc/#$fs/proc/#g" -e "s#^system_apps=#&$fs#" \
+		desktop/install-desktop.sh >"$root/install-desktop.sh"
 	cp common/lib.sh "$root/"
 	run=(env -u LC_ALL -u LC_MESSAGES MOCK_LOG="$root/log" MOCK_STATE="$root/state" PATH="$root/bin:$PATH"
 		HOME="$root/home" MOCK_PACKS='firefox-l10n-pt-pt firefox-l10n-de')
@@ -489,11 +494,20 @@ EOF
 	[[ ! -e $fs/etc/apt/sources.list.d/mozilla.sources && ! -e $fs/etc/apt/keyrings ]]
 
 	# LibreOffice: its three apps, the GNOME integration, and the pack for the language where there is none for
-	# the region.
+	# the region. In the dock, the Start Center with the toolbox's icon takes Writer's place.
+	mkdir -p "$fs/usr/share/applications"
+	printf '%s\n' '[Desktop Entry]' 'Icon=libreoffice-startcenter' 'Exec=libreoffice %U' \
+		'[Desktop Action Writer]' 'Icon=libreoffice-writer' >"$fs/usr/share/applications/libreoffice-startcenter.desktop"
 	: >"$root/log"
 	output=$("${run[@]}" MOCK_PACKS='libreoffice-l10n-pt' LANG=pt_PT.UTF-8 bash "$root/install-desktop.sh" libreoffice)
 	[[ $(grep '^apt-get ' "$root/log") == 'apt-get '*' install -y libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gnome libreoffice-l10n-pt' ]]
 	grep -Fq 'LibreOffice 26.8.2.2: Writer, Calc and Impress' <<<"$output"
+	cmp -s desktop/libreoffice-startcenter-custom.svg \
+		"$root/home/.local/share/icons/hicolor/scalable/apps/libreoffice-startcenter-custom.svg"
+	output=$(<"$root/home/.local/share/applications/libreoffice-startcenter.desktop")
+	[[ $output == $'[Desktop Entry]\nIcon=libreoffice-startcenter-custom\nExec=libreoffice %U\n[Desktop Action Writer]\nIcon=libreoffice-writer' ]]
+	grep -Fqx "gsettings set org.gnome.shell favorite-apps ['firefox.desktop']" "$root/log"
+	grep -Fqx "gsettings set org.gnome.shell favorite-apps ['firefox.desktop', 'libreoffice-writer.desktop', 'libreoffice-startcenter.desktop']" "$root/log"
 	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status libreoffice) == $'libreoffice\t26.8.2.2' ]]
 	# GNOME Software with the Flatpak plugin and Flathub. On Ubuntu, unattended-upgrades also takes Ubuntu's
 	# bug-fix updates, with the codename left for it to fill in.

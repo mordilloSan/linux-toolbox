@@ -9,7 +9,8 @@
 #   vscode          VS Code .deb from Microsoft, updated by unattended-upgrades, with the Claude Code extension
 #   claude-desktop  Claude Desktop from Anthropic's apt repository, updated by unattended-upgrades
 #   libreoffice     LibreOffice Writer, Calc and Impress .debs from the distribution, with the language pack for
-#                   your locale and, on GNOME, its GNOME integration
+#                   your locale and, on GNOME, its GNOME integration; the dock gets the Start Center with the
+#                   toolbox's icon in place of Writer
 #   software        GNOME Software, the app store, with its plugins for apt packages and Flatpak, and Flathub;
 #                   on Ubuntu, unattended-upgrades also installs Ubuntu's bug-fix updates (-updates)
 #   gnome           Dash to Dock and AppIndicator from extensions.gnome.org, Extension Manager, and the GNOME
@@ -177,6 +178,48 @@ theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
 yaru_icons=/usr/share/icons/Yaru
 user_icons=$HOME/.local/share/icons/hicolor
 show_apps_icon=view-app-grid-user-symbolic
+# The dock gets one launcher for the whole suite, the Start Center, in place of the Writer that Ubuntu pins. Yaru
+# draws its own icon under the launcher's icon name and a theme's icon wins over your hicolor folder, so the
+# toolbox's icon goes there under a name of its own, with a copy of the launcher in your applications folder
+# that asks for it. The icon is desktop/libreoffice-startcenter-custom.svg, kept here too since this script
+# also runs with no file beside it.
+system_apps=/usr/share/applications
+user_apps=$HOME/.local/share/applications
+startcenter=libreoffice-startcenter
+startcenter_icon=$(
+	cat <<'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e9edf2"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#c9d1dc"/>
+      <stop offset="1" stop-color="#f4f6f9"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <!-- no background tile: the document alone, enlarged to fill the icon -->
+  <g transform="translate(128 128) scale(1.2) translate(-126 -129)">
+    <!-- document with folded corner -->
+    <g filter="url(#shadow)">
+      <path d="M70 44 H158 L196 82 V200 a14 14 0 0 1 -14 14 H70 a14 14 0 0 1 -14 -14 V58 a14 14 0 0 1 14 -14 Z" fill="url(#paper)"/>
+      <path d="M158 44 L196 82 H170 a12 12 0 0 1 -12 -12 Z" fill="url(#fold)"/>
+    </g>
+
+    <!-- suite bars: Writer, Calc, Impress, Draw -->
+    <rect x="78" y="100" width="98" height="16" rx="8" fill="#2a8ef0"/>
+    <rect x="78" y="126" width="78" height="16" rx="8" fill="#22b35e"/>
+    <rect x="78" y="152" width="98" height="16" rx="8" fill="#f2711c"/>
+    <rect x="78" y="178" width="58" height="16" rx="8" fill="#f5c211"/>
+  </g>
+</svg>
+EOF
+)
 # Lets unattended-upgrades install Ubuntu's bug-fix updates (the -updates pocket), not only its security fixes.
 ubuntu_updates_conf=/etc/apt/apt.conf.d/51unattended-upgrades-ubuntu-updates
 
@@ -452,7 +495,7 @@ pin_to_dock() {
 	local current name
 	current=$(gsettings get org.gnome.shell favorite-apps)
 	for name; do
-		[[ -e /usr/share/applications/$name || -e $HOME/.local/share/applications/$name ]] || continue
+		[[ -e $system_apps/$name || -e $user_apps/$name ]] || continue
 		if [[ $current == *"'$name'"* ]]; then
 			return 0
 		elif [[ $current == '@as []' || $current == '[]' ]]; then
@@ -780,6 +823,7 @@ step_claude_desktop() {
 
 # LibreOffice's word processor, spreadsheet and slides from the distribution, which updates them with the rest
 # of the system. libreoffice-gnome draws them with GTK and opens files from GNOME's network places.
+# On GNOME the dock gets the Start Center with the toolbox's icon, and Writer leaves it.
 step_libreoffice() {
 	local packages=("${libreoffice_apps[@]/#/libreoffice-}") pack
 	! have_gnome || packages+=(libreoffice-gnome)
@@ -787,6 +831,15 @@ step_libreoffice() {
 	[[ -z $pack ]] || packages+=("$pack")
 	apt_install "${packages[@]}"
 	ok "LibreOffice $(deb_version libreoffice-core): Writer, Calc and Impress"
+
+	have_gnome && [[ -f $system_apps/$startcenter.desktop ]] || return 0
+	mkdir -p "$user_icons/scalable/apps" "$user_apps"
+	printf '%s\n' "$startcenter_icon" >"$user_icons/scalable/apps/$startcenter-custom.svg"
+	# Only the launcher's own icon: its actions (Writer, Calc and the rest) name none.
+	sed "/^\[Desktop Entry\]/,/^\[Desktop Action/ s/^Icon=.*/Icon=$startcenter-custom/" \
+		"$system_apps/$startcenter.desktop" >"$user_apps/$startcenter.desktop"
+	unpin_from_dock libreoffice-writer.desktop
+	pin_to_dock "$startcenter.desktop"
 }
 
 # GNOME Software from the distribution: on Ubuntu it takes the place of the App Center, a Snap that the Ubuntu
