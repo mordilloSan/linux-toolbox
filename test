@@ -61,10 +61,12 @@ EOF
 	done
 	# A release's install.sh, made from that checkout: the same stubs, inside it.
 	bash "$root/checkout/bundle" >"$root/install.sh"
-	# The scripts in the order they run. The AI script runs three times: first for the menu's state, then for
-	# the agents and for their setup. The shell setup runs last; shell-env.sh is the text it writes, not a
-	# script that runs.
-	printf 'common/%s 1\n' install-ai-tools.sh install-dependencies.sh install-go.sh install-node.sh \
+	# The scripts in the order they run. The AI script runs first for the menu's state. Then the two scripts with
+	# an apt repository run for it alone, before the one update of apt's lists. Then each step, the AI script for
+	# the agents and for their setup. The shell setup runs last; shell-env.sh is the text it writes, not a script
+	# that runs.
+	printf 'common/%s 1\n' install-ai-tools.sh install-dependencies.sh install-ai-tools.sh \
+		install-dependencies.sh install-go.sh install-node.sh \
 		install-shell-tools.sh install-prompt.sh install-release-flow.sh install-ai-tools.sh install-ai-tools.sh \
 		install-shell-env.sh >"$root/expected"
 
@@ -162,14 +164,16 @@ EOF
 	[[ $(grep -o 'Claude Desktop done\|GNOME look done' <<<"$output" | tr '\n' ' ') == 'Claude Desktop done GNOME look done ' ]]
 	[[ $output != *'Upstream GNOME Shell done'* ]]
 	# The menu asks the AI script and the desktop script for their states at once, so those two come in either
-	# order. Then the upgrade, the server steps, the seven other desktop steps, and the AI setup alone.
+	# order. Then the repositories of the system packages and of the desktop apps, the upgrade, the server steps,
+	# the seven other desktop steps, and the AI setup alone.
 	diff -u <(printf '%s 1\n' common/install-ai-tools.sh desktop/install-desktop.sh) <(head -n 2 "$root/desktop" | sort)
-	diff -u <(echo 'desktop/install-desktop.sh 1' && sed -n 2,7p "$root/expected" &&
+	diff -u <(printf '%s 1\n' common/install-dependencies.sh desktop/install-desktop.sh desktop/install-desktop.sh &&
+		sed -n 4,9p "$root/expected" &&
 		printf 'desktop/install-desktop.sh 1\n%.0s' {1..7} &&
 		printf 'common/%s 1\n' install-ai-tools.sh install-shell-env.sh) <(tail -n +3 "$root/desktop")
 
 	# On a terminal the desktop question starts on Partial. A full desktop install (1, then Enter) is every item:
-	# the ones that remove parts of the system run too, the Ubuntu cleanup last.
+	# the ones that remove parts of the system run too, the Ubuntu cleanup before everything else.
 	output=$(printf '1\n' | "${run[@]}" MOCK_LOG="$root/desktop-full" LINUX_TOOLBOX_ENVIRONMENT=desktop \
 		timeout 20 script -qfec "bash <'$root/install.sh'" /dev/null)
 	grep -Fq 'Desktop install' <<<"$output"
@@ -181,7 +185,7 @@ EOF
 	grep -Fq 'Upstream GNOME Shell done' <<<"$output"
 	grep -Fq 'Desktop cleanup done' <<<"$output"
 	grep -Fq 'Ubuntu cleanup complete' <<<"$output"
-	grep -q '^server/ubuntu-cleanup.sh ' "$root/desktop-full"
+	[[ $(sed -n 3p "$root/desktop-full") == server/ubuntu-cleanup.sh\ * ]]
 	# Enter alone takes Partial, whose list starts with those items unchecked.
 	output=$(printf '\n\n' | "${run[@]}" MOCK_LOG="$root/desktop-partial" LINUX_TOOLBOX_ENVIRONMENT=desktop \
 		timeout 20 script -qfec "bash <'$root/install.sh'" /dev/null)
@@ -412,7 +416,7 @@ EOF
 		ln -s mock "$root/bin/$command"
 	done
 	# Run with the system's settings folder moved into the test folder; the fake sudo runs each command as it is.
-	sed "s#/etc/#$fs/etc/#g" desktop/install-desktop.sh >"$root/install-desktop.sh"
+	sed -e "s#/etc/#$fs/etc/#g" -e "s#/proc/#$fs/proc/#g" desktop/install-desktop.sh >"$root/install-desktop.sh"
 	cp common/lib.sh "$root/"
 	run=(env -u LC_ALL -u LC_MESSAGES MOCK_LOG="$root/log" MOCK_STATE="$root/state" PATH="$root/bin:$PATH"
 		HOME="$root/home" MOCK_PACKS='firefox-l10n-pt-pt firefox-l10n-de')
@@ -446,6 +450,33 @@ EOF
 	# A Firefox whose version Mozilla's repository does not have is the distribution's.
 	echo 'firefox 140.0+linuxmint1' >"$root/state"
 	[[ $("${run[@]}" MOCK_MOZILLA=1 bash "$root/install-desktop.sh" --status firefox) == $'firefox\tdistribution 140.0' ]]
+
+	# --sources adds the key, the repository and apt's settings for the steps that have one, and runs no apt-get.
+	# After install.sh's one update of apt's lists, the step installs without another.
+	rm -rf "${fs:?}/etc" "$root/state"
+	: >"$root/log"
+	"${run[@]}" MOCK_MOZILLA=1 bash "$root/install-desktop.sh" --sources firefox libreoffice >/dev/null
+	[[ -s $fs/etc/apt/keyrings/packages.mozilla.org.asc && -e $fs/etc/apt/sources.list.d/mozilla.sources ]]
+	[[ -e $fs/etc/apt/preferences.d/mozilla && ! -e $root/state ]]
+	if grep -q '^apt-get ' "$root/log"; then
+		return 1
+	fi
+	"${run[@]}" MOCK_MOZILLA=1 LINUX_TOOLBOX_APT_FRESH=1 LANG=en_US.UTF-8 bash "$root/install-desktop.sh" firefox >/dev/null
+	[[ $(grep '^apt-get ' "$root/log") == 'apt-get '*' install -y --allow-downgrades firefox' ]]
+
+	# The Snap's profile is copied when there is none yet. A Firefox from the Snap that is still open stops the
+	# copy when nobody can say yes to closing it. It is found by the program it runs, not by its command line:
+	# install.sh passes this script to bash -c, and the script's own text names the Snap's folder.
+	mkdir -p "$root/home/snap/firefox/common/.mozilla/firefox/abc.default" "$fs/proc/4242"
+	ln -s /snap/firefox/1/usr/lib/firefox/firefox "$fs/proc/4242/exe"
+	if output=$("${run[@]}" LINUX_TOOLBOX_NONINTERACTIVE=1 bash "$root/install-desktop.sh" --snap-profile 2>&1); then
+		return 1
+	fi
+	grep -Fq 'Close Firefox first' <<<"$output"
+	rm -r "$fs/proc/4242"
+	output=$("${run[@]}" bash -c "$(<"$root/lib.sh")"$'\n'"$(<"$root/install-desktop.sh")" -- --snap-profile)
+	grep -Fq "Firefox's Snap profile copied to ~/.mozilla/firefox" <<<"$output"
+	[[ -d $root/home/.mozilla/firefox/abc.default ]]
 
 	# A machine set up from Mozilla's own instructions has mozilla.list: it is kept, with no second source and no key.
 	rm -rf "${fs:?}/etc" "$root/state"
@@ -481,7 +512,7 @@ EOF
 	[[ $output != *'bug-fix updates'* && ! -e $fs/etc/apt/apt.conf.d/51unattended-upgrades-ubuntu-updates ]]
 	output=$("${run[@]}" LINUX_TOOLBOX_OS_RELEASE="$root/os-release" bash "$root/install-desktop.sh" --status software)
 	[[ $output == $'software\t50.3' ]]
-	pass 'Firefox: unreachable repository refused, language pack, existing Mozilla source kept; LibreOffice; GNOME Software'
+	pass 'Firefox: unreachable repository refused, language pack, sources alone, Snap profile, existing Mozilla source kept; LibreOffice; GNOME Software'
 }
 
 test_desktop_status() {
@@ -748,6 +779,7 @@ test_dependency_output() (
 			return 100
 		}
 	}
+	# shellcheck disable=SC2119 # as root: nothing goes in front of apt-get
 	apt_update
 	[[ $(wc -l <"$log.update") == 3 ]]
 
@@ -823,6 +855,18 @@ test_dependency_output() (
 	rm "$list.bak"
 	(install_packages) >/dev/null
 	[[ ! -e $list.bak ]]
+	# install.sh has the repository added alone first, with no packages. After its one update of apt's lists,
+	# the install leaves the repository as it is and does not update them again.
+	rm "$list" "$log.repo"
+	(add_gh_repository) >/dev/null
+	[[ -e $list && ! -e $log.repo ]]
+	rm "$list"
+	(LINUX_TOOLBOX_APT_FRESH=1 && install_packages) >/dev/null
+	[[ ! -e $list ]]
+	grep -q ' install .* gh$' "$log.repo"
+	if grep -q '^update' "$log.repo"; then
+		return 1
+	fi
 	# On dnf the same key goes to rpm, as text, before the repository file is written. When rpm refuses it,
 	# the repository is still set up, and dnf imports the key itself.
 	pkg_manager=dnf
@@ -1195,6 +1239,13 @@ EOF
 	done
 	# The installer edits Claude settings with jq, so the test needs the real one.
 	ln -s "$(command -v jq)" "$root/bin/jq"
+
+	# --sources, which install.sh runs before its one update of apt's lists: no package manager and no skills.
+	AI_LOG="$root/sources.log" NPX_LOG="$root/sources-npx.log" PATH="$path" HOME="$root/home" \
+		bash common/install-ai-tools.sh --sources claude
+	if grep -Fqs apt-get "$root/sources.log" || [[ -e $root/sources-npx.log ]]; then
+		return 1
+	fi
 
 	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh)

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Install Codex, Claude Code, and shared skills for the current user.
-# Usage: install-ai-tools.sh [--cli | --setup | --status] [claude] [codex]   (no agent means both)
+# Usage: install-ai-tools.sh [--cli | --setup | --status | --sources] [claude] [codex]   (no agent means both)
 #   no option  install the agents, then their skills, plugins, guidance and Claude Code settings
 #   --cli      install or update only the agents
 #   --setup    only the skills, plugins, guidance and settings, for agents that are already installed
 #   --status   print in one line whether that setup is current; changes nothing
+#   --sources  only add Claude Code's apt repository and its key, where --cli would install from it, without
+#              updating apt's lists: install.sh adds every repository first, then updates the lists once
 set -euo pipefail
 
 # install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
@@ -32,7 +34,7 @@ run_installer() {
 
 mode=all
 case ${1:-} in
---cli | --setup | --status)
+--cli | --setup | --status | --sources)
 	mode=${1#--}
 	shift
 	;;
@@ -246,12 +248,13 @@ if [[ $mode == status ]]; then
 	exit 0
 fi
 
-require_commands curl jq npx
+# --sources runs before the steps that install jq and Node.js.
+if [[ $mode == sources ]]; then require_commands curl; else require_commands curl jq npx; fi
 # pkg_manager is empty on a distribution without apt or dnf: Claude Code then comes from its own installer.
 detect_distro
 # sudo resets the environment, so pass any proxy settings on explicitly.
 mapfile -t root_env < <(proxy_env)
-if [[ $mode != setup ]]; then
+if [[ $mode != setup && $mode != sources ]]; then
 	# Claude Code's sandbox needs both bubblewrap and socat on Linux.
 	info "Installing or updating bubblewrap and socat..."
 	if ! command -v bwrap >/dev/null || ! command -v socat >/dev/null; then
@@ -307,9 +310,10 @@ native_claude() {
 	[[ $(readlink "$HOME/.local/bin/claude" 2>/dev/null) == "$HOME/.local/share/claude/"* ]]
 }
 
-# Install Claude Code from Anthropic's signed apt or dnf repository on the selected channel,
-# so system upgrades update it. A repository the user already set up, on either channel, stays.
-install_claude_package() {
+# Add Anthropic's signed apt or dnf repository for Claude Code on the selected channel. A repository the user
+# already set up, on either channel, stays. Sets repository_added=1 when it wrote one.
+repository_added=0
+add_claude_repository() {
 	local tmp
 	if ! grep -qsE '^[^#]*downloads\.claude\.ai/claude-code/(apt|rpm)/' \
 		/etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources /etc/yum.repos.d/*.repo; then
@@ -340,9 +344,18 @@ install_claude_package() {
 			run_quiet sudo install -D -m 644 "$tmp/source" /etc/yum.repos.d/claude-code.repo
 		fi
 		rm -rf "$tmp"
+		repository_added=1
 	fi
+}
+
+# Install Claude Code from that repository, so system upgrades update it.
+install_claude_package() {
+	add_claude_repository
 	if [[ $pkg_manager == apt ]]; then
-		run_quiet sudo env "${root_env[@]}" apt-get -qq update
+		# install.sh adds every repository first and updates apt's lists once (LINUX_TOOLBOX_APT_FRESH=1).
+		if ((repository_added)) || [[ ${LINUX_TOOLBOX_APT_FRESH:-0} != 1 ]]; then
+			run_quiet sudo env "${root_env[@]}" apt-get -qq update
+		fi
 		run_quiet sudo env "${root_env[@]}" apt-get -o DPkg::Lock::Timeout=300 install -y -qq claude-code
 	else
 		# --best: dnf otherwise skips the upgrade of a package that is already installed.
@@ -355,12 +368,26 @@ install_claude_package() {
 	fi
 }
 
-if [[ $mode != setup ]] && selected claude; then
-	# Users on the stable channel run a release about a week behind 'latest'; compare with their channel.
+# Users on the stable channel run a release about a week behind 'latest'; install and compare with their channel.
+claude_channel() {
 	case $(jq -r '.autoUpdatesChannel // empty' "$claude_dir/settings.json" 2>/dev/null) in
 	stable | rc) channel=stable ;;
 	*) channel=latest ;;
 	esac
+}
+
+# --sources: the repository alone, where the step below would install the package from it. A Claude Code from
+# elsewhere (npm, say) that is up to date stays as it is, so that step decides, and updates the lists itself.
+if [[ $mode == sources ]]; then
+	if selected claude && [[ $pkg_manager == apt ]] && { native_claude || ! command -v claude >/dev/null; }; then
+		claude_channel
+		add_claude_repository
+	fi
+	exit 0
+fi
+
+if [[ $mode != setup ]] && selected claude; then
+	claude_channel
 	latest=$(fetch_url "https://downloads.claude.ai/claude-code-releases/$channel" 2>/dev/null || true)
 	if [[ -n $pkg_manager ]]; then
 		# A copy from the native installer is replaced by the package even when it is up to date.

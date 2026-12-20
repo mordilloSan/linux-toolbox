@@ -54,7 +54,7 @@ step() {
 
 selected() { [[ " $components " == *" $1 "* ]]; }
 
-# The desktop items, in the order they run: apps before the dock pins them, Firefox before the Ubuntu cleanup.
+# The desktop items, in the order they run: apps before the dock pins them.
 desktop_keys=(upgrade firefox vscode claude-desktop libreoffice software gnome extensions look updaters debloat)
 desktop_labels=('System upgrade: apt upgrade and autoremove' 'Firefox .deb from Mozilla, auto-updated'
 	'VS Code .deb from Microsoft, auto-updated' 'Claude Desktop .deb from Anthropic, auto-updated'
@@ -373,8 +373,66 @@ main() {
 	as_root=(sudo env "LINUX_TOOLBOX_NONINTERACTIVE=${LINUX_TOOLBOX_NONINTERACTIVE:-0}" "${root_env[@]}" bash)
 	commands=()
 
-	# First, so the installs below start from current packages.
-	! selected upgrade || run_desktop_step upgrade
+	# The Ubuntu cleanup comes first: nothing below then upgrades what it removes, or installs beside it. It
+	# deletes every Snap's data. The Firefox item copies the Snap profile before that; without it, ask.
+	if selected cleanup && [[ -d $HOME/snap/firefox/common/.mozilla/firefox && ! -d $HOME/.mozilla/firefox ]]; then
+		if selected firefox; then
+			[[ -n $desktop_script ]] || desktop_script=$(load_script desktop/install-desktop.sh)
+			step "Firefox profile"
+			bash -c "$desktop_script" -- --snap-profile || fail "Unable to copy Firefox's Snap profile."
+		elif ! confirm "The cleanup deletes Firefox's Snap profile (bookmarks, passwords) in ~/snap/firefox. Delete it?"; then
+			notice "Ubuntu cleanup skipped. Tick Firefox in the desktop items to copy the profile, or back it up."
+			components=${components/cleanup/}
+		fi
+	fi
+	if selected cleanup; then
+		step "Ubuntu cleanup"
+		# The steps below download with curl, and the cleanup removes one that is a Snap.
+		if [[ $(command -v curl || true) == /snap/* ]]; then
+			info "Installing the distribution's curl in place of the Snap..."
+			sudo env "${root_env[@]}" apt-get -o DPkg::Lock::Timeout=300 install -y -qq curl >/dev/null ||
+				fail "Unable to install curl."
+		fi
+		load_script server/ubuntu-cleanup.sh | sudo bash
+		hash -r
+		ok "Ubuntu cleanup complete"
+	fi
+
+	# Then every apt repository and its key, and one update of apt's lists for all the steps below, which the
+	# system upgrade starts with. LINUX_TOOLBOX_APT_FRESH=1 tells each step that the lists have its repository.
+	if [[ $pkg_manager == apt ]]; then
+		desktop_sources=()
+		for component in firefox vscode claude-desktop; do
+			! selected "$component" || desktop_sources+=("$component")
+		done
+		if selected packages || selected claude || ((${#desktop_sources[@]})); then
+			step "Package repositories"
+			if selected packages; then
+				load_script common/install-dependencies.sh | "${as_root[@]}" -s -- --sources
+			fi
+			if selected claude; then
+				[[ -n $ai_tools_script ]] || ai_tools_script=$(load_script common/install-ai-tools.sh)
+				bash -c "$ai_tools_script" -- --sources claude </dev/null ||
+					fail "Unable to add the Claude Code repository."
+			fi
+			if ((${#desktop_sources[@]})); then
+				[[ -n $desktop_script ]] || desktop_script=$(load_script desktop/install-desktop.sh)
+				bash -c "$desktop_script" -- --sources "${desktop_sources[@]}" ||
+					fail "Unable to add the desktop apps' repositories."
+			fi
+			if ! selected upgrade; then
+				info "Updating package lists..."
+				apt_update sudo env LC_ALL=C "${root_env[@]}"
+			fi
+			ok "Package repositories added"
+		fi
+		# So the installs below start from current packages.
+		! selected upgrade || run_desktop_step upgrade
+		if selected upgrade || selected packages || selected claude || ((${#desktop_sources[@]})); then
+			export LINUX_TOOLBOX_APT_FRESH=1
+			as_root=(sudo env LINUX_TOOLBOX_APT_FRESH=1 "${as_root[@]:2}")
+		fi
+	fi
 
 	if selected packages; then
 		run_step "System dependencies"
@@ -476,24 +534,11 @@ main() {
 		fi
 	fi
 
-	# The cleanup deletes every Snap's data. The Firefox item above copies the Snap profile; without it, ask.
-	if selected cleanup && [[ -d $HOME/snap/firefox/common/.mozilla/firefox && ! -d $HOME/.mozilla/firefox ]] &&
-		! confirm "The cleanup deletes Firefox's Snap profile (bookmarks, passwords) in ~/snap/firefox. Delete it?"; then
-		notice "Ubuntu cleanup skipped. Tick Firefox in the desktop items to copy the profile, or back it up."
-		components=${components/cleanup/}
-	fi
-
-	# Before the check, so a kept Snap tool that the cleanup removes is reported missing.
-	if selected cleanup; then
-		step "Ubuntu cleanup"
-		load_script server/ubuntu-cleanup.sh | sudo bash
-		ok "Ubuntu cleanup complete"
-		# A gh Snap pointed Git's GitHub sign-in into /snap, which the cleanup just removed.
-		if [[ $(git config --global --get-regexp '^credential\..*helper$' 2>/dev/null) == *'!/snap/'* ]] &&
-			command -v gh >/dev/null; then
-			gh auth setup-git --hostname github.com </dev/null ||
-				notice "Run gh auth setup-git to repair Git's GitHub sign-in."
-		fi
+	# A gh Snap pointed Git's GitHub sign-in into /snap, which the cleanup removed at the start.
+	if selected cleanup && command -v gh >/dev/null &&
+		[[ $(git config --global --get-regexp '^credential\..*helper$' 2>/dev/null) == *'!/snap/'* ]]; then
+		gh auth setup-git --hostname github.com </dev/null ||
+			notice "Run gh auth setup-git to repair Git's GitHub sign-in."
 	fi
 
 	step "Verifying installation"

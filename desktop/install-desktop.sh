@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Desktop setup for GNOME on apt systems (made on Ubuntu 26.10): apps from their makers' signed apt repositories,
 # the upstream GNOME Shell session and extensions, the Adwaita look, and a cleanup of what a desktop does not use.
-# Usage: install-desktop.sh [--status] [STEP...]   (no step means all, in this order)
+# Usage: install-desktop.sh [--status | --sources] [STEP...]   (no step means all, in this order)
+#        install-desktop.sh --snap-profile
 #   upgrade         apt upgrade, then autoremove and autoclean
 #   firefox         Firefox .deb from Mozilla with the language pack for your locale, updated by
 #                   unattended-upgrades; copies the Snap profile
@@ -23,6 +24,9 @@
 #   debloat         Remove telemetry, crash reporters, server and VM packages, the Help app, and Chinese
 #                   input methods where they are not in use
 #   --status        print one "step<TAB>state" line per step; changes nothing
+#   --sources       only add the keys, apt repositories and apt settings of the given steps, without updating
+#                   apt's lists or installing anything: install.sh adds every repository first, then updates once
+#   --snap-profile  only copy Firefox's Snap profile to ~/.mozilla/firefox, before the Ubuntu cleanup deletes it
 # Runs as your regular user, since GNOME settings belong to the user; it uses sudo for system changes.
 set -euo pipefail
 
@@ -36,10 +40,17 @@ require_user
 
 all_steps=(upgrade firefox vscode claude-desktop libreoffice software gnome extensions look updaters debloat)
 status=0
-if [[ ${1:-} == --status ]]; then
+mode=steps
+case ${1:-} in
+--status)
 	status=1
 	shift
-fi
+	;;
+--sources | --snap-profile)
+	mode=${1#--}
+	shift
+	;;
+esac
 (($#)) || set -- "${all_steps[@]}"
 for step; do
 	[[ " ${all_steps[*]} " == *" $step "* ]] || {
@@ -272,6 +283,16 @@ install_key() {
 	changed=1
 }
 
+# Update apt's lists for a step that installs from a repository. Every repository is added before the first
+# update, by install.sh (which then sets LINUX_TOOLBOX_APT_FRESH=1) and by this script for its own steps, so one
+# update serves them all: a step updates again only when it wrote a source itself (the caller's changed=1).
+refresh_lists() {
+	if ((changed)) || [[ ${LINUX_TOOLBOX_APT_FRESH:-0} != 1 ]]; then
+		apt_get update
+		LINUX_TOOLBOX_APT_FRESH=1
+	fi
+}
+
 # Have unattended-upgrades update packages from this origin in the background, as it does for the distribution.
 auto_update() {
 	write_root_file "/etc/apt/apt.conf.d/51unattended-upgrades-$1" "Unattended-Upgrade::Origins-Pattern {
@@ -298,6 +319,39 @@ language_pack() {
 }
 
 # ---------- Firefox helpers ----------
+# Print the process ids of the Snap's Firefox. Found by the program each process runs, not by its command line:
+# install.sh runs this script with bash -c, so the script's own text, which names the Snap's folder, is on a
+# command line too, and pgrep -f would always find it.
+snap_firefox_pids() {
+	local exe
+	for exe in /proc/[0-9]*/exe; do
+		[[ $(readlink "$exe" 2>/dev/null) == /snap/firefox/* ]] || continue
+		exe=${exe%/exe}
+		echo "${exe##*/}"
+	done
+}
+
+# Bookmarks, passwords and add-ons come along from the Snap, which the Ubuntu cleanup deletes. Firefox must be
+# closed for the copy to be whole: it is asked to quit, after a yes.
+copy_snap_profile() {
+	local pids tries=0
+	[[ -d $snap_profile && ! -d $HOME/.mozilla/firefox ]] || return 0
+	mapfile -t pids < <(snap_firefox_pids)
+	if ((${#pids[@]})); then
+		confirm "Firefox is open. Close it now, so that its Snap profile can be copied whole?" ||
+			fail "Close Firefox first, so that its Snap profile can be copied whole."
+		info "Closing Firefox..."
+		kill "${pids[@]}" 2>/dev/null || true
+		while mapfile -t pids < <(snap_firefox_pids) && ((${#pids[@]})); do
+			((++tries < 40)) || fail "Firefox is still running. Close it, then run this again."
+			sleep 0.5
+		done
+	fi
+	mkdir -p "$HOME/.mozilla"
+	cp -a "$snap_profile" "$HOME/.mozilla/firefox"
+	ok "Firefox's Snap profile copied to ~/.mozilla/firefox"
+}
+
 # Succeeds when the given firefox version is one that apt's package lists have from Mozilla's repository.
 from_mozilla() {
 	apt-cache madison firefox 2>/dev/null |
@@ -616,6 +670,7 @@ fi
 step_upgrade() {
 	info "Updating package lists..."
 	apt_get update
+	LINUX_TOOLBOX_APT_FRESH=1
 	info "Upgrading packages..."
 	# --allow-downgrades: Ubuntu's firefox package (1:1snap1, an installer for the Snap) sorts above
 	# Mozilla's real version, so moving to Mozilla's package is a downgrade to apt.
@@ -629,12 +684,10 @@ step_upgrade() {
 	ok "Packages upgraded"
 }
 
-# The same as Mozilla's script on linux.firefox.com, plus background updates and a copy of the Snap profile.
-step_firefox() {
-	local key=/etc/apt/keyrings/packages.mozilla.org.asc changed=0 pack
-	if [[ -d $snap_profile && ! -d $HOME/.mozilla/firefox ]] && pgrep -f /snap/firefox/ >/dev/null; then
-		fail "Close Firefox first, so that its Snap profile can be copied whole."
-	fi
+# Each sources_<step> adds what apt needs to install that step's package: the key, the repository and its apt
+# settings. It sets the caller's changed=1 when it wrote any of them.
+sources_firefox() {
+	local key=/etc/apt/keyrings/packages.mozilla.org.asc
 	if ! kept_source mozilla.sources 'packages\.mozilla\.org/apt' Mozilla; then
 		install_key https://packages.mozilla.org/apt/repo-signing-key.gpg "$key" 35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3
 		write_root_file /etc/apt/sources.list.d/mozilla.sources "Types: deb
@@ -648,8 +701,15 @@ Signed-By: $key"
 Pin: origin packages.mozilla.org
 Pin-Priority: 1000"
 	auto_update mozilla site=packages.mozilla.org
+}
+
+# The same as Mozilla's script on linux.firefox.com, plus background updates and a copy of the Snap profile.
+step_firefox() {
+	local changed=0 pack
+	copy_snap_profile
+	sources_firefox
 	if ((changed)) || ! pkg_installed firefox || ! from_mozilla "$(dpkg-query -W -f='${Version}' firefox)"; then
-		apt_get update
+		refresh_lists
 		# apt-get update succeeds even when it could not reach a repository, and the install would then take
 		# the distribution's firefox package: on Ubuntu, the one that installs the Snap.
 		from_mozilla "$(pkg_candidate firefox)" ||
@@ -660,16 +720,10 @@ Pin-Priority: 1000"
 	ok "Firefox $(deb_version firefox) from Mozilla"
 	pack=$(language_pack firefox-l10n)
 	[[ -z $pack ]] || apt_install "$pack"
-	# Bookmarks, passwords and add-ons come along from the Snap, which the Ubuntu cleanup deletes.
-	if [[ -d $snap_profile && ! -d $HOME/.mozilla/firefox ]]; then
-		mkdir -p "$HOME/.mozilla"
-		cp -a "$snap_profile" "$HOME/.mozilla/firefox"
-		ok "Firefox's Snap profile copied to ~/.mozilla/firefox"
-	fi
 }
 
-step_vscode() {
-	local key=/etc/apt/keyrings/packages.microsoft.asc changed=0
+sources_vscode() {
+	local key=/etc/apt/keyrings/packages.microsoft.asc
 	if ! kept_source vscode.sources 'packages\.microsoft\.com/repos/code' 'VS Code'; then
 		install_key https://packages.microsoft.com/keys/microsoft.asc "$key" BC528686B50D79E339D3721CEB3E94ADBE1229CF
 		write_root_file /etc/apt/sources.list.d/vscode.sources "Types: deb
@@ -682,8 +736,13 @@ Signed-By: $key"
 	# Otherwise the package adds a vscode.list of its own, the same source twice.
 	echo 'code code/add-microsoft-repo boolean false' | sudo debconf-set-selections
 	auto_update vscode 'origin=code stable'
+}
+
+step_vscode() {
+	local changed=0
+	sources_vscode
 	if ((changed)) || ! pkg_installed code; then
-		apt_get update
+		refresh_lists
 	fi
 	apt_install code
 	ok "VS Code $(deb_version code) from Microsoft"
@@ -698,8 +757,8 @@ Signed-By: $key"
 	fi
 }
 
-step_claude_desktop() {
-	local key=/usr/share/keyrings/claude-desktop-archive-keyring.asc changed=0
+sources_claude_desktop() {
+	local key=/usr/share/keyrings/claude-desktop-archive-keyring.asc
 	if ! kept_source claude-desktop.list 'downloads\.claude\.ai/claude-desktop/apt' 'Claude Desktop'; then
 		# No fingerprint to pin: the key is trusted as served over HTTPS from downloads.claude.ai.
 		install_key https://downloads.claude.ai/claude-desktop/key.asc "$key"
@@ -707,8 +766,13 @@ step_claude_desktop() {
 			"deb [arch=amd64,arm64 signed-by=$key] https://downloads.claude.ai/claude-desktop/apt/stable stable main"
 	fi
 	auto_update claude-desktop site=downloads.claude.ai
+}
+
+step_claude_desktop() {
+	local changed=0
+	sources_claude_desktop
 	if ((changed)) || ! pkg_installed claude-desktop; then
-		apt_get update
+		refresh_lists
 	fi
 	apt_install claude-desktop
 	ok "Claude Desktop $(deb_version claude-desktop)"
@@ -972,6 +1036,16 @@ command -v curl >/dev/null || apt_install curl
 mkdir -p "$HOME/.cache"
 tmp_dir=$(mktemp -d "$HOME/.cache/linux-toolbox.XXXXXX")
 trap 'rm -rf "$tmp_dir"' EXIT
+if [[ $mode == snap-profile ]]; then
+	copy_snap_profile
+	exit 0
+fi
+# Every repository first, so that the first update of apt's lists reads them all.
+changed=0
+for step; do
+	! declare -F "sources_${step//-/_}" >/dev/null || "sources_${step//-/_}"
+done
+[[ $mode != sources ]] || exit 0
 for step; do
 	"step_${step//-/_}"
 done
