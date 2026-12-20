@@ -15,8 +15,9 @@
 #                   session in place of the Ubuntu session and Ubuntu's extensions
 #   extensions      Bluetooth Battery Meter, Media Controls and Vitals (left off) from extensions.gnome.org, and
 #                   Dock Glass from its GitHub releases, with the settings of every extension the toolbox installs
-#   look           Adwaita in every app (following light/dark), Yaru icons, orange accent, Ubuntu wallpaper,
-#                   minimize/maximize buttons, and Firefox, Claude and VS Code pinned to the dock
+#   look           Adwaita in every app (following light/dark), Yaru icons, the Ubuntu logo on the dock's
+#                   Show Apps button, orange accent, Ubuntu wallpaper, minimize/maximize buttons, and Firefox,
+#                   Claude and VS Code pinned to the dock
 #   updaters        Remove Ubuntu's Software Updater, its notices and its release-upgrade window, where
 #                   GNOME Software shows the updates
 #   debloat         Remove telemetry, crash reporters, server and VM packages, and the Help app
@@ -148,6 +149,11 @@ snap_profile=$HOME/snap/firefox/common/.mozilla/firefox
 claude_extension=anthropic.claude-code
 libreoffice_apps=(writer calc impress)
 theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
+# Dash to Dock asks the icon theme for view-app-grid-<session mode>-symbolic on its Show Apps button, and shows
+# the plain grid when there is none. Yaru has the Ubuntu logo under the Ubuntu session's name only; the look step
+# links it under the GNOME session's ("user") in your own hicolor folder, which every icon theme falls back to.
+ubuntu_logo=/usr/share/icons/Yaru/scalable/actions/view-app-grid-ubuntu-symbolic.svg
+show_apps_icon=$HOME/.local/share/icons/hicolor/scalable/actions/view-app-grid-user-symbolic.svg
 # Lets unattended-upgrades install Ubuntu's bug-fix updates (the -updates pocket), not only its security fixes.
 ubuntu_updates_conf=/etc/apt/apt.conf.d/51unattended-upgrades-ubuntu-updates
 
@@ -869,6 +875,11 @@ EOF
 		apt_install yaru-theme-icon
 		sudo apt-mark manual yaru-theme-icon >/dev/null
 		gnome_set org.gnome.desktop.interface icon-theme Yaru-dark
+		# A link, so the icon follows Yaru's updates.
+		if [[ -f $ubuntu_logo ]]; then
+			mkdir -p "${show_apps_icon%/*}"
+			ln -sfn "$ubuntu_logo" "$show_apps_icon"
+		fi
 	fi
 	gnome_set org.gnome.desktop.interface accent-color orange
 	gnome_set org.gnome.desktop.sound theme-name freedesktop
