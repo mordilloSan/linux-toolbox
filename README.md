@@ -115,10 +115,10 @@ The Go step builds its tools from source with `go install`, as you, into Go's to
 Each release also has answers for the Debian installer, so that a new Debian testing install with GNOME asks only what is yours to answer. Boot Debian's installer, choose **Advanced options > Automated install**, or press `e` (UEFI) or `Tab` (BIOS) at **Graphical install**, and add to the kernel line:
 
 ```text
-auto=true priority=high url=https://github.com/mordilloSan/linux-toolbox/releases/latest/download/debian-preseed.cfg
+auto=true priority=high domain=lan url=https://github.com/mordilloSan/linux-toolbox/releases/latest/download/debian-preseed.cfg
 ```
 
-The installer then asks for the host name and domain, your name, user name and password, and how to partition the disk. Everything else is answered by [`installers/debian-preseed.cfg`](installers/debian-preseed.cfg):
+The installer then asks for the host name (`domain=lan` answers the network domain, which it asks before reading the answers), your name, user name and password, and how to partition the disk. Everything else is answered by [`installers/debian-preseed.cfg`](installers/debian-preseed.cfg):
 
 | | |
 |---|---|
