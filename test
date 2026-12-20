@@ -546,6 +546,13 @@ EOF
 	output=$(MOCK_INSTALLED='update-manager' PATH="$root/bin:$PATH" HOME="$root/home" \
 		bash desktop/install-desktop.sh --status updaters debloat)
 	[[ $output == $'updaters\tkept: no GNOME Software\ndebloat\tclean' ]]
+	# Chinese input methods count as packages to remove, except on a Chinese system.
+	output=$(MOCK_INSTALLED='yelp ibus-table libpinyin15' LANG=en_US.UTF-8 PATH="$root/bin:$PATH" HOME="$root/home" \
+		env -u LC_ALL -u LC_MESSAGES bash desktop/install-desktop.sh --status debloat)
+	[[ $output == $'debloat\t3 packages to remove' ]]
+	output=$(MOCK_INSTALLED='yelp ibus-table libpinyin15' LANG=zh_TW.UTF-8 PATH="$root/bin:$PATH" HOME="$root/home" \
+		env -u LC_ALL -u LC_MESSAGES bash desktop/install-desktop.sh --status debloat)
+	[[ $output == $'debloat\t1 packages to remove' ]]
 	# A misspelt step changes nothing and names the steps there are.
 	if output=$(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh firefx 2>&1); then
 		return 1

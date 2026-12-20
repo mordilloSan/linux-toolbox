@@ -20,7 +20,8 @@
 #                   Claude and VS Code pinned to the dock
 #   updaters        Remove Ubuntu's Software Updater, its notices and its release-upgrade window, where
 #                   GNOME Software shows the updates
-#   debloat         Remove telemetry, crash reporters, server and VM packages, and the Help app
+#   debloat         Remove telemetry, crash reporters, server and VM packages, the Help app, and Chinese
+#                   input methods where they are not in use
 #   --status        print one "step<TAB>state" line per step; changes nothing
 # Runs as your regular user, since GNOME settings belong to the user; it uses sudo for system changes.
 set -euo pipefail
@@ -57,6 +58,15 @@ telemetry_packages=(
 )
 # whoopsie-preferences and libinsights1 stay: GNOME Settings depends on them, and they send nothing on their own.
 unused_apps=(yelp gnome-user-docs ubuntu-docs) # the Help app and the manuals it opens
+# Chinese input methods an Ubuntu install comes with, whatever its language: the table engine with its Cangjie,
+# Quick and Wubi tables, Pinyin, Chewing, and the libraries those leave behind. IBus itself stays: GNOME types
+# through it. They stay too where chinese_input_used.
+chinese_input=(
+	ibus-table ibus-table-cangjie ibus-table-cangjie-big ibus-table-cangjie3 ibus-table-cangjie5
+	ibus-table-quick-classic ibus-table-wubi
+	ibus-libpinyin ibus-libpinyin-common libpinyin15 libpinyin-data
+	ibus-chewing libchewing3 libchewing3-data
+)
 # Ubuntu's Software Updater, its notices and its release-upgrade window: GNOME Software shows the updates instead.
 # The command-line do-release-upgrade stays, in ubuntu-release-upgrader-core.
 ubuntu_updaters=(update-manager update-notifier ubuntu-release-upgrader-gtk)
@@ -570,9 +580,18 @@ state_updaters() {
 	fi
 }
 
+# The system's language is Chinese, or one of these engines is among your input sources. Any table counts: the
+# table engine goes with the Chinese ones, and tables for other scripts need it.
+chinese_input_used() {
+	local locale=${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}
+	[[ ${locale,,} != zh* ]] || return 0
+	[[ $(gsettings get org.gnome.desktop.input-sources sources 2>/dev/null) =~ \'(table:|libpinyin|chewing) ]]
+}
+
 state_debloat() {
-	local count
-	count=$(count_installed "${telemetry_packages[@]}" "${unused_apps[@]}" spice-vdagent)
+	local count packages=("${telemetry_packages[@]}" "${unused_apps[@]}" spice-vdagent)
+	chinese_input_used || packages+=("${chinese_input[@]}")
+	count=$(count_installed "${packages[@]}")
 	if ((count)); then echo "$count packages to remove"; else echo clean; fi
 }
 
@@ -908,7 +927,7 @@ step_updaters() {
 	ok "Ubuntu's updaters removed; GNOME Software shows the updates"
 }
 
-# Telemetry, crash reports, packages for servers and VMs, and apps a desktop does not use.
+# Telemetry, crash reports, packages for servers and VMs, apps a desktop does not use, and unused input methods.
 step_debloat() {
 	local packages=("${telemetry_packages[@]}")
 	# On a virtual machine the SPICE agent shares the clipboard and resizes the screen.
@@ -928,6 +947,12 @@ step_debloat() {
 
 	purge_and_block linux-toolbox-no-unused-apps.pref "${unused_apps[@]}"
 	unpin_from_dock org.gnome.Yelp.desktop
+
+	if chinese_input_used; then
+		notice "Chinese input is in use here; its packages stay"
+	else
+		purge_and_block linux-toolbox-no-chinese-input.pref "${chinese_input[@]}"
+	fi
 
 	apt_get autoremove --purge -y
 	apt_get autoclean
