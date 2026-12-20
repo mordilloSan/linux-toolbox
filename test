@@ -1011,6 +1011,15 @@ EOF
 	[[ ! -e $root/home/.local/bin/jq && ! -e $root/home/.local/bin/rg ]]
 	grep -Fq "Removed the old copy in $root/home/.local/bin/rg" <<<"$output"
 	[[ $("$root/out/shfmt") == shfmt_v1_linux_amd64 ]]
+	# A tool that is already installed elsewhere, as Ubuntu Desktop's jq is in /usr/bin, is kept: no question and
+	# no second copy. The others still install.
+	mkdir -p "$root/distro"
+	printf '#!/bin/sh\necho distro\n' >"$root/distro/jq"
+	chmod +x "$root/distro/jq"
+	output=$(MOCK_ASSETS="$root/assets" LINUX_TOOLBOX_BIN_DIR="$root/beside" \
+		PATH="$root/bin:$root/distro" HOME="$root/home" bash common/install-shell-tools.sh </dev/null)
+	grep -Fq "jq is already installed at $root/distro/jq" <<<"$output"
+	[[ ! -e $root/beside/jq && -x $root/beside/shfmt && $output != *'[?]'* ]]
 	# A download that does not match its checksum stops the script and installs nothing.
 	for command in jq-linux-amd64 shfmt_v1_linux_amd64; do
 		status=0

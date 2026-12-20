@@ -93,10 +93,10 @@ Installed components are updated in place. Before a step replaces something you 
 | System packages | Replacing a GitHub CLI package source that has different content |
 | Go | Replacing another Go installation or a different `/etc/profile.d/go.sh` |
 | Node.js | Installing next to a Node.js that nvm does not manage (one without `npx`, or older than 22.20, is not kept), or changing a custom nvm default |
-| Shell tools | Adding a copy in `/usr/local/bin` when the tool already exists elsewhere (a Snap copy, or the toolbox's own in `~/.local/bin` from earlier versions, does not count) |
-| Prompt | Adding a Starship in `/usr/local/bin` when one exists elsewhere |
 | Release flow | Replacing a `~/.config/make/release-flow.mk` that has different content |
 | Shell setup | Removing the lines nvm's installer added to `~/.bashrc`, which load nvm at every shell start |
+
+A shell tool or a Starship that is already installed somewhere else, such as the `jq` in `/usr/bin` that Ubuntu Desktop comes with, is kept without a question, and no second copy is added in `/usr/local/bin`. A Snap copy does not count, and neither does the toolbox's own in `~/.local/bin` from earlier versions: those are replaced.
 
 When you answer yes, a settings file is first copied beside itself as `NAME.bak`: the GitHub CLI package source, `/etc/profile.d/go.sh`, `release-flow.mk`, and `~/.bashrc`. Nothing reads these copies, and a later replacement of the same file overwrites its copy. A Go installation that is replaced is not copied.
 

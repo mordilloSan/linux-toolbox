@@ -178,15 +178,15 @@ install_bin() {
 	fi
 }
 
-# Succeeds when the toolbox should install $1: it is missing, or the copy on PATH is its own, from a Snap
-# (sandboxed away from home files, and the Ubuntu cleanup deletes it), or the user wants the latest beside another.
+# Succeeds when the toolbox should install $1: it is missing, or the copy on PATH is its own or from a Snap
+# (sandboxed away from home files, and the Ubuntu cleanup deletes it). Any other copy is kept, with no second
+# one beside it: Ubuntu Desktop comes with jq in /usr/bin, and the distribution updates it.
 wanted() {
 	local existing
 	existing=$(command -v "$1" || true)
 	[[ -z $existing || $existing == "$bin_dir/$1" || $existing == "$HOME/.local/bin/$1" || $existing == /snap/* ]] &&
 		return 0
-	confirm "$1 found at $existing. Also install the latest $1 in $bin_dir?" && return 0
-	notice "Kept $existing"
+	ok "$1 is already installed at $existing"
 	return 1
 }
 
