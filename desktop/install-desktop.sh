@@ -17,8 +17,9 @@
 #                   Bluetooth earbuds; adds Flatpak and Flathub where they are missing
 #   gnome           Dhruva (the dock) and AppIndicator from extensions.gnome.org, Extension Manager, and the
 #                   GNOME session in place of the Ubuntu session and Ubuntu's extensions
-#   extensions      Bluetooth Battery Meter and Vitals (left off) from extensions.gnome.org, with the settings
-#                   of every extension the toolbox installs and the Ubuntu logo on the dock's Show Apps button
+#   extensions      Bluetooth Battery Meter, Hide Top Bar and Vitals (left off) from extensions.gnome.org, with
+#                   the settings of every extension the toolbox installs and the Ubuntu logo on the dock's
+#                   Show Apps button
 #   look           Adwaita in every app (following light/dark), Yaru icons, orange accent, Ubuntu wallpaper,
 #                   minimize/maximize buttons, Super+D to show the desktop, and Firefox, Claude and VS Code
 #                   pinned to the dock
@@ -87,7 +88,7 @@ ubuntu_updaters=(update-manager update-notifier ubuntu-release-upgrader-gtk)
 yaru_packages=(yaru-theme-gtk yaru-theme-sound)
 gnome_extensions=(dhruva@narkagni appindicatorsupport@rgcjonas.gmail.com)
 # The extensions step's own.
-more_extensions=(Bluetooth-Battery-Meter@maniacx.github.com Vitals@CoreCoding.com)
+more_extensions=(Bluetooth-Battery-Meter@maniacx.github.com hidetopbar@mathieu.bidon.ca Vitals@CoreCoding.com)
 # Installed but not turned on: switch it on in Extension Manager when you want it.
 off_extensions=(Vitals@CoreCoding.com)
 # The settings of the extensions from both steps, as dconf dump /org/gnome/shell/extensions/ prints them; other
@@ -134,11 +135,13 @@ show-app-separator=true
 show-apps-preview=true
 show-clock=false
 show-desktop-button=false
-show-home=true
+show-home=false
 show-module-separator=true
+show-mounts=true
 show-music-pill=true
 show-notification-badges=true
 show-on-all-monitors=true
+show-trash=true
 show-unpinned-apps=true
 stroke-opacity=10
 stroke-width=1
@@ -146,6 +149,7 @@ use-24h-clock=true
 use-old-grid-icon=false
 
 [appindicator]
+compact-mode-enabled=true
 icon-brightness=0.0
 icon-contrast=0.0
 icon-opacity=240
@@ -168,6 +172,15 @@ level-indicator-custom-colors=['#ff7800', '#ff7800', '#15c931', '#15c931', '#15c
 level-indicator-type=0
 popup-in-quick-settings=false
 swap-icon-text=true
+
+[hidetopbar]
+enable-active-window=false
+enable-intellihide=false
+hot-corner=true
+keep-round-corners=true
+mouse-sensitive=true
+mouse-triggers-overview=false
+show-in-overview=true
 
 [vitals]
 battery-colors=@as []
