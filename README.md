@@ -130,7 +130,7 @@ The installer then asks for the host name and domain, your name, user name and p
 
 At the end, the installer runs [`installers/debian-late.sh`](installers/debian-late.sh), which it downloads from beside the answers. It removes apps of Debian's GNOME that the toolbox leaves out: Evolution, Contacts, Calendar, the Help app and its documents, the Orca screen reader, Weather, Maps, Clocks, Characters and the GNOME Tour. Connections stays, and so does Tecla, the on-screen keyboard, which GNOME Shell depends on. They come with the `gnome-core` package, which goes with them, so the script first marks the rest of what it brings as installed on purpose, with the color emoji font and Geoclue (location for the automatic time zone and Night Light): apt's autoremove then keeps GNOME. It also sets the formats above.
 
-The install sets up Debian only. Log in, then run the toolbox as on any other distribution.
+Then it runs the toolbox, from the release's `install.sh`, also downloaded from beside the answers: its [system part](#options) right away, as root, logged to `/var/log/linux-toolbox/system.log`, and its user part at each user's first login, as that user, from a login item in `/etc/xdg/autostart`. That one runs once a user, logs to `~/.local/state/linux-toolbox/first-login.log`, says when it is done, and tries again at the next login if it did not finish. Log out and back in afterwards to start the GNOME extensions. Git identity and GitHub sign-in, and the release flow that needs it, wait for a run of `install.sh` with Git setup ticked.
 
 ## Desktop
 

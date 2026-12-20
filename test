@@ -2061,7 +2061,7 @@ test_debian_install() {
 		debconf-set-selections -c installers/debian-preseed.cfg
 	fi
 	# The installer fetches the script from beside the answers, under its release name.
-	grep -Fqx 'd-i preseed/late_command string preseed_fetch debian-late.sh /target/tmp/debian-late.sh && in-target sh /tmp/debian-late.sh' \
+	grep -Fqx 'd-i preseed/late_command string preseed_fetch debian-late.sh /target/tmp/debian-late.sh && preseed_fetch install.sh /target/tmp/linux-toolbox-install.sh && in-target sh /tmp/debian-late.sh' \
 		installers/debian-preseed.cfg
 	# The README gives the same boot line as the answers.
 	boot_line=$(sed -n 's/^#   \(auto=true .*\)/\1/p' installers/debian-preseed.cfg)
@@ -2083,16 +2083,45 @@ EOF
 	for command in apt-cache dpkg-query apt-mark apt-get update-locale; do
 		ln -s mock "$root/bin/$command"
 	done
-	cp installers/debian-late.sh "$root/late.sh"
+	# Its system paths move into the test folder. install.sh is a stand-in that records the part it was given.
+	mkdir -p "$root/fs/tmp" "$root/fs/etc/xdg/autostart"
+	# shellcheck disable=SC2016
+	printf '%s\n' 'echo "install.sh $LINUX_TOOLBOX_PART $LINUX_TOOLBOX_ENVIRONMENT $LINUX_TOOLBOX_SCOPE $(id -un)" >>"$MOCK_LOG"' \
+		'[ "${MOCK_FAIL:-}" != "$LINUX_TOOLBOX_PART" ]' >"$root/fs/tmp/linux-toolbox-install.sh"
+	sed -E "s#(/usr/local/|/etc/xdg/|/var/log/|/tmp/)#$root/fs\\1#g" installers/debian-late.sh >"$root/late.sh"
 	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_INSTALLED='gnome-shell orca gnome-connections firefox-esr fonts-noto-color-emoji' \
 		sh "$root/late.sh"
 	grep -Fqx 'apt-mark manual fonts-noto-color-emoji gnome-shell gnome-connections firefox-esr' "$root/log"
 	grep -Fqx 'apt-get purge -y orca' "$root/log"
 	grep -Fqx 'apt-get autoremove --purge -y' "$root/log"
 	grep -q '^update-locale LANG=en_US.UTF-8 LANGUAGE=en_US:en LC_NUMERIC=pt_PT.UTF-8 .* LC_TELEPHONE=pt_PT.UTF-8$' "$root/log"
+	# The toolbox's system part runs as root here (as the tests' user), for a full desktop install.
+	grep -Fqx "install.sh system desktop full $(id -un)" "$root/log"
+	[[ ! -e $root/fs/tmp/linux-toolbox-install.sh && -s $root/fs/usr/local/share/linux-toolbox/install.sh ]]
+	# Every user's first login runs the user part once, with the same install.sh, and says how it went.
+	output=$(<"$root/fs/etc/xdg/autostart/linux-toolbox-first-login.desktop")
+	[[ $output == *"Exec=$root/fs/usr/local/libexec/linux-toolbox/first-login"* && $output == *'OnlyShowIn=GNOME;'* ]]
+	shellcheck -s sh "$root/fs/usr/local/libexec/linux-toolbox/first-login"
+	cat >"$root/bin/gdbus" <<'EOF'
+#!/usr/bin/env bash
+echo "notify ${12}" >>"$MOCK_LOG"
+EOF
+	chmod +x "$root/bin/gdbus"
+	: >"$root/log"
+	PATH="$root/bin:$PATH" HOME="$root/home" MOCK_LOG="$root/log" MOCK_FAIL=user \
+		"$root/fs/usr/local/libexec/linux-toolbox/first-login"
+	grep -Fqx 'notify Setup did not finish' "$root/log"
+	[[ ! -e $root/home/.local/state/linux-toolbox/first-login-done ]]
+	PATH="$root/bin:$PATH" HOME="$root/home" MOCK_LOG="$root/log" "$root/fs/usr/local/libexec/linux-toolbox/first-login"
+	grep -Fqx "install.sh user desktop full $(id -un)" "$root/log"
+	grep -Fqx 'notify Setup finished' "$root/log"
+	[[ -e $root/home/.local/state/linux-toolbox/first-login-done ]]
+	: >"$root/log"
+	PATH="$root/bin:$PATH" HOME="$root/home" MOCK_LOG="$root/log" "$root/fs/usr/local/libexec/linux-toolbox/first-login"
+	[[ ! -s $root/log ]]
 	# It deletes itself from the new system.
 	[[ ! -e $root/late.sh ]]
-	pass 'Debian install: answers, GNOME apps left out and kept, formats'
+	pass 'Debian install: answers, GNOME apps left out and kept, formats, toolbox system part and first login'
 }
 
 tests=(test_installer_orchestration test_bundle test_menu test_download_helper test_lib_loading test_desktop_status test_desktop_ubuntu_leftovers test_dhruva_fixes_check test_desktop_firefox test_node_installer

@@ -405,6 +405,8 @@ main() {
 		sudo -v || fail "Unable to authenticate with sudo."
 	fi
 
+	# An OS installer's environment leaves /usr/local/bin, where the toolbox puts its programs, off PATH.
+	[[ :$PATH: == *:/usr/local/bin:* ]] || PATH=/usr/local/bin:$PATH
 	# Detect tools from earlier runs that are not on the default PATH yet.
 	export PATH="${NVM_DIR:-$HOME/.nvm}/versions/node/current/bin:$HOME/.local/bin:$PATH"
 	choose_environment
