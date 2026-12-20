@@ -9,8 +9,8 @@
 #   vscode          VS Code .deb from Microsoft, updated by unattended-upgrades, with the Claude Code extension
 #   claude-desktop  Claude Desktop from Anthropic's apt repository, updated by unattended-upgrades
 #   libreoffice     LibreOffice Writer, Calc and Impress .debs from the distribution, with the language pack for
-#                   your locale and, on GNOME, its GNOME integration; the dock gets the Start Center with the
-#                   toolbox's icon in place of Writer
+#                   your locale and, on GNOME, its GNOME integration and GNOME's Document Scanner; the dock gets
+#                   the Start Center with the toolbox's icon in place of Writer
 #   software        GNOME Software, the app store, with its plugins for apt packages and Flatpak, and Flathub;
 #                   on Ubuntu, unattended-upgrades also installs Ubuntu's bug-fix updates (-updates)
 #   gnome           Dash to Dock and AppIndicator from extensions.gnome.org, Extension Manager, and the GNOME
@@ -823,14 +823,16 @@ step_claude_desktop() {
 
 # LibreOffice's word processor, spreadsheet and slides from the distribution, which updates them with the rest
 # of the system. libreoffice-gnome draws them with GTK and opens files from GNOME's network places.
-# On GNOME the dock gets the Start Center with the toolbox's icon, and Writer leaves it.
+# On GNOME the dock gets the Start Center with the toolbox's icon, and Writer leaves it; GNOME's Document
+# Scanner (simple-scan) comes along, to scan pages into a PDF.
 step_libreoffice() {
 	local packages=("${libreoffice_apps[@]/#/libreoffice-}") pack
-	! have_gnome || packages+=(libreoffice-gnome)
+	! have_gnome || packages+=(libreoffice-gnome simple-scan)
 	pack=$(language_pack libreoffice-l10n)
 	[[ -z $pack ]] || packages+=("$pack")
 	apt_install "${packages[@]}"
 	ok "LibreOffice $(deb_version libreoffice-core): Writer, Calc and Impress"
+	! pkg_installed simple-scan || ok "Document Scanner $(deb_version simple-scan)"
 
 	have_gnome && [[ -f $system_apps/$startcenter.desktop ]] || return 0
 	mkdir -p "$user_icons/scalable/apps" "$user_apps"

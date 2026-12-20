@@ -403,6 +403,7 @@ apt-get)
 		firefox*) echo "$package 150.0~build1" ;;
 		libreoffice-*) printf '%s 4:26.8.2.2-0ubuntu1\n' "$package" libreoffice-core ;;
 		gnome-software*) echo "$package 50.3-1" ;;
+		simple-scan) echo "$package 50.0-1" ;;
 		esac >>"$MOCK_STATE"
 	done
 	;;
@@ -494,14 +495,15 @@ EOF
 	[[ ! -e $fs/etc/apt/sources.list.d/mozilla.sources && ! -e $fs/etc/apt/keyrings ]]
 
 	# LibreOffice: its three apps, the GNOME integration, and the pack for the language where there is none for
-	# the region. In the dock, the Start Center with the toolbox's icon takes Writer's place.
+	# the region, with GNOME's Document Scanner. In the dock, the Start Center with the toolbox's icon takes Writer's place.
 	mkdir -p "$fs/usr/share/applications"
 	printf '%s\n' '[Desktop Entry]' 'Icon=libreoffice-startcenter' 'Exec=libreoffice %U' \
 		'[Desktop Action Writer]' 'Icon=libreoffice-writer' >"$fs/usr/share/applications/libreoffice-startcenter.desktop"
 	: >"$root/log"
 	output=$("${run[@]}" MOCK_PACKS='libreoffice-l10n-pt' LANG=pt_PT.UTF-8 bash "$root/install-desktop.sh" libreoffice)
-	[[ $(grep '^apt-get ' "$root/log") == 'apt-get '*' install -y libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gnome libreoffice-l10n-pt' ]]
+	[[ $(grep '^apt-get ' "$root/log") == 'apt-get '*' install -y libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gnome simple-scan libreoffice-l10n-pt' ]]
 	grep -Fq 'LibreOffice 26.8.2.2: Writer, Calc and Impress' <<<"$output"
+	grep -Fq 'Document Scanner 50.0' <<<"$output"
 	cmp -s desktop/libreoffice-startcenter-custom.svg \
 		"$root/home/.local/share/icons/hicolor/scalable/apps/libreoffice-startcenter-custom.svg"
 	output=$(<"$root/home/.local/share/applications/libreoffice-startcenter.desktop")
