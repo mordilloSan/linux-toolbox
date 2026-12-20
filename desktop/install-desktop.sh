@@ -12,7 +12,7 @@
 #                   your locale and, on GNOME, its GNOME integration and GNOME's Document Scanner; the dock gets
 #                   the Start Center with the toolbox's icon in place of Writer
 #   software        GNOME Software, the app store, with its plugins for apt packages and Flatpak, and Flathub;
-#                   it becomes the one updater, as on Fedora, and unattended-upgrades is switched off
+#                   it is the updater, as on Fedora, and unattended-upgrades keeps the distribution's settings
 #   budslink        BudsLink, a Flatpak from Flathub for every user: battery levels and noise control for
 #                   Bluetooth earbuds; adds Flatpak and Flathub where they are missing
 #   gnome           Dhruva (the dock) and AppIndicator from extensions.gnome.org, Extension Manager, and the
@@ -227,12 +227,13 @@ startcenter_icon=$(
 </svg>
 EOF
 )
-# GNOME Software is the one updater, as on Fedora: it downloads apt updates and installs them at a restart, so
-# what runs is always what is installed. This file switches off unattended-upgrades, which installs them under
-# the running session.
-no_unattended_conf=/etc/apt/apt.conf.d/99linux-toolbox-no-unattended-upgrades
-# The files this script wrote before, each one more origin for unattended-upgrades to install from.
-old_unattended_rules=(mozilla vscode claude-desktop ubuntu-updates)
+# GNOME Software is the updater, as on Fedora: it downloads apt updates and installs them at a restart.
+# unattended-upgrades keeps the distribution's settings, which install its security fixes in the background.
+# These are the files this script wrote before to change them: one more origin to install from each, and the
+# one that switched it off.
+apt_conf=/etc/apt/apt.conf.d
+old_unattended_files=(51unattended-upgrades-mozilla 51unattended-upgrades-vscode 51unattended-upgrades-claude-desktop
+	51unattended-upgrades-ubuntu-updates 99linux-toolbox-no-unattended-upgrades)
 
 # ---------- Package helpers ----------
 # Print the version apt would install, "(none)" when it has none, or nothing for a package it does not know.
@@ -570,6 +571,15 @@ state_libreoffice() {
 	fi
 }
 
+# Succeeds when a file this script wrote before still changes what unattended-upgrades does.
+old_unattended_left() {
+	local file
+	for file in "${old_unattended_files[@]}"; do
+		[[ ! -e $apt_conf/$file ]] || return 0
+	done
+	return 1
+}
+
 # Flathub is a system-wide Flatpak remote. Not a pipe: grep -q stops reading early, which pipefail would count.
 have_flathub() {
 	grep -qx flathub < <(flatpak remotes --system --columns=name 2>/dev/null)
@@ -584,8 +594,8 @@ state_software() {
 		echo "$version, no Flatpak plugin"
 	elif ! have_flathub; then
 		echo "$version, no Flathub"
-	elif [[ ! -e $no_unattended_conf ]]; then
-		echo "$version, unattended upgrades on"
+	elif old_unattended_left; then
+		echo "$version, earlier update settings left"
 	else
 		echo "$version"
 	fi
@@ -844,19 +854,18 @@ add_flathub() {
 
 # GNOME Software from the distribution: on Ubuntu it takes the place of the App Center, a Snap that the Ubuntu
 # cleanup removes. Its Recommends bring the plugin that lists and updates apt packages; the Flatpak plugin adds
-# Flatpak apps, from Flathub, set up for every user. It is then the one updater: unattended-upgrades is switched
-# off, with a setting that apt reads after the distribution's own.
+# Flatpak apps, from Flathub, set up for every user. unattended-upgrades goes back to the distribution's settings.
 step_software() {
-	local changed=0 rule
+	local file
 	apt_install gnome-software gnome-software-plugin-flatpak
 	add_flathub
-	write_root_file "$no_unattended_conf" 'APT::Periodic::Unattended-Upgrade "0";'
-	for rule in "${old_unattended_rules[@]}"; do
-		rule=${no_unattended_conf%/*}/51unattended-upgrades-$rule
-		[[ ! -e $rule ]] || sudo rm -f -- "$rule"
-	done
+	if old_unattended_left; then
+		for file in "${old_unattended_files[@]}"; do
+			sudo rm -f -- "$apt_conf/$file"
+		done
+		ok "unattended-upgrades is back to the distribution's settings"
+	fi
 	ok "GNOME Software $(deb_version gnome-software) with Flatpak and Flathub"
-	ok "Updates install at a restart, through GNOME Software; unattended-upgrades is off"
 }
 
 # BudsLink shows the battery of Bluetooth earbuds and their case, and sets their noise control. It is a Flatpak
