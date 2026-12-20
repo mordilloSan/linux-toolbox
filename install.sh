@@ -251,9 +251,12 @@ choose_components() {
 		while IFS=$'\t' read -r name state; do
 			desktop_state[$name]=$state
 		done < <(cat -- "$state_dir/desktop" 2>/dev/null || true)
-		keys+=("${desktop_keys[@]}")
-		labels+=("${desktop_labels[@]}")
-		for name in "${desktop_keys[@]}"; do
+		for i in "${!desktop_keys[@]}"; do
+			name=${desktop_keys[i]}
+			# The two cleanups of what Ubuntu adds to a desktop are offered on Ubuntu alone.
+			[[ $distro == ubuntu || ($name != updaters && $name != debloat) ]] || continue
+			keys+=("$name")
+			labels+=("${desktop_labels[i]}")
 			states+=("${desktop_state[$name]:-unknown}")
 		done
 	fi

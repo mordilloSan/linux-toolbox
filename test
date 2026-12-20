@@ -194,6 +194,13 @@ EOF
 	[[ $output != *'Upstream GNOME Shell done'* && $output != *'Ubuntu cleanup complete'* ]]
 	[[ $(grep -c ubuntu-cleanup.sh "$root/desktop-partial" || true) == 0 ]]
 
+	# On Debian the two cleanups of what Ubuntu adds are not on the list, nor is the Ubuntu cleanup.
+	printf '%s\n' 'ID=debian' 'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"' >"$root/os-release-debian"
+	output=$("${run[@]}" MOCK_LOG="$root/desktop-debian" LINUX_TOOLBOX_ENVIRONMENT=desktop \
+		LINUX_TOOLBOX_OS_RELEASE="$root/os-release-debian" LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh")
+	grep -Eq '\[x\] 18\) GNOME look' <<<"$output"
+	[[ $output != *'Updater cleanup'* && $output != *'Desktop cleanup'* && $output != *'Ubuntu cleanup'* ]]
+
 	# A misspelt environment stops before any step.
 	if output=$("${run[@]}" MOCK_LOG="$root/stopped" LINUX_TOOLBOX_ENVIRONMENT=laptop \
 		LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh" 2>&1); then
@@ -687,6 +694,21 @@ EOF
 	output=$(MOCK_INSTALLED='update-manager' PATH="$root/bin:$PATH" HOME="$root/home" \
 		bash desktop/install-desktop.sh --status updaters debloat)
 	[[ $output == $'updaters\tkept: no GNOME Software\ndebloat\tclean' ]]
+	# Both remove what Ubuntu adds to a desktop: on another distribution they say so, whatever is installed,
+	# and change nothing.
+	printf '%s\n' 'ID=debian' 'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"' >"$root/os-release"
+	output=$(MOCK_INSTALLED='gnome-software update-manager yelp apport' LINUX_TOOLBOX_OS_RELEASE="$root/os-release" \
+		PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status updaters debloat)
+	[[ $output == $'updaters\tUbuntu only\ndebloat\tUbuntu only' ]]
+	: >"$root/sudo-log"
+	printf '#!/usr/bin/env bash\necho "$*" >>%q\n' "$root/sudo-log" >"$root/bin/sudo"
+	chmod +x "$root/bin/sudo"
+	output=$(MOCK_INSTALLED='curl gnome-software update-manager yelp apport' LINUX_TOOLBOX_OS_RELEASE="$root/os-release" \
+		PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh updaters debloat)
+	grep -Fq 'The updater cleanup is for Ubuntu; nothing to change on Debian GNU/Linux 13 (trixie)' <<<"$output"
+	grep -Fq 'The desktop cleanup is for Ubuntu; nothing to change on Debian GNU/Linux 13 (trixie)' <<<"$output"
+	[[ ! -s $root/sudo-log ]]
+	rm -f "$root/bin/sudo"
 	# Chinese input methods count as packages to remove, except on a Chinese system.
 	output=$(MOCK_INSTALLED='yelp ibus-table libpinyin15' LANG=en_US.UTF-8 PATH="$root/bin:$PATH" HOME="$root/home" \
 		env -u LC_ALL -u LC_MESSAGES bash desktop/install-desktop.sh --status debloat)

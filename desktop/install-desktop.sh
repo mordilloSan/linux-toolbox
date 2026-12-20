@@ -26,11 +26,11 @@
 #   look           Adwaita in every app (following light/dark), Yaru icons, orange accent, Ubuntu wallpaper,
 #                   minimize/maximize buttons, Super+D to show the desktop, and Firefox, Claude and VS Code
 #                   pinned to the dock
-#   updaters        Remove Ubuntu's Software Updater, its notices and its release-upgrade window, where
-#                   GNOME Software shows the updates
-#   debloat         Remove telemetry, crash reporters, server and VM packages, the Help app, Ubuntu's driver
-#                   tool where it has no driver for this hardware, and Chinese input methods where they are
-#                   not in use
+#   updaters        Ubuntu only. Remove Ubuntu's Software Updater, its notices and its release-upgrade
+#                   window, where GNOME Software shows the updates
+#   debloat         Ubuntu only. Remove telemetry, crash reporters, server and VM packages, the Help app,
+#                   Ubuntu's driver tool where it has no driver for this hardware, and Chinese input methods
+#                   where they are not in use
 #   --status        print one "step<TAB>state" line per step; changes nothing
 #   --sources       only add the keys, apt repositories and apt settings of the given steps, without updating
 #                   apt's lists or installing anything: install.sh adds every repository first, then updates once
@@ -68,6 +68,11 @@ for step; do
 done
 detect_distro
 [[ $pkg_manager == apt ]] || fail "The desktop setup needs apt (Debian, Ubuntu and their derivatives)."
+
+# The updaters and debloat steps remove what Ubuntu itself adds to a desktop, so they run on Ubuntu alone (the
+# ID in /etc/os-release, as for the Ubuntu cleanup). Elsewhere their state reads "Ubuntu only" and they change
+# nothing: Debian installs little of it, and what it shares by name (the Help app) is its own choice to keep.
+on_ubuntu() { [[ $distro == ubuntu ]]; }
 
 # What the steps remove. The status reads these lists too, so they come before any step.
 telemetry_packages=(
@@ -929,6 +934,10 @@ count_installed() {
 
 state_updaters() {
 	local count
+	on_ubuntu || {
+		echo 'Ubuntu only'
+		return
+	}
 	count=$(count_installed "${ubuntu_updaters[@]}")
 	if ((count == 0)); then
 		echo removed
@@ -966,6 +975,10 @@ drivers_tool_unused() {
 
 state_debloat() {
 	local count packages=("${telemetry_packages[@]}" "${unused_apps[@]}" spice-vdagent)
+	on_ubuntu || {
+		echo 'Ubuntu only'
+		return
+	}
 	! cloud_init_unused || packages+=(cloud-init cloud-init-base)
 	! drivers_tool_unused || packages+=(ubuntu-drivers-common)
 	chinese_input_used || packages+=("${chinese_input[@]}")
@@ -1337,6 +1350,10 @@ EOF
 # Ubuntu's own updaters give way to GNOME Software. Without it they are the only window that shows updates, so
 # they stay.
 step_updaters() {
+	on_ubuntu || {
+		notice "The updater cleanup is for Ubuntu; nothing to change on $distro_name"
+		return 0
+	}
 	if ! pkg_installed gnome-software; then
 		notice "GNOME Software is not installed, so Ubuntu's Software Updater stays; tick GNOME Software too"
 		return 0
@@ -1349,6 +1366,10 @@ step_updaters() {
 # Telemetry, crash reports, packages for servers and VMs, apps a desktop does not use, and unused input methods.
 step_debloat() {
 	local packages=("${telemetry_packages[@]}")
+	on_ubuntu || {
+		notice "The desktop cleanup is for Ubuntu; nothing to change on $distro_name"
+		return 0
+	}
 	# On a virtual machine the SPICE agent shares the clipboard and resizes the screen.
 	if [[ $(systemd-detect-virt --vm 2>/dev/null || true) == none ]]; then
 		packages+=(spice-vdagent)
