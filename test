@@ -1282,6 +1282,12 @@ test_dependency_output() (
 	rm "$list.bak"
 	(install_packages) >/dev/null
 	[[ ! -e $list.bak ]]
+	# The same source as PackageKit rewrites it (a slash after the URL, a space at the end, a blank line) is the
+	# toolbox's own too: nothing to confirm, no copy, and it is written back as the toolbox writes it.
+	printf '%s\n' "deb [arch=amd64 signed-by=$keyring] https://cli.github.com/packages/ stable main " '' >"$list"
+	output=$(LINUX_TOOLBOX_NONINTERACTIVE=1 install_packages)
+	[[ $output != *'Kept the existing GitHub CLI repository'* && ! -e $list.bak ]]
+	[[ $(<"$list") == "deb [arch=amd64 signed-by=$keyring] https://cli.github.com/packages stable main" ]]
 	# install.sh has the repository added alone first, with no packages. After its one update of apt's lists,
 	# the install leaves the repository as it is and does not update them again.
 	rm "$list" "$log.repo"
