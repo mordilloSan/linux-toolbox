@@ -27,6 +27,9 @@
 #   look           Adwaita in every app (following light/dark), minimize/maximize buttons, Super+D to show
 #                   the desktop, and Firefox, Claude and VS Code pinned to the dock; on Ubuntu also Yaru
 #                   icons, the orange accent and Ubuntu's wallpaper
+#   boot            Debian only. The maker's logo from the firmware while the system starts (Plymouth's bgrt
+#                   theme, as on Ubuntu and Fedora) in place of the kernel's messages, and the GRUB menu hidden
+#                   (Esc during its one second brings it up)
 #   updaters        Ubuntu only. Remove Ubuntu's Software Updater, its notices and its release-upgrade
 #                   window, where GNOME Software shows the updates
 #   debloat         Ubuntu only. Remove telemetry, crash reporters, server and VM packages, the Help app,
@@ -47,7 +50,7 @@ declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/li
 	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_user
 
-all_steps=(upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look updaters debloat)
+all_steps=(upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look boot updaters debloat)
 status=0
 mode=steps
 case ${1:-} in
@@ -74,6 +77,9 @@ detect_distro
 # ID in /etc/os-release, as for the Ubuntu cleanup). Elsewhere their state reads "Ubuntu only" and they change
 # nothing: Debian installs little of it, and what it shares by name (the Help app) is its own choice to keep.
 on_ubuntu() { [[ $distro == ubuntu ]]; }
+# The boot step sets up on Debian what Ubuntu and Fedora already have (ID=debian alone: a derivative such as
+# Ubuntu or Mint has its own boot screen).
+on_debian() { [[ $distro == debian ]]; }
 
 # What the steps remove. The status reads these lists too, so they come before any step.
 telemetry_packages=(
@@ -96,6 +102,28 @@ chinese_input=(
 # The command-line do-release-upgrade stays, in ubuntu-release-upgrader-core.
 ubuntu_updaters=(update-manager update-notifier ubuntu-release-upgrader-gtk)
 yaru_packages=(yaru-theme-gtk yaru-theme-sound)
+# The boot step's GRUB settings, in a file of their own that grub-mkconfig reads after /etc/default/grub.
+# LINUX_TOOLBOX_DEFAULT_DIR stands in for /etc/default, for the tests.
+default_dir=${LINUX_TOOLBOX_DEFAULT_DIR:-/etc/default}
+grub_boot_file=$default_dir/grub.d/linux-toolbox-boot.cfg
+# grub-mkconfig sources it with /bin/sh. One second of a hidden menu, not none: GRUB looks for Esc only while it
+# waits. splash starts Plymouth's logo, and loglevel=3 keeps the firmware's ACPI complaints off the screen, should
+# the logo fail; each is added once to the options already there.
+grub_boot_settings=$(
+	cat <<'EOF'
+# Written by linux-toolbox (install-desktop.sh): the maker's logo while the system starts, and no GRUB menu.
+# Press Esc while the system starts to see the menu. To undo it, delete this file and run sudo update-grub.
+GRUB_TIMEOUT=1
+GRUB_TIMEOUT_STYLE=hidden
+for linux_toolbox_option in quiet splash loglevel=3; do
+	case " $GRUB_CMDLINE_LINUX_DEFAULT " in
+	*" $linux_toolbox_option "*) ;;
+	*) GRUB_CMDLINE_LINUX_DEFAULT="${GRUB_CMDLINE_LINUX_DEFAULT:+$GRUB_CMDLINE_LINUX_DEFAULT }$linux_toolbox_option" ;;
+	esac
+done
+unset linux_toolbox_option
+EOF
+)
 gnome_extensions=(dhruva@narkagni appindicatorsupport@rgcjonas.gmail.com)
 # Where extensions installed for every user are; your own are under your home (extension_dir).
 system_extensions=/usr/share/gnome-shell/extensions
@@ -977,6 +1005,29 @@ count_installed() {
 	dpkg-query -W -f='${Status}\n' "$@" 2>/dev/null | grep -cx 'install ok installed' || true
 }
 
+# Plymouth's theme, as plymouth-set-default-theme prints it; the command is in /usr/sbin, off a user's PATH.
+plymouth_theme() {
+	PATH=$PATH:/usr/sbin:/sbin plymouth-set-default-theme 2>/dev/null
+}
+
+# GRUB starts this system: its settings file is there. With systemd-boot or another loader it is not.
+uses_grub() { [[ -f $default_dir/grub ]]; }
+
+state_boot() {
+	local logo=logo menu='menu hidden'
+	on_debian || {
+		echo 'Debian only'
+		return
+	}
+	[[ $(plymouth_theme) == bgrt ]] || logo='no logo'
+	if ! uses_grub; then
+		menu='no GRUB'
+	elif [[ ! -f $grub_boot_file || $(<"$grub_boot_file") != "$grub_boot_settings" ]]; then
+		menu='menu shown'
+	fi
+	echo "$logo, $menu"
+}
+
 state_updaters() {
 	local count
 	on_ubuntu || {
@@ -1423,6 +1474,31 @@ EOF
 	pin_to_dock firefox.desktop
 	pin_to_dock com.anthropic.Claude.desktop
 	pin_to_dock com.microsoft.VSCode.desktop code.desktop
+}
+
+# The maker's logo and a hidden GRUB menu, as Ubuntu and Fedora start. -R rebuilds the initramfs, which carries
+# the theme. A system that GRUB does not start keeps its own kernel options: splash goes there by hand.
+step_boot() {
+	local changed=0
+	on_debian || {
+		notice "The boot screen is for Debian; $distro_name has its own"
+		return 0
+	}
+	apt_install plymouth plymouth-themes
+	if [[ $(plymouth_theme) != bgrt ]]; then
+		info "Setting the maker's logo as the boot screen and rebuilding the initramfs..."
+		sudo plymouth-set-default-theme -R bgrt
+		ok "Boot screen set to the maker's logo"
+	fi
+	if ! uses_grub; then
+		notice "GRUB does not start this system: add splash to the kernel options for the logo to show"
+		return 0
+	fi
+	write_root_file "$grub_boot_file" "$grub_boot_settings"
+	if ((changed)); then
+		sudo update-grub
+	fi
+	ok "GRUB menu hidden: press Esc while the system starts to see it"
 }
 
 # Ubuntu's own updaters give way to GNOME Software. Without it they are the only window that shows updates, so

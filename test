@@ -593,7 +593,7 @@ EOF
 }
 
 test_desktop_status() {
-	local root="$test_dir/desktop" output extension state
+	local root="$test_dir/desktop" output extension state run
 	mkdir -p "$root/bin" "$root/home"
 	# The packages in MOCK_INSTALLED are installed, each at version 1:1.2.3-4ubuntu1.
 	# Like dpkg-query -W, it takes several packages and prints a line for each it knows.
@@ -636,7 +636,7 @@ EOF
 		bash desktop/install-desktop.sh --status)
 	diff -u - <(printf '%s\t%s\n' upgrade '2 to upgrade' firefox 'not installed' vscode '1.2.3, no Claude extension' \
 		claude-desktop 'not installed' libreoffice '1.2.3, no impress' software '1.2.3, no Flatpak plugin' budslink 'not installed' gnome 'Ubuntu session' extensions '3 to install' look 'not applied' \
-		updaters '1 packages to remove' debloat '2 packages to remove') \
+		boot 'Debian only' updaters '1 packages to remove' debloat '2 packages to remove') \
 		<<<"$output"
 	# Upstream GNOME once the Ubuntu session is gone and both extensions are in place.
 	mkdir -p "$root/home/.local/share/gnome-shell/extensions/dhruva@narkagni" \
@@ -725,7 +725,43 @@ EOF
 	grep -Fq 'The updater cleanup is for Ubuntu; nothing to change on Debian GNU/Linux 13 (trixie)' <<<"$output"
 	grep -Fq 'The desktop cleanup is for Ubuntu; nothing to change on Debian GNU/Linux 13 (trixie)' <<<"$output"
 	[[ ! -s $root/sudo-log ]]
-	rm -f "$root/bin/sudo"
+	# The boot screen is Debian's: its state reads Plymouth's theme and the GRUB settings in place of /etc/default.
+	# shellcheck disable=SC2016 # the stub's own variable
+	printf '#!/usr/bin/env bash\necho "${MOCK_THEME:-ceratopsian}"\n' >"$root/bin/plymouth-set-default-theme"
+	chmod +x "$root/bin/plymouth-set-default-theme"
+	mkdir -p "$root/etc-default/grub.d"
+	run=(env LINUX_TOOLBOX_OS_RELEASE="$root/os-release" LINUX_TOOLBOX_DEFAULT_DIR="$root/etc-default"
+		PATH="$root/bin:$PATH" HOME="$root/home")
+	[[ $("${run[@]}" bash desktop/install-desktop.sh --status boot) == $'boot\tno logo, no GRUB' ]]
+	echo 'GRUB_TIMEOUT=5' >"$root/etc-default/grub"
+	[[ $("${run[@]}" bash desktop/install-desktop.sh --status boot) == $'boot\tno logo, menu shown' ]]
+	sed -n '/^grub_boot_settings=/,/^EOF$/p' desktop/install-desktop.sh | sed '1,2d;$d' \
+		>"$root/etc-default/grub.d/linux-toolbox-boot.cfg"
+	[[ $("${run[@]}" MOCK_THEME=bgrt bash desktop/install-desktop.sh --status boot) == $'boot\tlogo, menu hidden' ]]
+	# A settings file that differs from the step's counts as not done.
+	echo 'GRUB_TIMEOUT=0' >>"$root/etc-default/grub.d/linux-toolbox-boot.cfg"
+	[[ $("${run[@]}" MOCK_THEME=bgrt bash desktop/install-desktop.sh --status boot) == $'boot\tlogo, menu shown' ]]
+	# The step sets the theme, writes the GRUB settings and updates GRUB, as root.
+	rm "$root/etc-default/grub.d/linux-toolbox-boot.cfg"
+	output=$("${run[@]}" MOCK_INSTALLED='curl plymouth plymouth-themes' bash desktop/install-desktop.sh boot)
+	grep -Fq 'GRUB menu hidden: press Esc while the system starts to see it' <<<"$output"
+	diff -u - "$root/sudo-log" <<EOF
+plymouth-set-default-theme -R bgrt
+install -d -m 755 $root/etc-default/grub.d
+tee $root/etc-default/grub.d/linux-toolbox-boot.cfg
+update-grub
+EOF
+	# Without GRUB only the logo is set.
+	rm "$root/etc-default/grub"
+	: >"$root/sudo-log"
+	output=$("${run[@]}" MOCK_INSTALLED='curl plymouth plymouth-themes' MOCK_THEME=bgrt bash desktop/install-desktop.sh boot)
+	grep -Fq 'GRUB does not start this system: add splash to the kernel options for the logo to show' <<<"$output"
+	[[ ! -s $root/sudo-log ]]
+	# Ubuntu has its own boot screen: the step changes nothing there.
+	output=$(MOCK_INSTALLED='curl' PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh boot)
+	grep -Fq 'The boot screen is for Debian; Ubuntu 26.10 has its own' <<<"$output"
+	[[ ! -s $root/sudo-log ]]
+	rm -f "$root/bin/sudo" "$root/bin/plymouth-set-default-theme"
 	# Chinese input methods count as packages to remove, except on a Chinese system.
 	output=$(MOCK_INSTALLED='yelp ibus-table libpinyin15' LANG=en_US.UTF-8 PATH="$root/bin:$PATH" HOME="$root/home" \
 		env -u LC_ALL -u LC_MESSAGES bash desktop/install-desktop.sh --status debloat)
@@ -758,7 +794,7 @@ EOF
 	if output=$(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh firefx 2>&1); then
 		return 1
 	fi
-	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look updaters debloat)' <<<"$output"
+	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look boot updaters debloat)' <<<"$output"
 	pass 'desktop: step states, unknown step refused'
 }
 
