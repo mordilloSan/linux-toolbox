@@ -14,7 +14,7 @@
 #   gnome           Dash to Dock and AppIndicator from extensions.gnome.org, Extension Manager, and the GNOME
 #                   session in place of the Ubuntu session and Ubuntu's extensions
 #   extensions      Bluetooth Battery Meter, Media Controls and Vitals (left off) from extensions.gnome.org, and
-#                   Dock Glass from its GitHub releases, with the settings of every extension the toolbox installs
+#                   Dock Genie from its GitHub releases, with the settings of every extension the toolbox installs
 #   look           Adwaita in every app (following light/dark), Yaru icons, the Ubuntu logo on the dock's
 #                   Show Apps button, orange accent, Ubuntu wallpaper, minimize/maximize buttons, and Firefox,
 #                   Claude and VS Code pinned to the dock
@@ -72,16 +72,16 @@ chinese_input=(
 ubuntu_updaters=(update-manager update-notifier ubuntu-release-upgrader-gtk)
 yaru_packages=(yaru-theme-gtk yaru-theme-sound)
 gnome_extensions=(dash-to-dock@micxgx.gmail.com appindicatorsupport@rgcjonas.gmail.com)
-# The extensions step's own. Dock Glass is not on extensions.gnome.org; it comes from its GitHub releases.
-dock_glass=dock-glass@atarico.github.io
-dock_glass_repo=https://github.com/atarico/dock-glass
-more_extensions=(Bluetooth-Battery-Meter@maniacx.github.com media-controller@naimur Vitals@CoreCoding.com "$dock_glass")
+# The extensions step's own. Dock Genie is not on extensions.gnome.org; it comes from its GitHub releases.
+dock_genie=dock-genie@mordillosan.github.io
+dock_genie_repo=https://github.com/mordilloSan/dock-genie
+more_extensions=(Bluetooth-Battery-Meter@maniacx.github.com media-controller@naimur Vitals@CoreCoding.com "$dock_genie")
 # Installed but not turned on: switch it on in Extension Manager when you want it.
 off_extensions=(Vitals@CoreCoding.com)
 # The settings of the extensions from both steps, as dconf dump /org/gnome/shell/extensions/ prints them; other
 # settings keep their defaults. Left out: what belongs to one machine (Bluetooth Battery Meter's paired devices,
 # the monitor Dash to Dock prefers) and what is a record rather than a choice (the version Media Controls last
-# announced). Dock Glass has no settings. Ubuntu Dock reads the dash-to-dock settings too.
+# announced). Dock Genie keeps its defaults. Ubuntu Dock reads the dash-to-dock settings too.
 extension_settings=$(
 	cat <<'EOF'
 [dash-to-dock]
@@ -335,26 +335,26 @@ install_extension() {
 	installed=1
 }
 
-# Dock Glass is not on extensions.gnome.org, so Extension Manager does not update it: each run installs its latest
+# Dock Genie is not on extensions.gnome.org, so Extension Manager does not update it: each run installs its latest
 # GitHub release when that is not the version installed. Sets the caller's installed=1 when it installed one.
-install_dock_glass() {
+install_dock_genie() {
 	local metadata tag current=
-	metadata=$(extension_dir "$dock_glass")/metadata.json
+	metadata=$(extension_dir "$dock_genie")/metadata.json
 	[[ ! -f $metadata ]] || current=$(sed -n 's/.*"version-name": *"\([^"]*\)".*/\1/p' "$metadata")
-	# GitHub sends releases/latest on to the latest release's page, whose path ends with its tag (v0.2).
-	if ! tag=$(fetch_url -o /dev/null -w '%{url_effective}' "$dock_glass_repo/releases/latest"); then
-		[[ -n $current ]] || fail "Could not reach $dock_glass_repo to download Dock Glass."
-		notice "Could not reach GitHub; kept Dock Glass $current"
+	# GitHub sends releases/latest on to the latest release's page, whose path ends with its tag (v0.4.0).
+	if ! tag=$(fetch_url -o /dev/null -w '%{url_effective}' "$dock_genie_repo/releases/latest"); then
+		[[ -n $current ]] || fail "Could not reach $dock_genie_repo to download Dock Genie."
+		notice "Could not reach GitHub; kept Dock Genie $current"
 		return 0
 	fi
 	tag=${tag##*/}
 	if [[ -n $current && ${tag#v} == "$current" ]]; then
 		return 0
 	fi
-	info "Installing Dock Glass ${tag#v}..."
-	fetch_url -o "$tmp_dir/extension.zip" "$dock_glass_repo/releases/download/$tag/$dock_glass.shell-extension.zip"
+	info "Installing Dock Genie ${tag#v}..."
+	fetch_url -o "$tmp_dir/extension.zip" "$dock_genie_repo/releases/download/$tag/$dock_genie.shell-extension.zip"
 	gnome-extensions install --force "$tmp_dir/extension.zip"
-	ok "Dock Glass ${tag#v} installed"
+	ok "Dock Genie ${tag#v} installed"
 	installed=1
 }
 
@@ -797,8 +797,8 @@ step_extensions() {
 	}
 	command -v dconf >/dev/null || apt_install dconf-cli
 	for extension in "${more_extensions[@]}"; do
-		if [[ $extension == "$dock_glass" ]]; then
-			install_dock_glass
+		if [[ $extension == "$dock_genie" ]]; then
+			install_dock_genie
 		else
 			install_extension "$extension"
 		fi

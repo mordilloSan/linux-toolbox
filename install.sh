@@ -59,7 +59,7 @@ desktop_keys=(upgrade firefox vscode claude-desktop libreoffice software gnome e
 desktop_labels=('System upgrade: apt upgrade and autoremove' 'Firefox .deb from Mozilla, auto-updated'
 	'VS Code .deb from Microsoft, auto-updated' 'Claude Desktop .deb from Anthropic, auto-updated'
 	'LibreOffice .debs: Writer, Calc and Impress' 'GNOME Software: apps from apt and Flathub' 'GNOME upstream: session, dock, AppIndicator'
-	'GNOME extensions: Dock Glass, Vitals, settings' 'GNOME look: Adwaita, Yaru icons, dock pins' 'Updater cleanup: Software Updater, notices'
+	'GNOME extensions: Dock Genie, Vitals, settings' 'GNOME look: Adwaita, Yaru icons, dock pins' 'Updater cleanup: Software Updater, notices'
 	'Desktop cleanup: telemetry, crash reports, Help')
 desktop_titles=('System upgrade' Firefox 'VS Code' 'Claude Desktop' LibreOffice 'GNOME Software' 'Upstream GNOME Shell'
 	'GNOME extensions' 'GNOME look' 'Updater cleanup' 'Desktop cleanup')

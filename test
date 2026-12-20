@@ -530,7 +530,7 @@ EOF
 	[[ $output == $'libreoffice\tnot installed\ngnome\tupstream\ndebloat\tclean' ]]
 	# The extensions step's are installed once their folders are there and dconf has every setting it applies.
 	for extension in Bluetooth-Battery-Meter@maniacx.github.com media-controller@naimur Vitals@CoreCoding.com \
-		dock-glass@atarico.github.io; do
+		dock-genie@mordillosan.github.io; do
 		mkdir -p "$root/home/.local/share/gnome-shell/extensions/$extension"
 	done
 	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tsettings differ' ]]
