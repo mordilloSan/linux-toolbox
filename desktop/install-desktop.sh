@@ -16,7 +16,9 @@
 #   budslink        BudsLink, a Flatpak from Flathub for every user: battery levels and noise control for
 #                   Bluetooth earbuds; adds Flatpak and Flathub where they are missing
 #   gnome           Dhruva (the dock) and AppIndicator from extensions.gnome.org, Extension Manager, and the
-#                   GNOME session in place of the Ubuntu session and Ubuntu's extensions
+#                   GNOME session in place of the Ubuntu session and Ubuntu's extensions; then it switches
+#                   back on what those left off (Super+Up/Down, Super+Left/Right, dragging a window to a
+#                   screen edge) and forgets extensions that are no longer installed
 #   extensions      Bluetooth Battery Meter, Hide Top Bar and Vitals (left off) from extensions.gnome.org, with
 #                   the settings of every extension the toolbox installs and the Ubuntu logo on the dock's
 #                   Show Apps button
@@ -25,8 +27,9 @@
 #                   pinned to the dock
 #   updaters        Remove Ubuntu's Software Updater, its notices and its release-upgrade window, where
 #                   GNOME Software shows the updates
-#   debloat         Remove telemetry, crash reporters, server and VM packages, the Help app, and Chinese
-#                   input methods where they are not in use
+#   debloat         Remove telemetry, crash reporters, server and VM packages, the Help app, Ubuntu's driver
+#                   tool where it has no driver for this hardware, and Chinese input methods where they are
+#                   not in use
 #   --status        print one "step<TAB>state" line per step; changes nothing
 #   --sources       only add the keys, apt repositories and apt settings of the given steps, without updating
 #                   apt's lists or installing anything: install.sh adds every repository first, then updates once
@@ -87,6 +90,11 @@ chinese_input=(
 ubuntu_updaters=(update-manager update-notifier ubuntu-release-upgrader-gtk)
 yaru_packages=(yaru-theme-gtk yaru-theme-sound)
 gnome_extensions=(dhruva@narkagni appindicatorsupport@rgcjonas.gmail.com)
+# Where extensions installed for every user are; your own are under your home (extension_dir).
+system_extensions=/usr/share/gnome-shell/extensions
+# The Ubuntu installer's own setting, which the installed system keeps: it clears Super+Up and Super+Down
+# (maximize and restore), so that the installer's window stays as it is. No package owns the file.
+installer_override=/usr/share/glib-2.0/schemas/20_ubuntu-desktop-installer-wm.gschema.override
 # The extensions step's own.
 more_extensions=(Bluetooth-Battery-Meter@maniacx.github.com hidetopbar@mathieu.bidon.ca Vitals@CoreCoding.com)
 # Installed but not turned on: switch it on in Extension Manager when you want it.
@@ -479,6 +487,46 @@ enable_extensions() {
 	gsettings set org.gnome.shell disabled-extensions "$disabled"
 }
 
+# Succeeds when one of the given extensions is installed, for you or for every user.
+extension_installed() {
+	local extension
+	for extension; do
+		[[ ! -d $(extension_dir "$extension") && ! -d $system_extensions/$extension &&
+			! -d /usr/local/share/gnome-shell/extensions/$extension ]] || return 0
+	done
+	return 1
+}
+
+# Take out of GNOME Shell's two lists, the extensions it starts and the ones switched off, those that are not
+# installed any more: Ubuntu's own once their package is gone, and any other that was removed.
+forget_missing_extensions() {
+	local key list extension kept joined
+	for key in enabled-extensions disabled-extensions; do
+		list=$(gsettings get org.gnome.shell "$key")
+		kept=()
+		while IFS= read -r extension; do
+			! extension_installed "$extension" || kept+=("'$extension'")
+		done < <(grep -o "'[^']*'" <<<"$list" | tr -d "'")
+		joined=$(printf '%s, ' "${kept[@]}")
+		joined="[${joined%, }]"
+		[[ $list == "$joined" || $list == '@as []' ]] || gsettings set org.gnome.shell "$key" "$joined"
+	done
+}
+
+# Ubuntu's Tiling Assistant switches GNOME's own tiling off in your settings while it runs: Super+Left and
+# Super+Right, and dragging a window to a screen edge. Removing its package leaves them off. Its settings in
+# dconf are the sign that it ran here; they go too, so tiling you switch off yourself later stays off.
+restore_gnome_tiling() {
+	local settings=/org/gnome/shell/extensions/tiling-assistant/
+	[[ -n $(dconf list "$settings" 2>/dev/null) ]] || return 0
+	! extension_installed tiling-assistant@ubuntu.com tiling-assistant@leleat-on-github || return 0
+	gsettings reset org.gnome.mutter edge-tiling
+	gsettings reset org.gnome.mutter.keybindings toggle-tiled-left
+	gsettings reset org.gnome.mutter.keybindings toggle-tiled-right
+	dconf reset -f "$settings"
+	ok "GNOME's own tiling is back: Super+Left, Super+Right and the screen edges"
+}
+
 # Succeeds when dconf holds every one of extension_settings, and Dhruva's Show Apps icon.
 extension_settings_applied() {
 	local line dir=
@@ -711,8 +759,27 @@ chinese_input_used() {
 	[[ $(gsettings get org.gnome.desktop.input-sources sources 2>/dev/null) =~ \'(table:|libpinyin|chewing) ]]
 }
 
+# cloud-init has no machine to set up here: it found no datasource, or it is switched off, as Ubuntu's desktop
+# installer leaves it after the first boot. Elsewhere it provisions the machine, and stays.
+cloud_init_unused() {
+	command -v cloud-id >/dev/null || return 1
+	[[ $(cloud-id 2>/dev/null) =~ ^(none|disabled)$ ]]
+}
+
+# Ubuntu's driver tool has no driver to offer for this hardware (it has them for NVIDIA graphics and some Wi-Fi
+# cards), and Software & Updates, whose Additional Drivers tab it is, is not installed. The step passes sudo
+# to run it with: only root reads the hardware details that some drivers are matched on.
+drivers_tool_unused() {
+	local drivers
+	command -v ubuntu-drivers >/dev/null || return 1
+	! pkg_installed software-properties-gtk || return 1
+	drivers=$("$@" ubuntu-drivers list 2>/dev/null) && [[ -z $drivers ]]
+}
+
 state_debloat() {
 	local count packages=("${telemetry_packages[@]}" "${unused_apps[@]}" spice-vdagent)
+	! cloud_init_unused || packages+=(cloud-init cloud-init-base)
+	! drivers_tool_unused || packages+=(ubuntu-drivers-common)
 	chinese_input_used || packages+=("${chinese_input[@]}")
 	count=$(count_installed "${packages[@]}")
 	if ((count)); then echo "$count packages to remove"; else echo clean; fi
@@ -914,6 +981,7 @@ step_gnome() {
 	}
 	# Without the GNOME session, removing the Ubuntu one would leave none to log in to.
 	apt_install gnome-session
+	command -v dconf >/dev/null || apt_install dconf-cli
 	if pkg_available gnome-shell-extension-manager; then
 		apt_install gnome-shell-extension-manager
 	else
@@ -932,9 +1000,20 @@ step_gnome() {
 	else
 		notice "Could not choose the session: on the login screen, pick GNOME from the gear button."
 	fi
+	# Ubuntu's settings name its own session as the one gnome-session starts when it is told none.
+	gnome_set org.gnome.desktop.session session-name gnome
 
 	# apt takes the ubuntu-desktop metapackages with them; purge_and_block keeps what those installed.
 	purge_and_block linux-toolbox-no-ubuntu-shell.pref gnome-shell-ubuntu-extensions ubuntu-session
+	# What the Ubuntu session leaves behind. Tiling Assistant handled Super+Up and Super+Down there, so
+	# nobody missed the two shortcuts the installer's setting clears.
+	if [[ -e $installer_override ]]; then
+		sudo rm -f "$installer_override"
+		sudo glib-compile-schemas "${installer_override%/*}"
+		ok "Super+Up maximizes a window again, and Super+Down restores it"
+	fi
+	restore_gnome_tiling
+	forget_missing_extensions
 	ok "Upstream GNOME Shell set up"
 	notice "Log out and back in to use the GNOME session."
 }
@@ -1084,9 +1163,11 @@ step_debloat() {
 	if [[ $(systemd-detect-virt --vm 2>/dev/null || true) == none ]]; then
 		packages+=(spice-vdagent)
 	fi
-	# Only where cloud-init found no datasource, as with the Ubuntu cleanup: elsewhere it provisions the machine.
-	if command -v cloud-id >/dev/null && [[ $(cloud-id 2>/dev/null) == none ]]; then
-		packages+=(cloud-init cloud-init-base)
+	! cloud_init_unused || packages+=(cloud-init cloud-init-base)
+	if drivers_tool_unused sudo; then
+		packages+=(ubuntu-drivers-common)
+	elif pkg_installed ubuntu-drivers-common; then
+		notice "Ubuntu's driver tool stays: it has drivers for this hardware, or Software & Updates uses it"
 	fi
 	purge_and_block linux-toolbox-no-telemetry.pref "${packages[@]}"
 	# Left behind by dpkg: the installer's cloud-init settings, old logs and crash reports.
