@@ -20,7 +20,8 @@
 #   extensions      Bluetooth Battery Meter and Vitals (left off) from extensions.gnome.org, with the settings
 #                   of every extension the toolbox installs
 #   look           Adwaita in every app (following light/dark), Yaru icons, orange accent, Ubuntu wallpaper,
-#                   minimize/maximize buttons, and Firefox, Claude and VS Code pinned to the dock
+#                   minimize/maximize buttons, Super+E to show the desktop, and Firefox, Claude and VS Code
+#                   pinned to the dock
 #   updaters        Remove Ubuntu's Software Updater, its notices and its release-upgrade window, where
 #                   GNOME Software shows the updates
 #   debloat         Remove telemetry, crash reporters, server and VM packages, the Help app, and Chinese
@@ -954,6 +955,12 @@ step_look() {
 
 	# Minimize, maximize and close (upstream GNOME shows close only), set close together in GTK 4 apps as Yaru does.
 	gsettings set org.gnome.desktop.wm.preferences button-layout 'appmenu:minimize,maximize,close'
+	# Super+E hides every window and shows the desktop, as Windows does with Super+D. GNOME gives Super+E to
+	# the home folder, which then gives it up.
+	[[ $(gsettings get org.gnome.settings-daemon.plugins.media-keys home 2>/dev/null) != *"'<Super>e'"* ]] ||
+		gsettings set org.gnome.settings-daemon.plugins.media-keys home "[]"
+	gsettings set org.gnome.desktop.wm.keybindings show-desktop "['<Super>e']"
+	ok "Super+E shows the desktop"
 	css_text='/* linux-toolbox: window buttons set close together, as in Ubuntu'"'"'s Yaru */
 windowcontrols {
   border-spacing: 0;
