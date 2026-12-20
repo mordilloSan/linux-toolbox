@@ -849,6 +849,19 @@ pin_to_dock() {
 	notice "${1%.desktop} is not installed, so it is not pinned to the dock"
 }
 
+# Put the second launcher in the dock where the first one is, as when an app replaces another; one already
+# pinned elsewhere moves there. Nothing changes until the second one is installed.
+replace_in_dock() {
+	local current
+	have_gnome && [[ -e $system_apps/$2 || -e $user_apps/$2 ]] || return 0
+	current=$(gsettings get org.gnome.shell favorite-apps)
+	[[ $current == *"'$1'"* ]] || return 0
+	current=${current//", '$2'"/}
+	current=${current//"'$2', "/}
+	gsettings set org.gnome.shell favorite-apps "${current//"'$1'"/"'$2'"}"
+	ok "${2%.desktop} takes ${1%.desktop}'s place in the dock"
+}
+
 unpin_from_dock() {
 	local current name
 	have_gnome || return 0
@@ -1217,27 +1230,30 @@ Pin-Priority: 1000"
 step_firefox() {
 	local changed=0 pack
 	! user_part || copy_snap_profile
-	system_part || return 0
-	sources_firefox
-	if ((changed)) || ! pkg_installed firefox || ! from_mozilla "$(dpkg-query -W -f='${Version}' firefox)"; then
-		refresh_lists
-		# apt-get update succeeds even when it could not reach a repository, and the install would then take
-		# the distribution's firefox package: on Ubuntu, the one that installs the Snap.
-		from_mozilla "$(pkg_candidate firefox)" ||
-			fail "apt has no Firefox from packages.mozilla.org; nothing was installed. Check that apt can reach it."
-		# --allow-downgrades: see step_upgrade.
-		apt_get install -y --allow-downgrades firefox
+	if system_part; then
+		sources_firefox
+		if ((changed)) || ! pkg_installed firefox || ! from_mozilla "$(dpkg-query -W -f='${Version}' firefox)"; then
+			refresh_lists
+			# apt-get update succeeds even when it could not reach a repository, and the install would then take
+			# the distribution's firefox package: on Ubuntu, the one that installs the Snap.
+			from_mozilla "$(pkg_candidate firefox)" ||
+				fail "apt has no Firefox from packages.mozilla.org; nothing was installed. Check that apt can reach it."
+			# --allow-downgrades: see step_upgrade.
+			apt_get install -y --allow-downgrades firefox
+		fi
+		ok "Firefox $(deb_version firefox) from Mozilla"
+		# Debian installs Firefox ESR as its browser, and Mozilla's pin then moves it to Mozilla's ESR build: two
+		# Firefoxes in the menu. GNOME takes either one (gnome-core recommends firefox-esr | firefox).
+		if pkg_installed firefox-esr; then
+			info "Removing Firefox ESR, which the Mozilla Firefox replaces..."
+			apt_get purge -y firefox-esr
+			ok "Firefox ESR removed"
+		fi
+		pack=$(language_pack firefox-l10n)
+		[[ -z $pack ]] || apt_install "$pack"
 	fi
-	ok "Firefox $(deb_version firefox) from Mozilla"
-	# Debian installs Firefox ESR as its browser, and Mozilla's pin then moves it to Mozilla's ESR build: two
-	# Firefoxes in the menu. GNOME takes either one (gnome-core recommends firefox-esr | firefox).
-	if pkg_installed firefox-esr; then
-		info "Removing Firefox ESR, which the Mozilla Firefox replaces..."
-		apt_get purge -y firefox-esr
-		ok "Firefox ESR removed"
-	fi
-	pack=$(language_pack firefox-l10n)
-	[[ -z $pack ]] || apt_install "$pack"
+	# Debian's dock pins Firefox ESR, which the system half removes.
+	! user_part || replace_in_dock firefox-esr.desktop firefox.desktop
 }
 
 sources_vscode() {

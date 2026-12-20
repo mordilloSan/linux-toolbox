@@ -422,7 +422,7 @@ apt-cache)
 	;;
 # The dock as Ubuntu leaves it, cut to two launchers.
 gsettings)
-	[[ $* != 'get org.gnome.shell favorite-apps' ]] || echo "['firefox.desktop', 'libreoffice-writer.desktop']"
+	[[ $* != 'get org.gnome.shell favorite-apps' ]] || echo "${MOCK_FAVORITES:-['firefox.desktop', 'libreoffice-writer.desktop']}"
 	;;
 apt-get)
 	# MOCK_LOCKED names a file: until it is there, another apt holds the lists lock and the update fails.
@@ -554,6 +554,23 @@ EOF
 	grep -Fq 'Kept the Mozilla repository that is already configured' <<<"$output"
 	grep -Fq 'Firefox 150.0 from Mozilla' <<<"$output"
 	[[ ! -e $fs/etc/apt/sources.list.d/mozilla.sources && ! -e $fs/etc/apt/keyrings ]]
+	# Debian's dock pins Firefox ESR, which the step removes: Mozilla's Firefox takes its place there, and moves
+	# there when it is pinned too. Its system part leaves the dock alone.
+	mkdir -p "$fs/usr/share/applications"
+	touch "$fs/usr/share/applications/firefox.desktop"
+	: >"$root/log"
+	"${run[@]}" MOCK_MOZILLA=1 MOCK_FAVORITES="['firefox-esr.desktop', 'org.gnome.Nautilus.desktop']" LANG=en_US.UTF-8 \
+		LINUX_TOOLBOX_PART=system bash "$root/install-desktop.sh" firefox >/dev/null
+	if grep -q '^gsettings ' "$root/log"; then
+		return 1
+	fi
+	output=$("${run[@]}" MOCK_FAVORITES="['firefox-esr.desktop', 'org.gnome.Nautilus.desktop']" LANG=en_US.UTF-8 \
+		LINUX_TOOLBOX_PART=user bash "$root/install-desktop.sh" firefox)
+	grep -Fq "firefox takes firefox-esr's place in the dock" <<<"$output"
+	grep -Fqx "gsettings set org.gnome.shell favorite-apps ['firefox.desktop', 'org.gnome.Nautilus.desktop']" "$root/log"
+	"${run[@]}" MOCK_FAVORITES="['org.gnome.Nautilus.desktop', 'firefox-esr.desktop', 'firefox.desktop']" LANG=en_US.UTF-8 \
+		LINUX_TOOLBOX_PART=user bash "$root/install-desktop.sh" firefox >/dev/null
+	grep -Fqx "gsettings set org.gnome.shell favorite-apps ['org.gnome.Nautilus.desktop', 'firefox.desktop']" "$root/log"
 
 	# LibreOffice: its three apps, the GNOME integration, and the pack for the language where there is none for
 	# the region, with GNOME's Document Scanner. In the dock, the Start Center with the toolbox's icon takes Writer's place.
