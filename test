@@ -2148,14 +2148,36 @@ EOF
 
 # The answers for the Debian installer, and the script they run at its end.
 test_debian_install() {
-	local root="$test_dir/debian-install" output boot_line
+	local root="$test_dir/debian-install" output boot_line late
 	mkdir -p "$root/bin"
 	if command -v debconf-set-selections >/dev/null; then
 		debconf-set-selections -c installers/debian-preseed.cfg
 	fi
-	# The installer fetches the script from beside the answers, under its release name.
-	grep -Fqx 'd-i preseed/late_command string preseed_fetch debian-late.sh /target/tmp/debian-late.sh && preseed_fetch install.sh /target/tmp/linux-toolbox-install.sh && in-target sh /tmp/debian-late.sh' \
-		installers/debian-preseed.cfg
+	# The installer image has debian-late.sh and install.sh in /linux-toolbox; otherwise the installer fetches them
+	# from beside the answers. Either way they reach the new system's /tmp, where in-target runs the first.
+	late=$(sed -n 's#^d-i preseed/late_command string ##p' installers/debian-preseed.cfg)
+	late=${late//\/target\//$root/target/}
+	late=${late//\/linux-toolbox\//$root/image/}
+	late=${late//-d \/linux-toolbox /-d $root/image }
+	mkdir -p "$root/image" "$root/target/tmp" "$root/late-bin"
+	# shellcheck disable=SC2016 # the stand-ins expand their own arguments
+	printf '%s\n' '#!/bin/sh' 'echo "preseed_fetch $*" >>"$MOCK_LOG"' 'echo "fetched $1" >"$2"' >"$root/late-bin/preseed_fetch"
+	# shellcheck disable=SC2016
+	printf '%s\n' '#!/bin/sh' 'echo "in-target $*" >>"$MOCK_LOG"' >"$root/late-bin/in-target"
+	chmod +x "$root/late-bin/"*
+	echo late >"$root/image/debian-late.sh"
+	echo toolbox >"$root/image/install.sh"
+	PATH="$root/late-bin:$PATH" MOCK_LOG="$root/log" sh -c "$late"
+	[[ $(<"$root/target/tmp/debian-late.sh") == late && $(<"$root/target/tmp/linux-toolbox-install.sh") == toolbox ]]
+	[[ $(<"$root/log") == 'in-target sh /tmp/debian-late.sh' ]]
+	rm -r "$root/image" "$root/log" "$root/target/tmp/"*
+	PATH="$root/late-bin:$PATH" MOCK_LOG="$root/log" sh -c "$late"
+	[[ $(<"$root/target/tmp/linux-toolbox-install.sh") == 'fetched install.sh' ]]
+	diff -u <(printf '%s\n' "preseed_fetch debian-late.sh $root/target/tmp/debian-late.sh" \
+		"preseed_fetch install.sh $root/target/tmp/linux-toolbox-install.sh" 'in-target sh /tmp/debian-late.sh') "$root/log"
+	rm -r "$root/log" "$root/target"
+	# Read from the image before the network starts, the answers say the domain too.
+	grep -Fqx 'd-i netcfg/get_domain string lan' installers/debian-preseed.cfg
 	# The README gives the same boot line as the answers.
 	boot_line=$(sed -n 's/^#   \(auto=true .*\)/\1/p' installers/debian-preseed.cfg)
 	[[ $boot_line == *'/releases/latest/download/debian-preseed.cfg' ]]
@@ -2217,9 +2239,113 @@ EOF
 	pass 'Debian install: answers, GNOME apps left out and kept, formats, toolbox system part and first login'
 }
 
+# The installer image: Debian's netinst, checked against its signed checksums, with the answers and the two
+# scripts in both initrds, the menus naming the toolbox, and md5sum.txt up to date. curl serves a fake
+# cdimage.debian.org, gpgv reports the signature MOCK_SIG asks for, and xorriso reads and writes a folder.
+test_debian_iso() {
+	local root="$test_dir/debian-iso" iso build output file
+	iso="$root/netinst"
+	mkdir -p "$root/bin" "$root/cd" "$iso/install.amd/gtk" "$iso/boot/grub/theme" "$iso/isolinux" "$iso/.disk"
+	cat >"$root/bin/mock" <<'EOF'
+#!/usr/bin/env bash
+case ${0##*/} in
+curl) cp "$MOCK_CD/${!###*/}" "${@: -2:1}" ;;
+gpg) cat ;;
+gpgv)
+	[[ $MOCK_SIG != bad ]] || exit 1
+	fingerprint=F41D30342F3546695F65C66942468F4009EA8AC3
+	[[ $MOCK_SIG != other ]] || fingerprint=0000000000000000000000000000000000000000
+	echo "[GNUPG:] VALIDSIG AEE99CA70C3EC4B31C7528430C5470136BD05CFB 2026-12-14 1 0 4 0 1 8 00 $fingerprint"
+	;;
+xorriso)
+	printf '%s\n' "$*" >>"$MOCK_LOG"
+	while (($#)); do
+		case $1 in
+		-indev) indev=$2 && shift ;;
+		-outdev) outdev=$2 && shift ;;
+		-extract) cp -r "$MOCK_ISO$2" "$3" && shift 2 ;;
+		-map) mkdir -p "$MOCK_OUT$(dirname "$3")" && cp "$2" "$MOCK_OUT$3" && shift 2 ;;
+		esac
+		shift
+	done
+	[[ -z ${outdev:-} ]] || echo "image from $indev" >"$outdev"
+	;;
+esac
+EOF
+	chmod +x "$root/bin/mock"
+	for file in curl gpg gpgv xorriso; do
+		ln -s mock "$root/bin/$file"
+	done
+	echo init >"$root/init"
+	for file in install.amd/initrd.gz install.amd/gtk/initrd.gz; do
+		(cd "$root" && echo init | cpio --quiet -o -H newc | gzip >"$iso/$file")
+	done
+	printf '%s\n' "menuentry --hotkey=g 'Graphical install' {" "menuentry --hotkey=i 'Install' {" >"$iso/boot/grub/grub.cfg"
+	for file in 1 dark-1; do
+		echo 'title-text: "Debian GNU/Linux testing"' >"$iso/boot/grub/theme/$file"
+	done
+	printf '%s\n' 'label installgui' '	menu label ^Graphical install' >"$iso/isolinux/gtk.cfg"
+	printf '%s\n' 'label install' '	menu label ^Install' >"$iso/isolinux/txt.cfg"
+	echo 'menu title _Debian GNU/Linux installer menu (BIOS mode)' >"$iso/isolinux/menu.cfg"
+	echo 'Debian GNU/Linux testing "Forky" - Official Snapshot amd64 NETINST 20261214-07:10' >"$iso/.disk/info"
+	# md5sum.txt lists files that change and one that does not.
+	printf '%s  ./%s\n' 0123456789abcdef0123456789abcdef install.amd/initrd.gz 0123456789abcdef0123456789abcdef \
+		install.amd/gtk/initrd.gz 0123456789abcdef0123456789abcdef install.amd/xen/initrd.gz \
+		0123456789abcdef0123456789abcdef boot/grub/grub.cfg >"$iso/md5sum.txt"
+	echo netinst >"$root/netinst.iso"
+	echo sig >"$root/cd/SHA256SUMS.sign"
+	printf '%s  debian-testing-amd64-netinst.iso\n' "$(sha256sum <"$root/netinst.iso" | cut -d' ' -f1)" >"$root/cd/SHA256SUMS"
+	echo 'echo toolbox' >"$root/install.sh"
+	build=(env PATH="$root/bin:$PATH" MOCK_CD="$root/cd" MOCK_ISO="$iso" MOCK_OUT="$root/out" MOCK_LOG="$root/log"
+		LINUX_TOOLBOX_NETINST="$root/netinst.iso" bash installers/build-debian-iso.sh "$root/install.sh" "$root/out.iso")
+	output=$(MOCK_SIG=good "${build[@]}")
+	[[ $output == "build-debian-iso: $root/out.iso, from Debian GNU/Linux testing \"Forky\" - Official Snapshot amd64 NETINST 20261214-07:10" ]]
+	[[ $(<"$root/out.iso") == "image from $root/netinst.iso" ]]
+	grep -q -- "-outdev $root/out.iso .* -boot_image any replay$" "$root/log"
+	# Each initrd keeps what it had, with the answers and the two scripts added; md5sum.txt has its new sum.
+	for file in install.amd/initrd.gz install.amd/gtk/initrd.gz; do
+		rm -rf "$root/initrd"
+		mkdir "$root/initrd"
+		(cd "$root/initrd" && gzip -dc "$root/out/$file" | cpio --quiet -id)
+		[[ $(<"$root/initrd/init") == init ]]
+		cmp -s installers/debian-preseed.cfg "$root/initrd/preseed.cfg"
+		cmp -s installers/debian-late.sh "$root/initrd/linux-toolbox/debian-late.sh"
+		cmp -s "$root/install.sh" "$root/initrd/linux-toolbox/install.sh"
+		grep -Fqx "$(md5sum <"$root/out/$file" | cut -d' ' -f1)  ./$file" "$root/out/md5sum.txt"
+	done
+	grep -Fqx "$(md5sum <"$root/out/boot/grub/grub.cfg" | cut -d' ' -f1)  ./boot/grub/grub.cfg" "$root/out/md5sum.txt"
+	grep -Fqx '0123456789abcdef0123456789abcdef  ./install.amd/xen/initrd.gz' "$root/out/md5sum.txt"
+	diff -u <(printf '%s\n' "menuentry --hotkey=g 'Install Linux Toolbox' {" \
+		"menuentry --hotkey=i 'Install Linux Toolbox in text mode' {") "$root/out/boot/grub/grub.cfg"
+	[[ $(<"$root/out/boot/grub/theme/dark-1") == 'title-text: "Linux Toolbox, based on Debian testing"' ]]
+	grep -Fqx '	menu label ^Install Linux Toolbox' "$root/out/isolinux/gtk.cfg"
+	grep -Fqx '	menu label Install Linux Toolbox in ^text mode' "$root/out/isolinux/txt.cfg"
+	[[ $(<"$root/out/isolinux/menu.cfg") == 'menu title Linux Toolbox installer, based on Debian' ]]
+	# It stops at a bad signature, another key, an image the checksums do not list, and a menu that changed.
+	rm "$root/out.iso"
+	if output=$(MOCK_SIG=bad "${build[@]}" 2>&1) || [[ $output != *'do not have a good signature'* ]]; then
+		return 1
+	fi
+	if output=$(MOCK_SIG=other "${build[@]}" 2>&1) || [[ $output != *'are not signed by the key F41D3034'* ]]; then
+		return 1
+	fi
+	echo changed >"$root/netinst.iso"
+	if output=$(MOCK_SIG=good "${build[@]}" 2>&1) || [[ $output != *"does not match Debian's signed checksum"* ]]; then
+		return 1
+	fi
+	echo netinst >"$root/netinst.iso"
+	echo "menuentry 'Graphical install' {" >"$iso/boot/grub/grub.cfg"
+	if output=$(MOCK_SIG=good "${build[@]}" 2>&1) ||
+		[[ $output != *"/boot/grub/grub.cfg no longer has: menuentry --hotkey=g 'Graphical install'"* ]]; then
+		return 1
+	fi
+	[[ ! -e $root/out.iso ]]
+	pass 'Debian installer image: signed netinst, answers in both initrds, menus, checksums, refusals'
+}
+
 tests=(test_installer_orchestration test_bundle test_menu test_download_helper test_lib_loading test_desktop_status test_desktop_ubuntu_leftovers test_dhruva_fixes_check test_desktop_firefox test_node_installer
 	test_shell_env test_dependency_output test_go_installer test_shell_tools test_ubuntu_cleanup test_release_flow
-	test_prompt_setup test_ai_tools test_git_setup_modes test_debian_install)
+	test_prompt_setup test_ai_tools test_git_setup_modes test_debian_install test_debian_iso)
 for run in "${tests[@]}"; do
 	"$run"
 done
