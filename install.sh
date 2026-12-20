@@ -61,17 +61,19 @@ step() {
 selected() { [[ " $components " == *" $1 "* ]]; }
 
 # The desktop items, in the order they run: apps before the dock pins them.
-desktop_keys=(upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look boot updaters debloat)
+desktop_keys=(upgrade firefox vscode claude-desktop libreoffice software-next software budslink gnome extensions look boot
+	updaters debloat)
 desktop_labels=('System upgrade: apt upgrade and autoremove' 'Firefox .deb from the Mozilla repository'
 	'VS Code .deb from the Microsoft repository' 'Claude Desktop .deb from the Anthropic repository'
-	'LibreOffice .debs: Writer, Calc, Impress, scanner' 'GNOME Software: apt, Flathub and FlatPark apps'
+	'LibreOffice .debs: Writer, Calc, Impress, scanner' 'Software Next: GNOME Software from FlatPark'
+	'GNOME Software: apt, Flathub and FlatPark apps'
 	'BudsLink Flatpak: earbud battery and controls' 'GNOME upstream: session, dock, AppIndicator'
 	'GNOME extensions: Battery Meter, Vitals, settings' 'GNOME look: Adwaita, window buttons, dock pins'
 	"Boot screen: maker's logo, hidden GRUB menu" 'Updater cleanup: Software Updater, notices'
 	'Desktop cleanup: telemetry, crash reports, Help')
 # The desktop steps with a user half (settings, launchers, extensions, Flatpak remotes, files in your home folder).
 # Every step has a system half.
-desktop_user_steps=(firefox vscode libreoffice software budslink gnome extensions look debloat)
+desktop_user_steps=(firefox vscode libreoffice software-next software budslink gnome extensions look debloat)
 
 # Succeeds when the component has something to do in this run's part (LINUX_TOOLBOX_PART). The AI agents and
 # Git setup wait for a run of every part.
@@ -84,8 +86,8 @@ in_part() {
 	*) return 0 ;;
 	esac
 }
-desktop_titles=('System upgrade' Firefox 'VS Code' 'Claude Desktop' LibreOffice 'GNOME Software' BudsLink 'Upstream GNOME Shell'
-	'GNOME extensions' 'GNOME look' 'Boot screen' 'Updater cleanup' 'Desktop cleanup')
+desktop_titles=('System upgrade' Firefox 'VS Code' 'Claude Desktop' LibreOffice 'Software Next' 'GNOME Software' BudsLink
+	'Upstream GNOME Shell' 'GNOME extensions' 'GNOME look' 'Boot screen' 'Updater cleanup' 'Desktop cleanup')
 desktop_script=
 
 # Set environment to server or desktop. LINUX_TOOLBOX_ENVIRONMENT answers without asking. With no terminal,
@@ -314,7 +316,7 @@ choose_components() {
 	for i in "${!keys[@]}"; do
 		printf -v 'menu_rows[i]' '%-47s %s%s%s' "${labels[i]}" "$GREY" "${states[i]}" "$RESET"
 		case ${keys[i]} in
-		gnome | updaters | debloat | cleanup) menu_picked[i]=$removals ;;
+		software-next | gnome | updaters | debloat | cleanup) menu_picked[i]=$removals ;;
 		*) menu_picked[i]=1 ;;
 		esac
 	done

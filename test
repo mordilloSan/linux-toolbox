@@ -170,11 +170,12 @@ EOF
 	grep -Eq '\[x\] 10\) Firefox' <<<"$output"
 	# The items that remove parts of the system start unchecked.
 	grep -Eq '\[x\] 13\) LibreOffice' <<<"$output"
-	grep -Eq '\[x\] 15\) BudsLink' <<<"$output"
-	grep -Eq '\[ \] 16\) GNOME upstream' <<<"$output"
-	grep -Eq '\[x\] 17\) GNOME extensions' <<<"$output"
-	grep -Eq '\[ \] 19\) Updater cleanup' <<<"$output"
-	grep -Eq '\[ \] 20\) Desktop cleanup' <<<"$output"
+	grep -Eq '\[ \] 14\) Software Next' <<<"$output"
+	grep -Eq '\[x\] 16\) BudsLink' <<<"$output"
+	grep -Eq '\[ \] 17\) GNOME upstream' <<<"$output"
+	grep -Eq '\[x\] 18\) GNOME extensions' <<<"$output"
+	grep -Eq '\[ \] 20\) Updater cleanup' <<<"$output"
+	grep -Eq '\[ \] 21\) Desktop cleanup' <<<"$output"
 	[[ $output != *'AI tools installed'* ]]
 	# The upgrade is the first step; the GNOME look runs after the apps it pins to the dock.
 	grep -Fq '1/16 System upgrade' <<<"$output"
@@ -196,10 +197,12 @@ EOF
 		timeout 20 script -qfec "bash <'$root/install.sh'" /dev/null)
 	grep -Fq 'Desktop install' <<<"$output"
 	[[ $output != *'Space or number toggles'* ]]
-	grep -Eq '\[x\] 16\) GNOME upstream' <<<"$output"
-	grep -Eq '\[x\] 19\) Updater cleanup' <<<"$output"
-	grep -Eq '\[x\] 20\) Desktop cleanup' <<<"$output"
-	grep -Eq '\[x\] 21\) Ubuntu cleanup' <<<"$output"
+	grep -Eq '\[x\] 14\) Software Next' <<<"$output"
+	grep -Eq '\[x\] 17\) GNOME upstream' <<<"$output"
+	grep -Eq '\[x\] 20\) Updater cleanup' <<<"$output"
+	grep -Eq '\[x\] 21\) Desktop cleanup' <<<"$output"
+	grep -Eq '\[x\] 22\) Ubuntu cleanup' <<<"$output"
+	grep -Fq 'Software Next done' <<<"$output"
 	grep -Fq 'Upstream GNOME Shell done' <<<"$output"
 	grep -Fq 'Desktop cleanup done' <<<"$output"
 	grep -Fq 'Ubuntu cleanup complete' <<<"$output"
@@ -215,7 +218,7 @@ EOF
 	printf '%s\n' 'ID=debian' 'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"' >"$root/os-release-debian"
 	output=$("${run[@]}" MOCK_LOG="$root/desktop-debian" LINUX_TOOLBOX_ENVIRONMENT=desktop \
 		LINUX_TOOLBOX_OS_RELEASE="$root/os-release-debian" LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh")
-	grep -Eq '\[x\] 18\) GNOME look' <<<"$output"
+	grep -Eq '\[x\] 19\) GNOME look' <<<"$output"
 	[[ $output != *'Updater cleanup'* && $output != *'Desktop cleanup'* && $output != *'Ubuntu cleanup'* ]]
 
 	# A misspelt environment stops before any step.
@@ -434,6 +437,7 @@ apt-get)
 		firefox*) echo "$package 150.0~build1" ;;
 		libreoffice-*) printf '%s 4:26.8.2.2-0ubuntu1\n' "$package" libreoffice-core ;;
 		gnome-software*) echo "$package 50.3-1" ;;
+		packagekit) echo "$package 1.3.1-1" ;;
 		simple-scan) echo "$package 50.0-1" ;;
 		esac >>"$MOCK_STATE"
 	done
@@ -455,7 +459,7 @@ flatpak)
 esac
 EOF
 	chmod +x "$root/bin/mock"
-	for command in sudo curl gpg dpkg dpkg-query apt-cache apt-get gnome-shell gsettings flatpak python3 code systemctl; do
+	for command in sudo curl gpg dpkg dpkg-query apt-cache apt-get apt-mark gnome-shell gsettings flatpak python3 code systemctl; do
 		ln -s mock "$root/bin/$command"
 	done
 	# Run with the system's settings folder moved into the test folder; the fake sudo runs each command as it is.
@@ -682,7 +686,47 @@ EOF
 	if grep -Eq '^sudo |--system|^flatpak install ' "$root/log"; then
 		return 1
 	fi
-	pass 'Firefox: unreachable repository refused, language pack, sources alone, Snap profile, existing Mozilla source kept; LibreOffice; GNOME Software; BudsLink'
+	# Software Next from FlatPark for every user, in place of the GNOME Software .debs. PackageKit, which installs
+	# its apt updates, is marked as installed by hand; Software Next goes in before the .debs are purged and pinned.
+	pin="$fs/etc/apt/preferences.d/linux-toolbox-no-gnome-software.pref"
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software-next) == $'software-next\tnot installed' ]]
+	: >"$root/log"
+	output=$("${run[@]}" bash "$root/install-desktop.sh" software-next)
+	grep -Fq 'Software Next 0.2.2 from FlatPark in place of GNOME Software' <<<"$output"
+	grep -q '^apt-get .* install -y packagekit$' "$root/log"
+	grep -Fqx 'apt-mark manual packagekit' "$root/log"
+	installed=$(grep -nFx 'flatpak install --system --noninteractive flatpark org.gnome.Software' "$root/log" | cut -d: -f1)
+	purged=$(grep -nE '^apt-get .* purge -y gnome-software gnome-software-plugin-flatpak$' "$root/log" | cut -d: -f1)
+	((installed < purged))
+	grep -Fqx 'Package: gnome-software gnome-software-common gnome-software-plugin-deb gnome-software-plugin-flatpak gnome-software-plugin-fwupd gnome-software-plugin-snap' "$pin"
+	# The mock's apt does not remove what it purges: while the .debs are there, the status says so.
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software-next) == $'software-next\t0.2.2, GNOME Software .debs left' ]]
+	sed -i '/^gnome-software/d' "$root/state"
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software-next) == $'software-next\t0.2.2' ]]
+	# A second run installs and removes nothing.
+	: >"$root/log"
+	"${run[@]}" bash "$root/install-desktop.sh" software-next >/dev/null
+	if grep -Eq '^flatpak install | purge ' "$root/log"; then
+		return 1
+	fi
+	# GNOME Software's item then leaves the .debs out and keeps the remotes for Software Next.
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\tSoftware Next' ]]
+	: >"$root/log"
+	output=$("${run[@]}" bash "$root/install-desktop.sh" software)
+	grep -Fq 'Flathub and FlatPark for Software Next' <<<"$output"
+	if grep -q 'install -y gnome-software' "$root/log"; then
+		return 1
+	fi
+	# Its user part, as at a first login, adds Flathub for your account alone.
+	rm "$root/state.user-flathub"
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software-next) == $'software-next\t0.2.2, no Flathub for your account' ]]
+	: >"$root/log"
+	"${run[@]}" LINUX_TOOLBOX_PART=user bash "$root/install-desktop.sh" software-next >/dev/null
+	[[ -e $root/state.user-flathub ]]
+	if grep -Eq '^(sudo|apt-get|apt-mark) |--system' "$root/log"; then
+		return 1
+	fi
+	pass 'Firefox: unreachable repository refused, language pack, sources alone, Snap profile, existing Mozilla source kept; LibreOffice; GNOME Software; BudsLink; Software Next'
 }
 
 test_desktop_status() {
@@ -728,7 +772,7 @@ EOF
 	output=$(MOCK_INSTALLED='code libreoffice-core libreoffice-writer libreoffice-calc gnome-software ubuntu-session apport yelp update-manager' PATH="$root/bin:$PATH" HOME="$root/home" \
 		bash desktop/install-desktop.sh --status)
 	diff -u - <(printf '%s\t%s\n' upgrade '2 to upgrade' firefox 'not installed' vscode '1.2.3, no Claude extension' \
-		claude-desktop 'not installed' libreoffice '1.2.3, no impress' software '1.2.3, no Flatpak plugin' budslink 'not installed' gnome 'Ubuntu session' extensions '3 to install' look 'not applied' \
+		claude-desktop 'not installed' libreoffice '1.2.3, no impress' software-next 'not installed' software '1.2.3, no Flatpak plugin' budslink 'not installed' gnome 'Ubuntu session' extensions '3 to install' look 'not applied' \
 		boot 'Debian only' updaters '1 packages to remove' debloat '2 packages to remove') \
 		<<<"$output"
 	# Upstream GNOME once the Ubuntu session is gone and both extensions are in place.
@@ -887,7 +931,7 @@ EOF
 	if output=$(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh firefx 2>&1); then
 		return 1
 	fi
-	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look boot updaters debloat)' <<<"$output"
+	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop libreoffice software-next software budslink gnome extensions look boot updaters debloat)' <<<"$output"
 	pass 'desktop: step states, unknown step refused'
 }
 

@@ -11,6 +11,9 @@
 #   libreoffice     LibreOffice Writer, Calc and Impress .debs from the distribution, with the language pack for
 #                   your locale and, on GNOME, its GNOME integration and GNOME's Document Scanner; the dock gets
 #                   the Start Center with the toolbox's icon in place of Writer
+#   software-next   Software Next, GNOME Software built as a Flatpak, from FlatPark for every user, in place of
+#                   the GNOME Software .debs, which it removes and pins out; keeps PackageKit, fwupd, Flatpak
+#                   and what Debian's gnome-core installed
 #   software        GNOME Software, the app store, with its plugins for apt packages and Flatpak, and the
 #                   Flathub and FlatPark remotes for every user, and Flathub for your own account too;
 #                   it is the updater, as on Fedora, and unattended-upgrades keeps the distribution's settings;
@@ -51,7 +54,8 @@ declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/li
 	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_user
 
-all_steps=(upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look boot updaters debloat)
+all_steps=(upgrade firefox vscode claude-desktop libreoffice software-next software budslink gnome extensions look boot updaters
+	debloat)
 status=0
 mode=steps
 case ${1:-} in
@@ -228,6 +232,11 @@ snap_profile=$HOME/snap/firefox/common/.mozilla/firefox
 claude_extension=anthropic.claude-code
 libreoffice_apps=(writer calc impress)
 budslink=io.github.maniacx.BudsLink
+# Software Next has the app ID of the GNOME Software .debs it replaces. The pin that keeps them out says it has.
+software_next=org.gnome.Software
+software_next_pin=/etc/apt/preferences.d/linux-toolbox-no-gnome-software.pref
+gnome_software_debs=(gnome-software gnome-software-common gnome-software-plugin-deb gnome-software-plugin-flatpak
+	gnome-software-plugin-fwupd gnome-software-plugin-snap)
 theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
 user_icons=$HOME/.local/share/icons/hicolor
 # On Ubuntu, Dhruva's Show Apps button gets the Ubuntu logo in orange with no tile behind it: Yaru's one-colour logo,
@@ -394,11 +403,12 @@ apt_install() {
 	ok "${missing[*]} installed"
 }
 
-# Purging a package that Ubuntu's desktop metapackage depends on removes the metapackage too, and a later
-# apt autoremove would then remove the whole desktop. Mark what it installed as installed by hand first.
+# Purging a package that a desktop metapackage depends on (Ubuntu's, or Debian's gnome-core) removes the
+# metapackage too, and a later apt autoremove would then remove the whole desktop. Mark what it installed as
+# installed by hand first.
 keep_desktop_packages() {
 	local meta deps
-	for meta in ubuntu-desktop ubuntu-desktop-minimal; do
+	for meta in ubuntu-desktop ubuntu-desktop-minimal gnome-core gnome task-gnome-desktop; do
 		pkg_installed "$meta" || continue
 		mapfile -t deps < <(apt-cache depends --installed "$meta" |
 			awk '/^ *(PreDepends|Depends|Recommends):/ && $2 !~ /^</ {print $2}' |
@@ -946,10 +956,14 @@ gtk_jxl_icons() {
 
 state_software() {
 	local version gtk
-	version=$(deb_version gnome-software)
+	if [[ -e $software_next_pin ]]; then
+		version='Software Next'
+	else
+		version=$(deb_version gnome-software)
+	fi
 	if [[ $version == 'not installed' ]]; then
 		echo "$version"
-	elif ! pkg_installed gnome-software-plugin-flatpak; then
+	elif [[ ! -e $software_next_pin ]] && ! pkg_installed gnome-software-plugin-flatpak; then
 		echo "$version, no Flatpak plugin"
 	elif ! have_remote flathub; then
 		echo "$version, no Flathub"
@@ -971,15 +985,38 @@ state_software() {
 	fi
 }
 
-# The version of a Flatpak app, installed for the system or for this user, as its maker names it: "0.2.2".
-# awk reads every line: stopping at the first match would end flatpak early, which pipefail would count.
+# The version of a Flatpak app, installed for the system or for this user, or with --system for the system alone,
+# as its maker names it: "0.2.2". awk reads every line: stopping at the first match would end flatpak early,
+# which pipefail would count.
 flatpak_version() {
-	flatpak list --app --columns=application,version 2>/dev/null |
+	flatpak list --app ${2:+"$2"} --columns=application,version 2>/dev/null |
 		awk -F'\t' -v app="$1" '!found && $1 == app {print ($2 == "" ? "installed" : $2); found = 1} END {exit !found}'
 }
 
 state_budslink() {
 	flatpak_version "$budslink" || echo 'not installed'
+}
+
+# Succeeds while any of the GNOME Software .debs is installed.
+gnome_software_debs_left() {
+	local package
+	for package in "${gnome_software_debs[@]}"; do
+		! pkg_installed "$package" || return 0
+	done
+	return 1
+}
+
+state_software_next() {
+	local version
+	if ! version=$(flatpak_version "$software_next" --system); then
+		echo 'not installed'
+	elif [[ ! -e $software_next_pin ]] || gnome_software_debs_left; then
+		echo "$version, GNOME Software .debs left"
+	elif user_part && ! have_remote flathub --user; then
+		echo "$version, no Flathub for your account"
+	else
+		echo "$version"
+	fi
 }
 
 state_gnome() {
@@ -1344,7 +1381,8 @@ png_catalog_icons() {
 step_software() {
 	local file
 	if system_part; then
-		apt_install gnome-software gnome-software-plugin-flatpak
+		# With Software Next in their place, the .debs stay out: their pin would refuse them anyway.
+		[[ -e $software_next_pin ]] || apt_install gnome-software gnome-software-plugin-flatpak
 		add_flatpak_remotes
 		if old_unattended_left; then
 			for file in "${old_unattended_files[@]}"; do
@@ -1353,7 +1391,35 @@ step_software() {
 			ok "unattended-upgrades is back to the distribution's settings"
 		fi
 		png_catalog_icons
-		ok "GNOME Software $(deb_version gnome-software) with Flatpak, Flathub and FlatPark"
+		if [[ -e $software_next_pin ]]; then
+			ok "Flathub and FlatPark for Software Next"
+		else
+			ok "GNOME Software $(deb_version gnome-software) with Flatpak, Flathub and FlatPark"
+		fi
+	fi
+	! user_part || add_user_flathub
+}
+
+# Software Next is GNOME Software built as a Flatpak, from FlatPark, installed for every user in place of the
+# GNOME Software .debs. It installs apt updates through PackageKit and firmware through fwupd, so those stay, with
+# Flatpak, marked as installed by hand: with the .debs gone, autoremove would take them. Software Next goes in
+# first, so a failed download leaves GNOME Software as it was; then the .debs are purged and pinned out. On Debian
+# that takes the gnome-core metapackage too, and what gnome-core installed stays.
+step_software_next() {
+	local changed=0 keep=() package
+	if system_part; then
+		add_flatpak_remotes
+		apt_install packagekit
+		for package in flatpak packagekit fwupd; do
+			! pkg_installed "$package" || keep+=("$package")
+		done
+		((${#keep[@]} == 0)) || sudo apt-mark manual "${keep[@]}" >/dev/null
+		if ! flatpak_version "$software_next" --system >/dev/null; then
+			info "Installing Software Next from FlatPark..."
+			sudo flatpak install --system --noninteractive flatpark "$software_next"
+		fi
+		purge_and_block "${software_next_pin##*/}" "${gnome_software_debs[@]}"
+		ok "Software Next $(flatpak_version "$software_next" --system) from FlatPark in place of GNOME Software"
 	fi
 	! user_part || add_user_flathub
 }
