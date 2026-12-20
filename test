@@ -424,6 +424,8 @@ apt-get)
 	done
 	;;
 # Flathub is there once remote-add has run, and an app once install has.
+# The GTK check of the GNOME Software step: draws, fails, or nothing when it cannot tell.
+python3) echo "${MOCK_GTK_JXL:-}" ;;
 flatpak)
 	case $1 in
 	remotes) [[ ! -e $MOCK_STATE.flathub ]] || echo flathub ;;
@@ -435,7 +437,7 @@ flatpak)
 esac
 EOF
 	chmod +x "$root/bin/mock"
-	for command in sudo curl gpg dpkg dpkg-query apt-cache apt-get gnome-shell gsettings flatpak; do
+	for command in sudo curl gpg dpkg dpkg-query apt-cache apt-get gnome-shell gsettings flatpak python3; do
 		ln -s mock "$root/bin/$command"
 	done
 	# Run with the system's settings folder moved into the test folder; the fake sudo runs each command as it is.
@@ -443,7 +445,8 @@ EOF
 		-e "s#/var/lib/swcatalog/#$fs/var/lib/swcatalog/#g" -e "s#/usr/local/libexec/#$fs/usr/local/libexec/#g" \
 		desktop/install-desktop.sh >"$root/install-desktop.sh"
 	cp common/lib.sh "$root/"
-	run=(env -u LC_ALL -u LC_MESSAGES MOCK_LOG="$root/log" MOCK_STATE="$root/state" PATH="$root/bin:$PATH"
+	# No display: the GNOME Software step cannot check GTK, and converts the icons.
+	run=(env -u LC_ALL -u LC_MESSAGES -u WAYLAND_DISPLAY -u DISPLAY MOCK_LOG="$root/log" MOCK_STATE="$root/state" PATH="$root/bin:$PATH"
 		HOME="$root/home" MOCK_PACKS='firefox-l10n-pt-pt firefox-l10n-de')
 
 	# apt-get update succeeds without Mozilla's repository. The step stops before the Snap installer is installed.
@@ -574,6 +577,24 @@ EOF
 	output=$("${run[@]}" bash "$root/install-desktop.sh" software)
 	[[ $output != *unattended-upgrades* &&
 		$(ls "$fs/etc/apt/apt.conf.d") == $'50unattended-upgrades\n60linux-toolbox-png-catalog-icons' ]]
+	# In a session where GTK still draws nothing for a JPEG XL icon, the conversion stays.
+	output=$("${run[@]}" WAYLAND_DISPLAY=wayland-0 MOCK_GTK_JXL=fails bash "$root/install-desktop.sh" software)
+	grep -Fq "App catalogue icons converted from JPEG XL to PNG" <<<"$output"
+	[[ -e $fs/usr/local/libexec/linux-toolbox/png-catalog-icons ]]
+	# Once GTK draws it, the status says so and the step removes the hook and its script; a second run is quiet.
+	[[ $("${run[@]}" WAYLAND_DISPLAY=wayland-0 MOCK_GTK_JXL=draws bash "$root/install-desktop.sh" --status software) == $'software\t50.3, icon conversion no longer needed' ]]
+	: >"$root/log"
+	output=$("${run[@]}" WAYLAND_DISPLAY=wayland-0 MOCK_GTK_JXL=draws bash "$root/install-desktop.sh" software)
+	grep -Fq "GTK draws JPEG XL icons: the icon conversion is removed" <<<"$output"
+	[[ $(ls "$fs/etc/apt/apt.conf.d") == 50unattended-upgrades && ! -e $fs/usr/local/libexec/linux-toolbox/png-catalog-icons ]]
+	if grep -q 'install -y libjxl-tools' "$root/log"; then
+		return 1
+	fi
+	[[ $("${run[@]}" WAYLAND_DISPLAY=wayland-0 MOCK_GTK_JXL=draws bash "$root/install-desktop.sh" --status software) == $'software\t50.3' ]]
+	output=$("${run[@]}" WAYLAND_DISPLAY=wayland-0 MOCK_GTK_JXL=draws bash "$root/install-desktop.sh" software)
+	[[ $output != *'icon conversion'* ]]
+	# Without the hook, while GTK still fails, the status asks for the step again.
+	[[ $("${run[@]}" WAYLAND_DISPLAY=wayland-0 MOCK_GTK_JXL=fails bash "$root/install-desktop.sh" --status software) == $'software\t50.3, JPEG XL icons not converted' ]]
 	# BudsLink from Flathub for every user. Alone, it adds Flathub itself; a second run installs nothing.
 	rm "$root/state.flathub"
 	: >"$root/log"

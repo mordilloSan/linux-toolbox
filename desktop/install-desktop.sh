@@ -299,7 +299,8 @@ apt_conf=/etc/apt/apt.conf.d
 
 # Debian's app catalogue ships its icons in JPEG XL, and GTK 4.24 draws nothing for a JPEG XL file given as an app
 # icon: GNOME Software shows most apps without one. After each apt update, this converts them to PNG under the
-# same names, which GTK draws by their content. Delete both files once GTK draws JPEG XL icons again.
+# same names, which GTK draws by their content. The step first checks that GTK still draws nothing for one, and
+# removes both files once it draws it (Debian bug report sent on 2026-12-20).
 png_icons_script=/usr/local/libexec/linux-toolbox/png-catalog-icons
 png_icons_hook=$apt_conf/60linux-toolbox-png-catalog-icons
 png_icons_content=$(
@@ -338,6 +339,26 @@ png_icons_hook_content="// Written by linux-toolbox (install-desktop.sh): conver
 APT::Update::Post-Invoke-Success {
 	\"if [ -x $png_icons_script ]; then $png_icons_script || true; fi\";
 };"
+# The check: a JPEG XL icon of 16 by 16 pixels, drawn as GNOME Software draws an app icon from a file. Python
+# prints draws or fails; it prints nothing when it cannot tell (no display, or no GTK 4 for Python).
+png_icons_sample=/wpDwEoIABAAeABLGIsVANSIMSfGiXkAZ3C4A8BCSz2MOq9deqFb+AM=
+png_icons_check=$(
+	cat <<'EOF'
+import sys
+try:
+    import gi
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gio, Gtk
+except (ImportError, ValueError):
+    sys.exit()
+if not Gtk.init_check():
+    sys.exit()
+icon = Gtk.IconPaintable.new_for_file(Gio.File.new_for_path(sys.argv[1]), 16, 1)
+snapshot = Gtk.Snapshot()
+icon.snapshot(snapshot, 16, 16)
+print("draws" if snapshot.to_node() else "fails")
+EOF
+)
 old_unattended_files=(51unattended-upgrades-mozilla 51unattended-upgrades-vscode 51unattended-upgrades-claude-desktop
 	51unattended-upgrades-ubuntu-updates 99linux-toolbox-no-unattended-upgrades)
 
@@ -910,8 +931,19 @@ have_flathub() {
 	grep -qx flathub < <(flatpak remotes --system --columns=name 2>/dev/null)
 }
 
+# Print draws when GTK draws a JPEG XL file as an app icon, fails when it draws nothing, or nothing when it cannot
+# tell: outside a desktop session, or without GTK 4 for Python.
+gtk_jxl_icons() {
+	local sample
+	[[ -n ${WAYLAND_DISPLAY:-}${DISPLAY:-} ]] && command -v python3 >/dev/null || return 0
+	sample=$(mktemp --suffix=.jxl) || return 0
+	base64 -d <<<"$png_icons_sample" >"$sample"
+	timeout 20 python3 -I -c "$png_icons_check" "$sample" 2>/dev/null || true
+	rm -f -- "$sample"
+}
+
 state_software() {
-	local version
+	local version gtk
 	version=$(deb_version gnome-software)
 	if [[ $version == 'not installed' ]]; then
 		echo "$version"
@@ -921,10 +953,15 @@ state_software() {
 		echo "$version, no Flathub"
 	elif old_unattended_left; then
 		echo "$version, earlier update settings left"
-	elif [[ ! -f $png_icons_hook ]]; then
-		echo "$version, JPEG XL icons not converted"
 	else
-		echo "$version"
+		gtk=$(gtk_jxl_icons)
+		if [[ $gtk == draws && -e $png_icons_hook ]]; then
+			echo "$version, icon conversion no longer needed"
+		elif [[ $gtk != draws && ! -e $png_icons_hook ]]; then
+			echo "$version, JPEG XL icons not converted"
+		else
+			echo "$version"
+		fi
 	fi
 }
 
@@ -1251,12 +1288,18 @@ add_flathub() {
 	ok "Flathub added"
 }
 
-# GNOME Software from the distribution: on Ubuntu it takes the place of the App Center, a Snap that the Ubuntu
-# cleanup removes. Its Recommends bring the plugin that lists and updates apt packages; the Flatpak plugin adds
-# Flatpak apps, from Flathub, set up for every user. unattended-upgrades goes back to the distribution's settings.
-# See png_icons_content. Converts the icons there already, so they show without waiting for an apt update.
+# See png_icons_content. Converts the icons there already, so they show without waiting for an apt update. Once
+# GTK draws JPEG XL icons, removes the hook and its script; the icons it converted stay PNG until the next
+# catalogue update unpacks them again.
 png_catalog_icons() {
 	local changed=0
+	if [[ $(gtk_jxl_icons) == draws ]]; then
+		if [[ -e $png_icons_hook || -e $png_icons_script ]]; then
+			sudo rm -f -- "$png_icons_hook" "$png_icons_script"
+			ok "GTK draws JPEG XL icons: the icon conversion is removed"
+		fi
+		return 0
+	fi
 	apt_install libjxl-tools
 	write_root_file "$png_icons_script" "$png_icons_content"
 	sudo chmod 755 "$png_icons_script"
@@ -1265,6 +1308,9 @@ png_catalog_icons() {
 	ok "App catalogue icons converted from JPEG XL to PNG"
 }
 
+# GNOME Software from the distribution: on Ubuntu it takes the place of the App Center, a Snap that the Ubuntu
+# cleanup removes. Its Recommends bring the plugin that lists and updates apt packages; the Flatpak plugin adds
+# Flatpak apps, from Flathub, set up for every user. unattended-upgrades goes back to the distribution's settings.
 step_software() {
 	local file
 	apt_install gnome-software gnome-software-plugin-flatpak
