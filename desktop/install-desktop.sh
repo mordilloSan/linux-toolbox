@@ -15,13 +15,12 @@
 #                   on Ubuntu, unattended-upgrades also installs Ubuntu's bug-fix updates (-updates)
 #   budslink        BudsLink, a Flatpak from Flathub for every user: battery levels and noise control for
 #                   Bluetooth earbuds; adds Flatpak and Flathub where they are missing
-#   gnome           Dash to Dock and AppIndicator from extensions.gnome.org, Extension Manager, and the GNOME
-#                   session in place of the Ubuntu session and Ubuntu's extensions
-#   extensions      Bluetooth Battery Meter, Media Controls and Vitals (left off) from extensions.gnome.org, and
-#                   Dock Genie from its GitHub releases, with the settings of every extension the toolbox installs
-#   look           Adwaita in every app (following light/dark), Yaru icons, the Ubuntu logo on the dock's
-#                   Show Apps button, orange accent, Ubuntu wallpaper, minimize/maximize buttons, and Firefox,
-#                   Claude and VS Code pinned to the dock
+#   gnome           Dhruva (the dock) and AppIndicator from extensions.gnome.org, Extension Manager, and the
+#                   GNOME session in place of the Ubuntu session and Ubuntu's extensions
+#   extensions      Bluetooth Battery Meter and Vitals (left off) from extensions.gnome.org, with the settings
+#                   of every extension the toolbox installs
+#   look           Adwaita in every app (following light/dark), Yaru icons, orange accent, Ubuntu wallpaper,
+#                   minimize/maximize buttons, and Firefox, Claude and VS Code pinned to the dock
 #   updaters        Remove Ubuntu's Software Updater, its notices and its release-upgrade window, where
 #                   GNOME Software shows the updates
 #   debloat         Remove telemetry, crash reporters, server and VM packages, the Help app, and Chinese
@@ -85,42 +84,60 @@ chinese_input=(
 # The command-line do-release-upgrade stays, in ubuntu-release-upgrader-core.
 ubuntu_updaters=(update-manager update-notifier ubuntu-release-upgrader-gtk)
 yaru_packages=(yaru-theme-gtk yaru-theme-sound)
-gnome_extensions=(dash-to-dock@micxgx.gmail.com appindicatorsupport@rgcjonas.gmail.com)
-# The extensions step's own. Dock Genie is not on extensions.gnome.org; it comes from its GitHub releases.
-dock_genie=dock-genie@mordillosan.github.io
-dock_genie_repo=https://github.com/mordilloSan/dock-genie
-more_extensions=(Bluetooth-Battery-Meter@maniacx.github.com media-controller@naimur Vitals@CoreCoding.com "$dock_genie")
+gnome_extensions=(dhruva@narkagni appindicatorsupport@rgcjonas.gmail.com)
+# The extensions step's own.
+more_extensions=(Bluetooth-Battery-Meter@maniacx.github.com Vitals@CoreCoding.com)
 # Installed but not turned on: switch it on in Extension Manager when you want it.
 off_extensions=(Vitals@CoreCoding.com)
 # The settings of the extensions from both steps, as dconf dump /org/gnome/shell/extensions/ prints them; other
-# settings keep their defaults. Left out: what belongs to one machine (Bluetooth Battery Meter's paired devices,
-# the monitor Dash to Dock prefers) and what is a record rather than a choice (the version Media Controls last
-# announced). Dock Genie keeps its defaults. Ubuntu Dock reads the dash-to-dock settings too.
+# settings keep their defaults. Left out: what belongs to one machine (Bluetooth Battery Meter's paired devices)
+# and what is a record rather than a choice (the version and the defaults that Dhruva last saw).
 extension_settings=$(
 	cat <<'EOF'
-[dash-to-dock]
-apply-custom-theme=true
-autohide-in-fullscreen=false
-background-color='rgb(61,56,70)'
-background-opacity=0.70999999999999996
-click-action='focus-minimize-or-previews'
-custom-background-color=false
-custom-theme-shrink=false
-customize-alphas=true
-dash-max-icon-size=48
-disable-overview-on-startup=true
-dock-fixed=false
-dock-position='BOTTOM'
-height-fraction=0.90000000000000002
-icon-size-fixed=false
-intellihide=false
-intellihide-mode='ALL_WINDOWS'
-isolate-workspaces=true
-max-alpha=0.90000000000000002
-min-alpha=0.5
-multi-monitor=true
-running-indicator-style='DEFAULT'
-transparency-mode='DYNAMIC'
+[dhruva]
+active-preset='macos'
+background-opacity=75
+blur-brightness=0.26000000000000001
+blur-enabled=true
+blur-highlight-angle=310.0
+blur-intensity=9.0
+blur-mode='dynamic'
+blur-tint-opacity=0.20000000000000001
+blur-vibrancy=1.6000000000000001
+border-radius=33
+click-effect='bounce'
+clock-font-size=14
+dock-margin=6
+dock-theme='ash'
+dynamic-panel=true
+grid-button-position='END'
+hide-mode='intelligent'
+hover-zoom=true
+hover-zoom-factor=1.6000000000000001
+hybrid-panel-mode=false
+icon-size=46
+independent-dock=false
+indicator-glow=true
+isolate-workspaces=false
+minimize-effect='magic-lamp'
+minimized-thumbnails=false
+music-pill-progress='pill'
+panel-workspace-indicator=true
+peek-effect=false
+running-separator-opacity=20
+show-app-separator=true
+show-apps-preview=true
+show-clock=true
+show-desktop-button=true
+show-module-separator=true
+show-music-pill=true
+show-notification-badges=true
+show-on-all-monitors=true
+show-unpinned-apps=true
+stroke-opacity=10
+stroke-width=1
+use-24h-clock=true
+use-old-grid-icon=false
 
 [appindicator]
 icon-brightness=0.0
@@ -146,15 +163,6 @@ level-indicator-type=0
 popup-in-quick-settings=false
 swap-icon-text=true
 
-[media-controller]
-card-art-backdrop=true
-card-art-size='medium'
-controls-on-left=false
-lyrics-online-lookup=true
-show-loop=true
-show-seek-backward=false
-show-shuffle=true
-
 [vitals]
 battery-colors=@as []
 fan-colors=@as []
@@ -176,13 +184,7 @@ claude_extension=anthropic.claude-code
 libreoffice_apps=(writer calc impress)
 budslink=io.github.maniacx.BudsLink
 theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
-# Dash to Dock asks the icon theme for view-app-grid-<session mode>-symbolic on its Show Apps button, and shows
-# the plain grid when there is none: Yaru has the Ubuntu logo under the Ubuntu session's name only. The look step
-# links Yaru's logo in colour under the GNOME session's name ("user") in your own hicolor folder, which every
-# icon theme falls back to. A PNG keeps its colours: the Shell repaints only the files named -symbolic.svg.
-yaru_icons=/usr/share/icons/Yaru
 user_icons=$HOME/.local/share/icons/hicolor
-show_apps_icon=view-app-grid-user-symbolic
 # The dock gets one launcher for the whole suite, the Start Center, in place of the Writer that Ubuntu pins. Yaru
 # draws its own icon under the launcher's icon name and a theme's icon wins over your hicolor folder, so the
 # toolbox's icon goes there under a name of its own, with a copy of the launcher in your applications folder
@@ -434,29 +436,6 @@ install_extension() {
 		"https://extensions.gnome.org/download-extension/$1.shell-extension.zip?shell_version=${BASH_REMATCH[1]}"
 	gnome-extensions install --force "$tmp_dir/extension.zip"
 	ok "$1 installed"
-	installed=1
-}
-
-# Dock Genie is not on extensions.gnome.org, so Extension Manager does not update it: each run installs its latest
-# GitHub release when that is not the version installed. Sets the caller's installed=1 when it installed one.
-install_dock_genie() {
-	local metadata tag current=
-	metadata=$(extension_dir "$dock_genie")/metadata.json
-	[[ ! -f $metadata ]] || current=$(sed -n 's/.*"version-name": *"\([^"]*\)".*/\1/p' "$metadata")
-	# GitHub sends releases/latest on to the latest release's page, whose path ends with its tag (v0.4.0).
-	if ! tag=$(fetch_url -o /dev/null -w '%{url_effective}' "$dock_genie_repo/releases/latest"); then
-		[[ -n $current ]] || fail "Could not reach $dock_genie_repo to download Dock Genie."
-		notice "Could not reach GitHub; kept Dock Genie $current"
-		return 0
-	fi
-	tag=${tag##*/}
-	if [[ -n $current && ${tag#v} == "$current" ]]; then
-		return 0
-	fi
-	info "Installing Dock Genie ${tag#v}..."
-	fetch_url -o "$tmp_dir/extension.zip" "$dock_genie_repo/releases/download/$tag/$dock_genie.shell-extension.zip"
-	gnome-extensions install --force "$tmp_dir/extension.zip"
-	ok "Dock Genie ${tag#v} installed"
 	installed=1
 }
 
@@ -901,7 +880,7 @@ step_budslink() {
 	ok "BudsLink $(flatpak_version "$budslink")"
 }
 
-# Ubuntu's additions to GNOME Shell give way to GNOME's own: Dash to Dock and AppIndicator from
+# Ubuntu's additions to GNOME Shell give way to GNOME's own: the Dhruva dock and AppIndicator from
 # extensions.gnome.org (updated by Extension Manager) replace the Ubuntu Dock and Ubuntu AppIndicators, and
 # the GNOME session replaces the Ubuntu session. gnome-shell-ubuntu-extensions cannot go alone: the Ubuntu
 # session and the ubuntu-desktop metapackages depend on it, so they go with it.
@@ -938,9 +917,8 @@ step_gnome() {
 	notice "Log out and back in to use the GNOME session."
 }
 
-# More extensions, and the settings of these and of the gnome step's. Their settings apply on top of the gnome
-# step's or of Ubuntu's own dock, whichever is there. Vitals is installed but left as it is, off unless you
-# turned it on.
+# More extensions, and the settings of these and of the gnome step's: the dock's wait in dconf where that step
+# has not installed it. Vitals is installed but left as it is, off unless you turned it on.
 step_extensions() {
 	local extension enable=() installed=0
 	have_gnome || {
@@ -949,11 +927,7 @@ step_extensions() {
 	}
 	command -v dconf >/dev/null || apt_install dconf-cli
 	for extension in "${more_extensions[@]}"; do
-		if [[ $extension == "$dock_genie" ]]; then
-			install_dock_genie
-		else
-			install_extension "$extension"
-		fi
+		install_extension "$extension"
 		[[ " ${off_extensions[*]} " == *" $extension "* ]] || enable+=("$extension")
 	done
 	enable_extensions "${enable[@]}"
@@ -963,14 +937,11 @@ step_extensions() {
 }
 
 step_look() {
-	local css=$HOME/.config/gtk-4.0/gtk.css css_text light dark size logo
+	local css=$HOME/.config/gtk-4.0/gtk.css css_text light dark
 	have_gnome || {
 		notice "GNOME Shell not found; nothing to change"
 		return 0
 	}
-	# Log in to the desktop, not the overview: the Ubuntu Dock does so, upstream Dash to Dock does not by default.
-	! command -v dconf >/dev/null || dconf write /org/gnome/shell/extensions/dash-to-dock/disable-overview-on-startup true
-
 	# Ubuntu's wallpaper, for light and dark style and the lock screen.
 	! pkg_available ubuntu-wallpapers || apt_install ubuntu-wallpapers
 	light=/usr/share/backgrounds/warty-final-ubuntu.png dark=/usr/share/backgrounds/ubuntu-wallpaper-d.png
@@ -1048,19 +1019,9 @@ EOF
 		apt_install yaru-theme-icon
 		sudo apt-mark manual yaru-theme-icon >/dev/null
 		gnome_set org.gnome.desktop.interface icon-theme Yaru-dark
-		# Links, so the icon follows Yaru's updates. Yaru names its folders for sharp screens 48x48@2x, and
-		# hicolor names them 48x48@2.
-		for size in 48x48 48x48@2 256x256 256x256@2; do
-			logo=$yaru_icons/${size/@2/@2x}/places/start-here.png
-			[[ -f $logo ]] || continue
-			mkdir -p "$user_icons/$size/actions"
-			ln -sfn "$logo" "$user_icons/$size/actions/$show_apps_icon.png"
-		done
-		# The link to Yaru's one-colour logo that this step made before; the Shell could pick it instead.
-		if [[ -L $user_icons/scalable/actions/$show_apps_icon.svg ]]; then
-			rm -f -- "$user_icons/scalable/actions/$show_apps_icon.svg"
-		fi
 	fi
+	# The Ubuntu logo that this step linked onto Dash to Dock's Show Apps button before; Dhruva draws its own.
+	[[ ! -d $user_icons ]] || find "$user_icons" -type l -name 'view-app-grid-user-symbolic.*' -delete
 	gnome_set org.gnome.desktop.interface accent-color orange
 	gnome_set org.gnome.desktop.sound theme-name freedesktop
 	# Yaru's shell theme styles the Ubuntu session: it goes only once that session is gone.

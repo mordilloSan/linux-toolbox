@@ -609,28 +609,27 @@ EOF
 	output=$(MOCK_INSTALLED='code libreoffice-core libreoffice-writer libreoffice-calc gnome-software ubuntu-session apport yelp update-manager' PATH="$root/bin:$PATH" HOME="$root/home" \
 		bash desktop/install-desktop.sh --status)
 	diff -u - <(printf '%s\t%s\n' upgrade '2 to upgrade' firefox 'not installed' vscode '1.2.3, no Claude extension' \
-		claude-desktop 'not installed' libreoffice '1.2.3, no impress' software '1.2.3, no Flatpak plugin' budslink 'not installed' gnome 'Ubuntu session' extensions '4 to install' look 'not applied' \
+		claude-desktop 'not installed' libreoffice '1.2.3, no impress' software '1.2.3, no Flatpak plugin' budslink 'not installed' gnome 'Ubuntu session' extensions '2 to install' look 'not applied' \
 		updaters '1 packages to remove' debloat '2 packages to remove') \
 		<<<"$output"
 	# Upstream GNOME once the Ubuntu session is gone and both extensions are in place.
-	mkdir -p "$root/home/.local/share/gnome-shell/extensions/dash-to-dock@micxgx.gmail.com" \
+	mkdir -p "$root/home/.local/share/gnome-shell/extensions/dhruva@narkagni" \
 		"$root/home/.local/share/gnome-shell/extensions/appindicatorsupport@rgcjonas.gmail.com"
 	output=$(MOCK_INSTALLED='' PATH="$root/bin:$PATH" HOME="$root/home" \
 		bash desktop/install-desktop.sh --status libreoffice gnome debloat)
 	[[ $output == $'libreoffice\tnot installed\ngnome\tupstream\ndebloat\tclean' ]]
 	# The extensions step's are installed once their folders are there and dconf has every setting it applies.
-	for extension in Bluetooth-Battery-Meter@maniacx.github.com media-controller@naimur Vitals@CoreCoding.com \
-		dock-genie@mordillosan.github.io; do
+	for extension in Bluetooth-Battery-Meter@maniacx.github.com Vitals@CoreCoding.com; do
 		mkdir -p "$root/home/.local/share/gnome-shell/extensions/$extension"
 	done
 	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tsettings differ' ]]
 	sed -n '/^extension_settings=/,/^EOF$/p' desktop/install-desktop.sh | awk '
 		/^\[.*\]$/ {dir = "/org/gnome/shell/extensions/" substr($0, 2, length($0) - 2) "/"; next}
 		/=/ && dir != "" {print dir $0}' >"$root/dconf"
-	grep -Fqx "/org/gnome/shell/extensions/dash-to-dock/dock-position='BOTTOM'" "$root/dconf"
+	grep -Fqx "/org/gnome/shell/extensions/dhruva/hide-mode='intelligent'" "$root/dconf"
 	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tinstalled' ]]
 	# One setting changed since.
-	sed -i "s#/dash-to-dock/dock-position='BOTTOM'#/dash-to-dock/dock-position='LEFT'#" "$root/dconf"
+	sed -i "s#/dhruva/hide-mode='intelligent'#/dhruva/hide-mode='none'#" "$root/dconf"
 	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tsettings differ' ]]
 	# Ubuntu's updaters are removed only where GNOME Software shows the updates instead.
 	output=$(MOCK_INSTALLED='update-manager' PATH="$root/bin:$PATH" HOME="$root/home" \
