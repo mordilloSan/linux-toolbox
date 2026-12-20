@@ -626,11 +626,31 @@ EOF
 	sed -n '/^extension_settings=/,/^EOF$/p' desktop/install-desktop.sh | awk '
 		/^\[.*\]$/ {dir = "/org/gnome/shell/extensions/" substr($0, 2, length($0) - 2) "/"; next}
 		/=/ && dir != "" {print dir $0}' >"$root/dconf"
+	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tsettings differ' ]]
+	# The dock's Show Apps icon is a path under the home, set apart from the rest.
+	echo "/org/gnome/shell/extensions/dhruva/custom-grid-icon='$root/home/.local/share/icons/hicolor/scalable/places/ubuntu-logo-orange.svg'" >>"$root/dconf"
 	grep -Fqx "/org/gnome/shell/extensions/dhruva/hide-mode='intelligent'" "$root/dconf"
 	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tinstalled' ]]
 	# One setting changed since.
 	sed -i "s#/dhruva/hide-mode='intelligent'#/dhruva/hide-mode='none'#" "$root/dconf"
 	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tsettings differ' ]]
+	# The icon in the script is the one in desktop/, and Dhruva's settings there are the ones in its own export,
+	# desktop/dhruva_config.json: each of the script's has the export's value, and each of the export's that is
+	# not Dhruva's default is in the script. \u0027 is the quote around a string in dconf's notation, and + 0
+	# makes 0.26000000000000001 there the 0.26 of the export.
+	diff -u desktop/ubuntu-logo-orange.svg <(sed -n '/^dhruva_logo_svg=/,/^EOF$/p' desktop/install-desktop.sh | sed '1,2d;$d')
+	jq -e --arg block "$(sed -n '/^\[dhruva\]$/,/^$/p' desktop/install-desktop.sh | grep '=')" '
+		def value: if type == "number" then . + 0 elif type == "string" then . else tojson end;
+		def variant: if test("^-?[0-9.]+$") then tonumber + 0
+			elif startswith("@as ") then .[4:]
+			elif startswith("[") then gsub("\u0027"; "\"")
+			else ltrimstr("\u0027") | rtrimstr("\u0027") end;
+		(.settings["settings-defaults"] | fromjson | map_values(variant)) as $defaults
+		| ($block | split("\n") | map(index("=") as $i | {key: .[:$i], value: (.[$i + 1:] | variant)}) | from_entries) as $script
+		| (.settings["custom-grid-icon"] | endswith("/.local/share/icons/hicolor/scalable/places/ubuntu-logo-orange.svg")) as $icon
+		| .settings | del(.["settings-defaults"], .["settings-version"], .["custom-grid-icon"]) | map_values(value)
+		| $icon and (. as $export | $script | to_entries | all(.value == $export[.key]))
+			and (to_entries | all(.key as $key | .value == $defaults[$key] or ($script | has($key))))' desktop/dhruva_config.json >/dev/null
 	# Ubuntu's updaters are removed only where GNOME Software shows the updates instead.
 	output=$(MOCK_INSTALLED='update-manager' PATH="$root/bin:$PATH" HOME="$root/home" \
 		bash desktop/install-desktop.sh --status updaters debloat)
