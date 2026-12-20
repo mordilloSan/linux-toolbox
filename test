@@ -18,6 +18,8 @@ trap 'printf " %s %s, line %s: %s\n" "$fail_tag" "${FUNCNAME[0]:-main}" "$LINENO
 # would make the installer suggest the desktop environment.
 unset SHELLCHECK_OPTS XDG_CURRENT_DESKTOP CLAUDE_CONFIG_DIR CODEX_HOME XDG_STATE_HOME MAKELEVEL MAKEFLAGS MFLAGS ZDOTDIR GOBIN GOPATH \
 	"${!LINUX_TOOLBOX_@}"
+# apt_update switches off an installation disc in apt's sources: never in this machine's own.
+export LINUX_TOOLBOX_APT_DIR="$test_dir/etc-apt"
 : >"$test_dir/.shellcheckrc"
 # Every script reads this in place of the machine's /etc/os-release, so the checks give the same result on any
 # distribution. The fake apt-get and dpkg of each test stand for its package manager.
@@ -37,7 +39,7 @@ case ${0##*/} in
 # The installer downloads no part of the toolbox, so its own run calls neither.
 curl | wget) echo "$*" >>"$MOCK_DOWNLOADS" ;;
 # A cleared environment, like real sudo. MOCK_LOG is the test's own, for the stubs that run as root.
-sudo) [[ ${1:-} == -v ]] || exec env -i PATH="$PATH" MOCK_LOG="$MOCK_LOG" "$@" ;;
+sudo) [[ ${1:-} == -v ]] || exec env -i PATH="$PATH" MOCK_LOG="$MOCK_LOG" LINUX_TOOLBOX_APT_DIR="$LINUX_TOOLBOX_APT_DIR" "$@" ;;
 go) [[ " $* " != *" ${MOCK_GO_FAIL:-none}@latest "* ]] || exit 1 ;;
 esac
 EOF
@@ -1194,9 +1196,19 @@ test_dependency_output() (
 			return 100
 		}
 	}
+	# The installation disc left as a source is switched off first; other sources stay as they are.
+	mkdir -p "$test_dir/apt/sources.list.d"
+	printf '%s\n' 'deb cdrom:[Debian DVD]/ forky main' 'deb http://deb.debian.org/debian/ forky main' \
+		>"$test_dir/apt/sources.list"
+	printf '%s\n' 'deb-src [arch=amd64] cdrom:[Debian DVD]/ forky main' >"$test_dir/apt/sources.list.d/disc.list"
 	# shellcheck disable=SC2119 # as root: nothing goes in front of apt-get
-	apt_update
+	output=$(LINUX_TOOLBOX_APT_DIR="$test_dir/apt" apt_update 2>&1)
 	[[ $(wc -l <"$log.update") == 3 ]]
+	[[ $output == *'Switched off the installation disc'* ]]
+	diff -u <(printf '%s\n' '# deb cdrom:[Debian DVD]/ forky main' 'deb http://deb.debian.org/debian/ forky main') \
+		"$test_dir/apt/sources.list"
+	diff -u <(printf '%s\n' '# deb-src [arch=amd64] cdrom:[Debian DVD]/ forky main') \
+		"$test_dir/apt/sources.list.d/disc.list"
 
 	# Mint finds apt through ID_LIKE, and RHEL installs through dnf.
 	# shellcheck disable=SC2317,SC2329

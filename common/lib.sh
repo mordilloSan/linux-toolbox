@@ -202,9 +202,18 @@ fetch_url() {
 }
 
 # Update apt's lists. apt-get update ignores DPkg::Lock::Timeout, so wait while another apt refreshes them.
+# LINUX_TOOLBOX_APT_DIR stands in for /etc/apt, for the tests.
 # The arguments go in front of apt-get: nothing as root, or sudo env LC_ALL=C and what else sudo should pass on.
 apt_update() {
-	local output tries=0
+	local output tries=0 cdrom_files cdrom='^[[:space:]]*(deb(-src)?[[:space:]]+(\[[^]]*\][[:space:]]+)?cdrom:)'
+	local apt_dir=${LINUX_TOOLBOX_APT_DIR:-/etc/apt}
+	# The installation disc left as a source fails every update when it is not inserted. The installer switches it
+	# off, but a repository editor (GNOME Software's Software Repositories) can switch it back on.
+	mapfile -t cdrom_files < <(grep -lsE "$cdrom" "$apt_dir/sources.list" "$apt_dir"/sources.list.d/*.list || true)
+	if ((${#cdrom_files[@]})); then
+		"$@" sed -i -E "s/$cdrom/# \\1/" -- "${cdrom_files[@]}"
+		notice "Switched off the installation disc as a package source: apt cannot update from it"
+	fi
 	# LC_ALL=C: the lock check below matches apt's English text.
 	until output=$(LC_ALL=C "$@" apt-get update -qq 2>&1 >/dev/null); do
 		if [[ $output != *'Could not get lock'* ]] || ((++tries >= 30)); then
