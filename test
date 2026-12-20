@@ -865,6 +865,45 @@ EOF
 		return 1
 	fi
 	pass 'desktop: Ubuntu leftovers removed with the Ubuntu session'
+
+	# Dhruva as extensions.gnome.org ships it: of each fix the script carries, the lines it finds there.
+	local dhruva="$extensions/dhruva@narkagni" trash=src/ui/context-menu/AppContextMenu.js
+	sed -n "/^done <<'DHRUVA_FIXES'\$/,/^DHRUVA_FIXES\$/p" desktop/install-desktop.sh | awk -v dir="$dhruva" '
+		/^\+\+\+ b\// { file = dir "/" substr($0, 7); system("mkdir -p \"$(dirname \"" file "\")\""); next }
+		/^@@/ { body = 1; next }
+		/^(fix: |diff |index |--- )/ { body = 0; next }
+		body && !/^\+/ { print substr($0, 2) >>file }'
+	[[ -s $dhruva/$trash ]]
+	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" --status gnome)
+	[[ $output == $'gnome\tupstream, 3 Dhruva fixes to apply' ]]
+	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" gnome)
+	[[ $(grep -c 'Dhruva fix applied: ' <<<"$output") == 3 ]]
+	grep -Fq "appId === 'dhruva-sys-trash'" "$dhruva/$trash"
+	grep -Fq 'Math.ceil(iconSize * actualMaxZoom * 2.0)' "$dhruva/src/ui/dock/DockItemBuilder.js"
+	grep -Fq 'Math.ceil(gridIconSize * actualMaxZoom * 2.0)' "$dhruva/src/ui/modules/AppGridModule.js"
+	grep -Fq 'Math.ceil(modIconSize * actualMaxZoom * 2.0)' "$dhruva/src/ui/modules/DockModules.js"
+	grep -Fq "this._pendingVolumeStep = (this._pendingVolumeStep || 0) + step;" \
+		"$dhruva/src/ui/modules/music/MusicPlayerService.js"
+	# patch leaves nothing of its own beside the files.
+	[[ -z $(find "$dhruva" -name '*.orig' -o -name '*.rej') ]]
+	# A fix that is in, from this step or from a release of Dhruva that has it, is passed over without a word.
+	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" --status gnome)
+	[[ $output == $'gnome\tupstream' ]]
+	cp "$dhruva/$trash" "$root/trash.js"
+	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" gnome)
+	if grep -qi ' fix ' <<<"$output"; then
+		return 1
+	fi
+	cmp -s "$dhruva/$trash" "$root/trash.js"
+	# A release of Dhruva that rewrote the lines of a fix keeps its own, and the step says which fix it left out.
+	echo 'if (isTrash(this.app)) attachTrashActions(this);' >"$dhruva/$trash"
+	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" gnome)
+	grep -Fq 'does not fit this release of Dhruva: Empty Trash' <<<"$output"
+	[[ $(grep -ci ' fix ' <<<"$output") == 1 ]]
+	[[ $(<"$dhruva/$trash") == 'if (isTrash(this.app)) attachTrashActions(this);' ]]
+	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" --status gnome)
+	[[ $output == $'gnome\tupstream' ]]
+	pass 'desktop: Dhruva fixes from open pull requests applied'
 }
 
 test_node_installer() {

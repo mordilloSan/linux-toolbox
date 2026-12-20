@@ -15,10 +15,11 @@
 #                   it is the updater, as on Fedora, and unattended-upgrades keeps the distribution's settings
 #   budslink        BudsLink, a Flatpak from Flathub for every user: battery levels and noise control for
 #                   Bluetooth earbuds; adds Flatpak and Flathub where they are missing
-#   gnome           Dhruva (the dock) and AppIndicator from extensions.gnome.org, Extension Manager, and the
-#                   GNOME session in place of the Ubuntu session and Ubuntu's extensions; then it switches
-#                   back on what those left off (Super+Up/Down, Super+Left/Right, dragging a window to a
-#                   screen edge) and forgets extensions that are no longer installed, with their settings
+#   gnome           Dhruva (the dock, with the fixes that wait in its pull requests) and AppIndicator from
+#                   extensions.gnome.org, Extension Manager, and the GNOME session in place of the Ubuntu
+#                   session and Ubuntu's extensions; then it switches back on what those left off
+#                   (Super+Up/Down, Super+Left/Right, dragging a window to a screen edge) and forgets
+#                   extensions that are no longer installed, with their settings
 #   extensions      Bluetooth Battery Meter, Hide Top Bar and Vitals (left off) from extensions.gnome.org, with
 #                   the settings of every extension the toolbox installs and the Ubuntu logo on the dock's
 #                   Show Apps button
@@ -453,6 +454,166 @@ extension_dir() {
 	echo "$HOME/.local/share/gnome-shell/extensions/$1"
 }
 
+# Fixes to Dhruva that wait in pull requests at github.com/NarkAgni/dhruva, as each request's diff under a
+# "fix:" line that names it. The gnome step puts them into the installed Dhruva, and passes over a fix that
+# is there already, as it is once a release of Dhruva has it: take a fix out of here when its request is
+# merged and released. Extension Manager's next update of Dhruva writes over them; the step's state then says
+# how many are to apply again.
+dhruva_fix_names=() dhruva_fix_diffs=()
+while IFS= read -r line; do
+	if [[ $line == 'fix: '* ]]; then
+		dhruva_fix_names+=("${line#fix: }")
+		dhruva_fix_diffs+=('')
+	else
+		dhruva_fix_diffs[-1]+=$line$'\n'
+	fi
+done <<'DHRUVA_FIXES'
+fix: Empty Trash in the Recycle Bin's right-click menu (pull request 171)
+diff --git a/src/ui/context-menu/AppContextMenu.js b/src/ui/context-menu/AppContextMenu.js
+index 1578311..046d9ba 100644
+--- a/src/ui/context-menu/AppContextMenu.js
++++ b/src/ui/context-menu/AppContextMenu.js
+@@ -324,7 +324,8 @@ export default class AppContextMenu {
+             addSeparator(this.panel);
+         }
+
+-        if ((this.app.get_id ? this.app.get_id() : '') === 'dhruva-module-recycle-bin') {
++        const appId = this.app.get_id ? this.app.get_id() : '';
++        if (appId === 'dhruva-module-recycle-bin' || appId === 'dhruva-sys-trash' || (this.buttonActor && this.buttonActor._isTrash)) {
+             attachTrashActions(this);
+         }
+
+fix: sharp icons while hover zoom is on (pull request 173)
+diff --git a/src/ui/dock/DockItemBuilder.js b/src/ui/dock/DockItemBuilder.js
+index 7ac039f..77a104f 100644
+--- a/src/ui/dock/DockItemBuilder.js
++++ b/src/ui/dock/DockItemBuilder.js
+@@ -188,7 +188,10 @@ export function buildAppButton(dockUI, app, isRunning, finalActiveWindows, isFoc
+     appBox.set_pivot_point(0.5, 0.5);
+
+     const actualMaxZoom = hoverZoom ? (1.0 + (zoomFactor - 1.0) * 2.0) : 1.0;
+-    const renderSize = Math.ceil(iconSize * actualMaxZoom);
++    // Load the zoomed copy at twice its largest on-screen size. A texture of exactly
++    // that size is resampled at a near 1:1 ratio on every frame of the zoom, which
++    // smears icons the theme can scale to any size (256px, SVG or a single pixmap).
++    const renderSize = Math.ceil(iconSize * actualMaxZoom * 2.0);
+     const icon = app.create_icon_texture(iconSize);
+     icon.set_size(iconSize, iconSize);
+
+diff --git a/src/ui/modules/AppGridModule.js b/src/ui/modules/AppGridModule.js
+index 80185d4..d8047f2 100644
+--- a/src/ui/modules/AppGridModule.js
++++ b/src/ui/modules/AppGridModule.js
+@@ -57,7 +57,9 @@ export function buildAppGridModule(dockUI, iconSize, actualMaxZoom) {
+     }
+
+     const gridIconSize = Math.floor(iconSize * scaleMultiplier);
+-    const gridRenderSize = Math.ceil(gridIconSize * actualMaxZoom);
++    // Twice the largest on-screen size, so the zoomed copy is always downscaled
++    // from a larger texture (see buildAppButton in DockItemBuilder.js).
++    const gridRenderSize = Math.ceil(gridIconSize * actualMaxZoom * 2.0);
+     const gridColor = Settings.gridIconColor || '#ffffff';
+
+     let gridIcon;
+diff --git a/src/ui/modules/DockModules.js b/src/ui/modules/DockModules.js
+index d6f7fcb..6bebe98 100644
+--- a/src/ui/modules/DockModules.js
++++ b/src/ui/modules/DockModules.js
+@@ -166,7 +166,9 @@ export function buildModules(dockUI, iconSize) {
+         const isCustomFile = isString && !isEmoji && (iconOrName.startsWith('/') || iconOrName.startsWith('file://'));
+
+         const modIconSize = (isString && iconOrName.startsWith('user-trash')) ? Math.floor(iconSize * 0.95) : iconSize;
+-        const renderSize = Math.ceil(modIconSize * actualMaxZoom);
++        // Twice the largest on-screen size, so the zoomed copy is always downscaled
++        // from a larger texture (see buildAppButton in DockItemBuilder.js).
++        const renderSize = Math.ceil(modIconSize * actualMaxZoom * 2.0);
+
+         let iconActor;
+
+fix: scroll volume on the Music Pill (pull request 174)
+diff --git a/src/ui/modules/music/MusicPlayerService.js b/src/ui/modules/music/MusicPlayerService.js
+index 4502ca7..4a1cdca 100644
+--- a/src/ui/modules/music/MusicPlayerService.js
++++ b/src/ui/modules/music/MusicPlayerService.js
+@@ -564,9 +564,41 @@ export const MusicPlayerService = GObject.registerClass({
+         }
+
+         changeVolume(step) {
+-            const current = this._cachedProperty('Volume');
+-            const currentVol = current ? current.unpack() : 0.5;
+-            this._setPlayerProperty('Volume', new GLib.Variant('d', Math.max(0.0, Math.min(1.0, currentVol + step))));
++            if (!this._playerProxy || !this._cancellable) return;
++
++            // Some players (Firefox) never emit PropertiesChanged for Volume,
++            // so the proxy cache goes stale. Read the live value before each
++            // step, and batch notches that arrive while a read is in flight.
++            this._pendingVolumeStep = (this._pendingVolumeStep || 0) + step;
++            if (this._volumeQueryInFlight) return;
++            this._volumeQueryInFlight = true;
++
++            const busName = this._activePlayerBus;
++            this._playerProxy.call(
++                'org.freedesktop.DBus.Properties.Get',
++                new GLib.Variant('(ss)', [MPRIS_INTERFACE, 'Volume']),
++                Gio.DBusCallFlags.NONE,
++                1000,
++                this._cancellable,
++                (proxy, res) => {
++                    this._volumeQueryInFlight = false;
++                    const totalStep = this._pendingVolumeStep || 0;
++                    this._pendingVolumeStep = 0;
++
++                    let currentVol;
++                    try {
++                        [currentVol] = proxy.call_finish(res).recursiveUnpack();
++                    } catch (_e) {
++                        const cached = this._cachedProperty('Volume');
++                        currentVol = cached ? cached.unpack() : 0.5;
++                    }
++                    if (this._isStale(busName) || !this._playerProxy) return;
++
++                    const value = new GLib.Variant('d', Math.max(0.0, Math.min(1.0, currentVol + totalStep)));
++                    this._setPlayerProperty('Volume', value);
++                    this._playerProxy.set_cached_property('Volume', value);
++                }
++            );
+         }
+
+         toggleShuffle() {
+DHRUVA_FIXES
+
+# Where one of the fixes stands in the installed Dhruva: in, fits (it can go in) or neither. A fix has to
+# match the lines it names exactly, since other lines of Dhruva look much like them.
+dhruva_fix_state() {
+	local dir
+	dir=$(extension_dir dhruva@narkagni)
+	if patch -d "$dir" -p1 -R -F0 -f -s --dry-run <<<"$1" >/dev/null 2>&1; then
+		echo in
+	elif patch -d "$dir" -p1 -N -F0 -f -s --dry-run <<<"$1" >/dev/null 2>&1; then
+		echo fits
+	else
+		echo neither
+	fi
+}
+
+# Put the fixes into the installed Dhruva. One that does not fit is left out: that release of Dhruva changed
+# the lines, with its own fix or without.
+apply_dhruva_fixes() {
+	local i
+	[[ -d $(extension_dir dhruva@narkagni) ]] || return 0
+	command -v patch >/dev/null || apt_install patch
+	for i in "${!dhruva_fix_names[@]}"; do
+		case $(dhruva_fix_state "${dhruva_fix_diffs[i]}") in
+		fits)
+			patch -d "$(extension_dir dhruva@narkagni)" -p1 -N -F0 -f -s --no-backup-if-mismatch \
+				<<<"${dhruva_fix_diffs[i]}" >/dev/null
+			ok "Dhruva fix applied: ${dhruva_fix_names[i]}"
+			;;
+		neither) notice "A fix does not fit this release of Dhruva: ${dhruva_fix_names[i]}" ;;
+		esac
+	done
+}
+
 # Install an extension from extensions.gnome.org, in its release for this GNOME Shell, unless it is installed:
 # Extension Manager updates it from there. Sets the caller's installed=1 when it installed it.
 install_extension() {
@@ -701,7 +862,7 @@ state_budslink() {
 }
 
 state_gnome() {
-	local extension
+	local extension fixes=0
 	have_gnome || {
 		echo 'GNOME not found'
 		return
@@ -716,7 +877,16 @@ state_gnome() {
 			return
 		}
 	done
-	echo upstream
+	if command -v patch >/dev/null; then
+		for extension in "${dhruva_fix_diffs[@]}"; do
+			[[ $(dhruva_fix_state "$extension") != fits ]] || fixes=$((fixes + 1))
+		done
+	fi
+	case $fixes in
+	0) echo upstream ;;
+	1) echo 'upstream, 1 Dhruva fix to apply' ;;
+	*) echo "upstream, $fixes Dhruva fixes to apply" ;;
+	esac
 }
 
 state_extensions() {
@@ -1009,6 +1179,7 @@ step_gnome() {
 	for extension in "${gnome_extensions[@]}"; do
 		install_extension "$extension"
 	done
+	apply_dhruva_fixes
 	enable_extensions "${gnome_extensions[@]}"
 
 	if gdbus call --system --dest org.freedesktop.Accounts \
