@@ -11,11 +11,15 @@
 #   libreoffice     LibreOffice Writer, Calc and Impress .debs from the distribution, with the language pack for
 #                   your locale and, on GNOME, its GNOME integration and GNOME's Document Scanner; the dock gets
 #                   the Start Center with the toolbox's icon in place of Writer
-#   software        GNOME Software, the app store, with its plugins for apt packages and Flatpak, and Flathub;
+#   software-next   Software Next, GNOME Software built as a Flatpak, from FlatPark for every user, in place of
+#                   the GNOME Software .debs, which it removes and pins out; keeps PackageKit, fwupd, Flatpak
+#                   and what Debian's gnome-core installed
+#   software        GNOME Software, the app store, with its plugins for apt packages and Flatpak, and the
+#                   Flathub and FlatPark remotes for every user, and Flathub for your own account too;
 #                   it is the updater, as on Fedora, and unattended-upgrades keeps the distribution's settings;
 #                   an apt hook converts the app catalogue's JPEG XL icons to PNG, which GTK can draw
 #   budslink        BudsLink, a Flatpak from Flathub for every user: battery levels and noise control for
-#                   Bluetooth earbuds; adds Flatpak and Flathub where they are missing
+#                   Bluetooth earbuds; adds Flatpak, Flathub and FlatPark where they are missing
 #   gnome           Dhruva (the dock, with the fixes that wait in its pull requests) and AppIndicator from
 #                   extensions.gnome.org, Extension Manager, and the GNOME session in place of the Ubuntu
 #                   session and Ubuntu's extensions; then it switches back on what those left off
@@ -50,7 +54,8 @@ declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/li
 	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_user
 
-all_steps=(upgrade firefox vscode claude-desktop libreoffice software budslink gnome extensions look boot updaters debloat)
+all_steps=(upgrade firefox vscode claude-desktop libreoffice software-next software budslink gnome extensions look boot updaters
+	debloat)
 status=0
 mode=steps
 case ${1:-} in
@@ -227,6 +232,11 @@ snap_profile=$HOME/snap/firefox/common/.mozilla/firefox
 claude_extension=anthropic.claude-code
 libreoffice_apps=(writer calc impress)
 budslink=io.github.maniacx.BudsLink
+# Software Next has the app ID of the GNOME Software .debs it replaces. The pin that keeps them out says it has.
+software_next=org.gnome.Software
+software_next_pin=/etc/apt/preferences.d/linux-toolbox-no-gnome-software.pref
+gnome_software_debs=(gnome-software gnome-software-common gnome-software-plugin-deb gnome-software-plugin-flatpak
+	gnome-software-plugin-fwupd gnome-software-plugin-snap)
 theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
 user_icons=$HOME/.local/share/icons/hicolor
 # On Ubuntu, Dhruva's Show Apps button gets the Ubuntu logo in orange with no tile behind it: Yaru's one-colour logo,
@@ -393,11 +403,12 @@ apt_install() {
 	ok "${missing[*]} installed"
 }
 
-# Purging a package that Ubuntu's desktop metapackage depends on removes the metapackage too, and a later
-# apt autoremove would then remove the whole desktop. Mark what it installed as installed by hand first.
+# Purging a package that a desktop metapackage depends on (Ubuntu's, or Debian's gnome-core) removes the
+# metapackage too, and a later apt autoremove would then remove the whole desktop. Mark what it installed as
+# installed by hand first.
 keep_desktop_packages() {
 	local meta deps
-	for meta in ubuntu-desktop ubuntu-desktop-minimal; do
+	for meta in ubuntu-desktop ubuntu-desktop-minimal gnome-core gnome task-gnome-desktop; do
 		pkg_installed "$meta" || continue
 		mapfile -t deps < <(apt-cache depends --installed "$meta" |
 			awk '/^ *(PreDepends|Depends|Recommends):/ && $2 !~ /^</ {print $2}' |
@@ -838,6 +849,19 @@ pin_to_dock() {
 	notice "${1%.desktop} is not installed, so it is not pinned to the dock"
 }
 
+# Put the second launcher in the dock where the first one is, as when an app replaces another; one already
+# pinned elsewhere moves there. Nothing changes until the second one is installed.
+replace_in_dock() {
+	local current
+	have_gnome && [[ -e $system_apps/$2 || -e $user_apps/$2 ]] || return 0
+	current=$(gsettings get org.gnome.shell favorite-apps)
+	[[ $current == *"'$1'"* ]] || return 0
+	current=${current//", '$2'"/}
+	current=${current//"'$2', "/}
+	gsettings set org.gnome.shell favorite-apps "${current//"'$1'"/"'$2'"}"
+	ok "${2%.desktop} takes ${1%.desktop}'s place in the dock"
+}
+
 unpin_from_dock() {
 	local current name
 	have_gnome || return 0
@@ -926,9 +950,10 @@ old_unattended_left() {
 	return 1
 }
 
-# Flathub is a system-wide Flatpak remote. Not a pipe: grep -q stops reading early, which pipefail would count.
-have_flathub() {
-	grep -qx flathub < <(flatpak remotes --system --columns=name 2>/dev/null)
+# Succeeds when the Flatpak remote named (flathub) is a system-wide one, or with --user one of your account's. Not
+# a pipe: grep -q stops reading early, which pipefail would count.
+have_remote() {
+	grep -qx "$1" < <(flatpak remotes "${2:---system}" --columns=name 2>/dev/null)
 }
 
 # Print draws when GTK draws a JPEG XL file as an app icon, fails when it draws nothing, or nothing when it cannot
@@ -944,13 +969,21 @@ gtk_jxl_icons() {
 
 state_software() {
 	local version gtk
-	version=$(deb_version gnome-software)
+	if [[ -e $software_next_pin ]]; then
+		version='Software Next'
+	else
+		version=$(deb_version gnome-software)
+	fi
 	if [[ $version == 'not installed' ]]; then
 		echo "$version"
-	elif ! pkg_installed gnome-software-plugin-flatpak; then
+	elif [[ ! -e $software_next_pin ]] && ! pkg_installed gnome-software-plugin-flatpak; then
 		echo "$version, no Flatpak plugin"
-	elif ! have_flathub; then
+	elif ! have_remote flathub; then
 		echo "$version, no Flathub"
+	elif ! have_remote flatpark; then
+		echo "$version, no FlatPark"
+	elif user_part && ! have_remote flathub --user; then
+		echo "$version, no Flathub for your account"
 	elif old_unattended_left; then
 		echo "$version, earlier update settings left"
 	else
@@ -965,15 +998,38 @@ state_software() {
 	fi
 }
 
-# The version of a Flatpak app, installed for the system or for this user, as its maker names it: "0.2.2".
-# awk reads every line: stopping at the first match would end flatpak early, which pipefail would count.
+# The version of a Flatpak app, installed for the system or for this user, or with --system for the system alone,
+# as its maker names it: "0.2.2". awk reads every line: stopping at the first match would end flatpak early,
+# which pipefail would count.
 flatpak_version() {
-	flatpak list --app --columns=application,version 2>/dev/null |
+	flatpak list --app ${2:+"$2"} --columns=application,version 2>/dev/null |
 		awk -F'\t' -v app="$1" '!found && $1 == app {print ($2 == "" ? "installed" : $2); found = 1} END {exit !found}'
 }
 
 state_budslink() {
 	flatpak_version "$budslink" || echo 'not installed'
+}
+
+# Succeeds while any of the GNOME Software .debs is installed.
+gnome_software_debs_left() {
+	local package
+	for package in "${gnome_software_debs[@]}"; do
+		! pkg_installed "$package" || return 0
+	done
+	return 1
+}
+
+state_software_next() {
+	local version
+	if ! version=$(flatpak_version "$software_next" --system); then
+		echo 'not installed'
+	elif [[ ! -e $software_next_pin ]] || gnome_software_debs_left; then
+		echo "$version, GNOME Software .debs left"
+	elif user_part && ! have_remote flathub --user; then
+		echo "$version, no Flathub for your account"
+	else
+		echo "$version"
+	fi
 }
 
 state_gnome() {
@@ -1173,27 +1229,31 @@ Pin-Priority: 1000"
 # The same as Mozilla's script on linux.firefox.com, plus background updates and a copy of the Snap profile.
 step_firefox() {
 	local changed=0 pack
-	copy_snap_profile
-	sources_firefox
-	if ((changed)) || ! pkg_installed firefox || ! from_mozilla "$(dpkg-query -W -f='${Version}' firefox)"; then
-		refresh_lists
-		# apt-get update succeeds even when it could not reach a repository, and the install would then take
-		# the distribution's firefox package: on Ubuntu, the one that installs the Snap.
-		from_mozilla "$(pkg_candidate firefox)" ||
-			fail "apt has no Firefox from packages.mozilla.org; nothing was installed. Check that apt can reach it."
-		# --allow-downgrades: see step_upgrade.
-		apt_get install -y --allow-downgrades firefox
+	! user_part || copy_snap_profile
+	if system_part; then
+		sources_firefox
+		if ((changed)) || ! pkg_installed firefox || ! from_mozilla "$(dpkg-query -W -f='${Version}' firefox)"; then
+			refresh_lists
+			# apt-get update succeeds even when it could not reach a repository, and the install would then take
+			# the distribution's firefox package: on Ubuntu, the one that installs the Snap.
+			from_mozilla "$(pkg_candidate firefox)" ||
+				fail "apt has no Firefox from packages.mozilla.org; nothing was installed. Check that apt can reach it."
+			# --allow-downgrades: see step_upgrade.
+			apt_get install -y --allow-downgrades firefox
+		fi
+		ok "Firefox $(deb_version firefox) from Mozilla"
+		# Debian installs Firefox ESR as its browser, and Mozilla's pin then moves it to Mozilla's ESR build: two
+		# Firefoxes in the menu. GNOME takes either one (gnome-core recommends firefox-esr | firefox).
+		if pkg_installed firefox-esr; then
+			info "Removing Firefox ESR, which the Mozilla Firefox replaces..."
+			apt_get purge -y firefox-esr
+			ok "Firefox ESR removed"
+		fi
+		pack=$(language_pack firefox-l10n)
+		[[ -z $pack ]] || apt_install "$pack"
 	fi
-	ok "Firefox $(deb_version firefox) from Mozilla"
-	# Debian installs Firefox ESR as its browser, and Mozilla's pin then moves it to Mozilla's ESR build: two
-	# Firefoxes in the menu. GNOME takes either one (gnome-core recommends firefox-esr | firefox).
-	if pkg_installed firefox-esr; then
-		info "Removing Firefox ESR, which the Mozilla Firefox replaces..."
-		apt_get purge -y firefox-esr
-		ok "Firefox ESR removed"
-	fi
-	pack=$(language_pack firefox-l10n)
-	[[ -z $pack ]] || apt_install "$pack"
+	# Debian's dock pins Firefox ESR, which the system half removes.
+	! user_part || replace_in_dock firefox-esr.desktop firefox.desktop
 }
 
 sources_vscode() {
@@ -1213,12 +1273,15 @@ Signed-By: $key"
 
 step_vscode() {
 	local changed=0
-	sources_vscode
-	if ((changed)) || ! pkg_installed code; then
-		refresh_lists
+	if system_part; then
+		sources_vscode
+		if ((changed)) || ! pkg_installed code; then
+			refresh_lists
+		fi
+		apt_install code
+		ok "VS Code $(deb_version code) from Microsoft"
 	fi
-	apt_install code
-	ok "VS Code $(deb_version code) from Microsoft"
+	user_part || return 0
 	# VS Code updates its extensions itself, so one already there is left as it is. The AI setup applies to the
 	# Claude Code inside it.
 	if [[ " $(code --list-extensions 2>/dev/null | tr '\n' ' ') " == *" $claude_extension "* ]]; then
@@ -1265,11 +1328,13 @@ step_libreoffice() {
 	! have_gnome || packages+=(libreoffice-gnome simple-scan)
 	pack=$(language_pack libreoffice-l10n)
 	[[ -z $pack ]] || packages+=("$pack")
-	apt_install "${packages[@]}"
-	ok "LibreOffice $(deb_version libreoffice-core): Writer, Calc and Impress"
-	! pkg_installed simple-scan || ok "Document Scanner $(deb_version simple-scan)"
+	if system_part; then
+		apt_install "${packages[@]}"
+		ok "LibreOffice $(deb_version libreoffice-core): Writer, Calc and Impress"
+		! pkg_installed simple-scan || ok "Document Scanner $(deb_version simple-scan)"
+	fi
 
-	have_gnome && [[ -f $system_apps/$startcenter.desktop ]] || return 0
+	user_part && have_gnome && [[ -f $system_apps/$startcenter.desktop ]] || return 0
 	mkdir -p "$user_icons/scalable/apps" "$user_apps"
 	printf '%s\n' "$startcenter_icon" >"$user_icons/scalable/apps/$startcenter-custom.svg"
 	# Only the launcher's own icon: its actions (Writer, Calc and the rest) name none.
@@ -1279,13 +1344,30 @@ step_libreoffice() {
 	pin_to_dock "$startcenter.desktop"
 }
 
-# Flatpak from the distribution, with Flathub as a system-wide remote: its apps are there for every user.
-add_flathub() {
+# Add a system-wide Flatpak remote, by its name, its title and the file that describes it, where it is missing.
+add_remote() {
+	have_remote "$1" && return 0
+	info "Adding $2..."
+	sudo flatpak remote-add --system --if-not-exists "$1" "$3"
+	ok "$2 added"
+}
+
+# Flatpak from the distribution, with Flathub and FlatPark as system-wide remotes: their apps are there for every
+# user, and GNOME Software lists them.
+add_flatpak_remotes() {
 	command -v flatpak >/dev/null || apt_install flatpak
-	have_flathub && return 0
-	info "Adding Flathub..."
-	sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-	ok "Flathub added"
+	add_remote flathub Flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+	add_remote flatpark FlatPark https://dl.flatpark.org/flatpark.flatpakrepo
+}
+
+# FlatPark's setup guide adds Flathub for your account as well, beside the system-wide one, for its apps installed
+# for you alone. Each user adds it as themselves, with no sudo: root adding it would set it up for root.
+add_user_flathub() {
+	command -v flatpak >/dev/null || return 0
+	have_remote flathub --user && return 0
+	info "Adding Flathub for your account..."
+	flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+	ok "Flathub added for your account"
 }
 
 # See png_icons_content. Converts the icons there already, so they show without waiting for an apt update. Once
@@ -1310,31 +1392,67 @@ png_catalog_icons() {
 
 # GNOME Software from the distribution: on Ubuntu it takes the place of the App Center, a Snap that the Ubuntu
 # cleanup removes. Its Recommends bring the plugin that lists and updates apt packages; the Flatpak plugin adds
-# Flatpak apps, from Flathub, set up for every user. unattended-upgrades goes back to the distribution's settings.
+# Flatpak apps, from Flathub and FlatPark, set up for every user, and Flathub for your account too.
+# unattended-upgrades goes back to the distribution's settings.
 step_software() {
 	local file
-	apt_install gnome-software gnome-software-plugin-flatpak
-	add_flathub
-	if old_unattended_left; then
-		for file in "${old_unattended_files[@]}"; do
-			sudo rm -f -- "$apt_conf/$file"
-		done
-		ok "unattended-upgrades is back to the distribution's settings"
+	if system_part; then
+		# With Software Next in their place, the .debs stay out: their pin would refuse them anyway.
+		[[ -e $software_next_pin ]] || apt_install gnome-software gnome-software-plugin-flatpak
+		add_flatpak_remotes
+		if old_unattended_left; then
+			for file in "${old_unattended_files[@]}"; do
+				sudo rm -f -- "$apt_conf/$file"
+			done
+			ok "unattended-upgrades is back to the distribution's settings"
+		fi
+		png_catalog_icons
+		if [[ -e $software_next_pin ]]; then
+			ok "Flathub and FlatPark for Software Next"
+		else
+			ok "GNOME Software $(deb_version gnome-software) with Flatpak, Flathub and FlatPark"
+		fi
 	fi
-	png_catalog_icons
-	ok "GNOME Software $(deb_version gnome-software) with Flatpak and Flathub"
+	! user_part || add_user_flathub
+}
+
+# Software Next is GNOME Software built as a Flatpak, from FlatPark, installed for every user in place of the
+# GNOME Software .debs. It installs apt updates through PackageKit and firmware through fwupd, so those stay, with
+# Flatpak, marked as installed by hand: with the .debs gone, autoremove would take them. Software Next goes in
+# first, so a failed download leaves GNOME Software as it was; then the .debs are purged and pinned out. On Debian
+# that takes the gnome-core metapackage too, and what gnome-core installed stays.
+step_software_next() {
+	local changed=0 keep=() package
+	if system_part; then
+		add_flatpak_remotes
+		apt_install packagekit
+		for package in flatpak packagekit fwupd; do
+			! pkg_installed "$package" || keep+=("$package")
+		done
+		((${#keep[@]} == 0)) || sudo apt-mark manual "${keep[@]}" >/dev/null
+		if ! flatpak_version "$software_next" --system >/dev/null; then
+			info "Installing Software Next from FlatPark..."
+			sudo flatpak install --system --noninteractive flatpark "$software_next"
+		fi
+		purge_and_block "${software_next_pin##*/}" "${gnome_software_debs[@]}"
+		ok "Software Next $(flatpak_version "$software_next" --system) from FlatPark in place of GNOME Software"
+	fi
+	! user_part || add_user_flathub
 }
 
 # BudsLink shows the battery of Bluetooth earbuds and their case, and sets their noise control. It is a Flatpak
 # from Flathub, by the maker of the Bluetooth Battery Meter extension, installed for every user; GNOME Software
 # updates it with the other Flatpak apps. A copy already installed, for the system or for this user, stays.
 step_budslink() {
-	add_flathub
-	if ! flatpak_version "$budslink" >/dev/null; then
-		info "Installing BudsLink from Flathub..."
-		sudo flatpak install --system --noninteractive flathub "$budslink"
+	if system_part; then
+		add_flatpak_remotes
+		if ! flatpak_version "$budslink" >/dev/null; then
+			info "Installing BudsLink from Flathub..."
+			sudo flatpak install --system --noninteractive flathub "$budslink"
+		fi
+		ok "BudsLink $(flatpak_version "$budslink")"
 	fi
-	ok "BudsLink $(flatpak_version "$budslink")"
+	! user_part || add_user_flathub
 }
 
 # Ubuntu's additions to GNOME Shell give way to GNOME's own: the Dhruva dock and AppIndicator from
@@ -1347,15 +1465,39 @@ step_gnome() {
 		notice "GNOME Shell not found; nothing to change"
 		return 0
 	}
-	# Without the GNOME session, removing the Ubuntu one would leave none to log in to.
-	apt_install gnome-session
-	command -v dconf >/dev/null || apt_install dconf-cli
-	if pkg_available gnome-shell-extension-manager; then
-		apt_install gnome-shell-extension-manager
-	else
-		notice "Extension Manager is not packaged here; extensions update from extensions.gnome.org instead"
+	if system_part; then
+		# Without the GNOME session, removing the Ubuntu one would leave none to log in to.
+		apt_install gnome-session
+		command -v dconf >/dev/null || apt_install dconf-cli
+		if pkg_available gnome-shell-extension-manager; then
+			apt_install gnome-shell-extension-manager
+		else
+			notice "Extension Manager is not packaged here; extensions update from extensions.gnome.org instead"
+		fi
 	fi
+	! user_part || gnome_user_setup
+	if system_part; then
+		# apt takes the ubuntu-desktop metapackages with them; purge_and_block keeps what those installed.
+		purge_and_block linux-toolbox-no-ubuntu-shell.pref gnome-shell-ubuntu-extensions ubuntu-session
+		# What the Ubuntu session leaves behind. Tiling Assistant handled Super+Up and Super+Down there, so
+		# nobody missed the two shortcuts the installer's setting clears.
+		if [[ -e $installer_override ]]; then
+			sudo rm -f "$installer_override"
+			sudo glib-compile-schemas "${installer_override%/*}"
+			ok "Super+Up maximizes a window again, and Super+Down restores it"
+		fi
+	fi
+	if user_part; then
+		restore_gnome_tiling
+		forget_missing_extensions
+		forget_extension_settings
+	fi
+	ok "Upstream GNOME Shell set up"
+	! user_part || notice "Log out and back in to use the GNOME session."
+}
 
+# The user half of step_gnome: the dock and AppIndicator, and the GNOME session as the one you log in to.
+gnome_user_setup() {
 	for extension in "${gnome_extensions[@]}"; do
 		install_extension "$extension"
 	done
@@ -1371,21 +1513,6 @@ step_gnome() {
 	fi
 	# Ubuntu's settings name its own session as the one gnome-session starts when it is told none.
 	gnome_set org.gnome.desktop.session session-name gnome
-
-	# apt takes the ubuntu-desktop metapackages with them; purge_and_block keeps what those installed.
-	purge_and_block linux-toolbox-no-ubuntu-shell.pref gnome-shell-ubuntu-extensions ubuntu-session
-	# What the Ubuntu session leaves behind. Tiling Assistant handled Super+Up and Super+Down there, so
-	# nobody missed the two shortcuts the installer's setting clears.
-	if [[ -e $installer_override ]]; then
-		sudo rm -f "$installer_override"
-		sudo glib-compile-schemas "${installer_override%/*}"
-		ok "Super+Up maximizes a window again, and Super+Down restores it"
-	fi
-	restore_gnome_tiling
-	forget_missing_extensions
-	forget_extension_settings
-	ok "Upstream GNOME Shell set up"
-	notice "Log out and back in to use the GNOME session."
 }
 
 # More extensions, and the settings of these and of the gnome step's: the dock's wait in dconf where that step
@@ -1396,7 +1523,10 @@ step_extensions() {
 		notice "GNOME Shell not found; nothing to change"
 		return 0
 	}
-	command -v dconf >/dev/null || apt_install dconf-cli
+	if system_part; then
+		command -v dconf >/dev/null || apt_install dconf-cli
+	fi
+	user_part || return 0
 	for extension in "${more_extensions[@]}"; do
 		install_extension "$extension"
 		[[ " ${off_extensions[*]} " == *" $extension "* ]] || enable+=("$extension")
@@ -1419,8 +1549,23 @@ step_look() {
 		notice "GNOME Shell not found; nothing to change"
 		return 0
 	}
-	# Ubuntu's wallpaper, for light and dark style and the lock screen.
-	! pkg_available ubuntu-wallpapers || apt_install ubuntu-wallpapers
+	if system_part; then
+		# Ubuntu's wallpaper, for light and dark style and the lock screen.
+		! pkg_available ubuntu-wallpapers || apt_install ubuntu-wallpapers
+		# On Ubuntu, Yaru icons and the orange accent stay; another distribution keeps its own icons and
+		# accent. Yaru's GTK theme and sounds go.
+		if on_ubuntu && pkg_available yaru-theme-icon; then
+			apt_install yaru-theme-icon
+			sudo apt-mark manual yaru-theme-icon >/dev/null
+		fi
+		# Yaru's shell theme styles the Ubuntu session: it goes only once that session is gone.
+		if pkg_installed ubuntu-session; then
+			purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}"
+		else
+			purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}" yaru-theme-gnome-shell
+		fi
+	fi
+	user_part || return 0
 	light=/usr/share/backgrounds/warty-final-ubuntu.png dark=/usr/share/backgrounds/ubuntu-wallpaper-d.png
 	if [[ -f $light && -f $dark ]]; then
 		gsettings set org.gnome.desktop.background picture-uri "file://$light"
@@ -1494,23 +1639,11 @@ EOF
 		notice "No user session bus; the theme service starts at your next login"
 	fi
 
-	# On Ubuntu, Yaru icons and the orange accent stay; another distribution keeps its own icons and accent.
-	# Yaru's GTK theme and sounds go.
-	if on_ubuntu && pkg_available yaru-theme-icon; then
-		apt_install yaru-theme-icon
-		sudo apt-mark manual yaru-theme-icon >/dev/null
-		gnome_set org.gnome.desktop.interface icon-theme Yaru-dark
-	fi
+	! on_ubuntu || ! pkg_installed yaru-theme-icon || gnome_set org.gnome.desktop.interface icon-theme Yaru-dark
 	# The Ubuntu logo that this step linked onto Dash to Dock's Show Apps button before; Dhruva draws its own.
 	[[ ! -d $user_icons ]] || find "$user_icons" -type l -name 'view-app-grid-user-symbolic.*' -delete
 	! on_ubuntu || gnome_set org.gnome.desktop.interface accent-color orange
 	gnome_set org.gnome.desktop.sound theme-name freedesktop
-	# Yaru's shell theme styles the Ubuntu session: it goes only once that session is gone.
-	if pkg_installed ubuntu-session; then
-		purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}"
-	else
-		purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}" yaru-theme-gnome-shell
-	fi
 	if on_ubuntu; then
 		ok "Adwaita following light/dark, Yaru icons, orange accent"
 	else
@@ -1570,6 +1703,9 @@ step_debloat() {
 		notice "The desktop cleanup is for Ubuntu; nothing to change on $distro_name"
 		return 0
 	}
+	# The Help app goes below; its launcher leaves your dock.
+	! user_part || unpin_from_dock org.gnome.Yelp.desktop
+	system_part || return 0
 	# On a virtual machine the SPICE agent shares the clipboard and resizes the screen.
 	if [[ $(systemd-detect-virt --vm 2>/dev/null || true) == none ]]; then
 		packages+=(spice-vdagent)
@@ -1588,7 +1724,6 @@ step_debloat() {
 	sudo rm -rf /var/lib/apport /var/crash
 
 	purge_and_block linux-toolbox-no-unused-apps.pref "${unused_apps[@]}"
-	unpin_from_dock org.gnome.Yelp.desktop
 
 	if chinese_input_used; then
 		notice "Chinese input is in use here; its packages stay"
@@ -1609,10 +1744,10 @@ if [[ $mode == snap-profile ]]; then
 	copy_snap_profile
 	exit 0
 fi
-# Every repository first, so that the first update of apt's lists reads them all.
+# Every repository first, so that the first update of apt's lists reads them all. The user part adds none.
 changed=0
 for step; do
-	! declare -F "sources_${step//-/_}" >/dev/null || "sources_${step//-/_}"
+	! system_part || ! declare -F "sources_${step//-/_}" >/dev/null || "sources_${step//-/_}"
 done
 [[ $mode != sources ]] || exit 0
 for step; do

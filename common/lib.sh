@@ -151,8 +151,32 @@ menu() {
 	trap - EXIT
 }
 
+# Which part of the setup this run does, from LINUX_TOOLBOX_PART: all of it (the default), system (packages and
+# system files, as root and with no desktop session: what an OS installer can run) or user (your settings and
+# home folder, as you and without sudo: what a first login can run).
+part=${LINUX_TOOLBOX_PART:-all}
+case $part in
+all | system | user) ;;
+*) fail "LINUX_TOOLBOX_PART is $part: it can be all, system or user." ;;
+esac
+system_part() { [[ $part != user ]]; }
+user_part() { [[ $part != system ]]; }
+# As root the system part needs no sudo, which an OS installer's new system may not have yet. The user part
+# never uses it: a step that would stops there rather than wait for a password nobody types.
+if [[ $part == system ]] && ((EUID == 0)); then
+	sudo() {
+		[[ ${1:-} != -v ]] || return 0
+		"$@"
+	}
+elif [[ $part == user ]]; then
+	sudo() {
+		fail "The user part of the setup cannot run as root: sudo $*"
+	}
+fi
+
+# The system part may run as root; the rest of the setup is yours.
 require_user() {
-	((EUID != 0)) || fail "Run as your regular user, not with sudo."
+	((EUID != 0)) || [[ $part == system ]] || fail "Run as your regular user, not with sudo."
 }
 
 require_root() {

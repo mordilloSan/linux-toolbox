@@ -46,12 +46,15 @@ jobs:
         run: |
           [[ "$RELEASE_BRANCH" =~ ^dev/v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
           printf 'RELEASE_TAG=%s\n' "${RELEASE_BRANCH#dev/}" >> "$GITHUB_ENV"
-      # The release's one file: install.sh with every script it runs inside it, so it downloads no part of the toolbox.
+      # install.sh with every script it runs inside it, so it downloads no part of the toolbox. Beside it, the
+      # answers for the Debian installer and the script they run at its end, which fetches it from beside them.
       - name: Build installer
         run: |
           mkdir dist
           bash bundle >dist/install.sh
           bash -n dist/install.sh
+          cp installers/debian-preseed.cfg installers/debian-late.sh dist/
+          sh -n dist/debian-late.sh
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -63,4 +66,4 @@ jobs:
           # The release PR body holds the grouped changelog written by gh-release-flow open-pr.
           if [[ -n $PR_BODY ]]; then release_args+=(--notes "$PR_BODY"); else release_args+=(--generate-notes); fi
           # Without --title, a release with --notes has no name; name it after its tag.
-          gh release create "$RELEASE_TAG" dist/install.sh --title "$RELEASE_TAG" --target "$MERGE_SHA" "${release_args[@]}"
+          gh release create "$RELEASE_TAG" dist/install.sh dist/debian-preseed.cfg dist/debian-late.sh --title "$RELEASE_TAG" --target "$MERGE_SHA" "${release_args[@]}"

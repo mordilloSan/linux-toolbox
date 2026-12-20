@@ -3,7 +3,7 @@
 
 # Read here, before any include, so it names this file even when MAKEFILES loads others.
 THIS_MAKEFILE := $(lastword $(MAKEFILE_LIST))
-SHELL_FILES := $(wildcard *.sh common/*.sh desktop/*.sh server/*.sh) bundle desktop/dhruva-fixes desktop/dhruva-settings test
+SHELL_FILES := $(wildcard *.sh common/*.sh desktop/*.sh server/*.sh installers/*.sh) bundle desktop/dhruva-fixes desktop/dhruva-settings test
 
 # The installer's status tag, coloured only on a terminal and never with NO_COLOR set.
 ifeq ($(NO_COLOR)$(if $(MAKE_TERMOUT),,plain),)
