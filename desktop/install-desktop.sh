@@ -12,7 +12,8 @@
 #                   your locale and, on GNOME, its GNOME integration and GNOME's Document Scanner; the dock gets
 #                   the Start Center with the toolbox's icon in place of Writer
 #   software        GNOME Software, the app store, with its plugins for apt packages and Flatpak, and Flathub;
-#                   it is the updater, as on Fedora, and unattended-upgrades keeps the distribution's settings
+#                   it is the updater, as on Fedora, and unattended-upgrades keeps the distribution's settings;
+#                   an apt hook converts the app catalogue's JPEG XL icons to PNG, which GTK can draw
 #   budslink        BudsLink, a Flatpak from Flathub for every user: battery levels and noise control for
 #                   Bluetooth earbuds; adds Flatpak and Flathub where they are missing
 #   gnome           Dhruva (the dock, with the fixes that wait in its pull requests) and AppIndicator from
@@ -267,6 +268,48 @@ EOF
 # These are the files this script wrote before to change them: one more origin to install from each, and the
 # one that switched it off.
 apt_conf=/etc/apt/apt.conf.d
+
+# Debian's app catalogue ships its icons in JPEG XL, and GTK 4.24 draws nothing for a JPEG XL file given as an app
+# icon: GNOME Software shows most apps without one. After each apt update, this converts them to PNG under the
+# same names, which GTK draws by their content. Delete both files once GTK draws JPEG XL icons again.
+png_icons_script=/usr/local/libexec/linux-toolbox/png-catalog-icons
+png_icons_hook=$apt_conf/60linux-toolbox-png-catalog-icons
+png_icons_content=$(
+	cat <<'EOF'
+#!/bin/sh
+# Written by linux-toolbox (install-desktop.sh). apt runs it after each update, through
+# /etc/apt/apt.conf.d/60linux-toolbox-png-catalog-icons: it converts the app catalogue's JPEG XL icons to PNG,
+# under the same names, because GTK draws nothing for a JPEG XL app icon.
+command -v djxl >/dev/null || exit 0
+is_jxl() {
+	case $(head -c 2 "$1" | od -An -tx1 | tr -d ' \n') in
+	ff0a | 0000) return 0 ;;
+	esac
+	return 1
+}
+# An update replaces a whole folder, so its first icon tells whether the folder is converted.
+for dir in /var/lib/swcatalog/icons/*/*/; do
+	set -- "$dir"*.jxl
+	if [ ! -f "$1" ] || ! is_jxl "$1"; then
+		continue
+	fi
+	find "$dir" -maxdepth 1 -name '*.jxl' -type f -print0 |
+		xargs -0 -r -n 16 -P "$(nproc)" sh -c '
+			for file; do
+				if djxl --quiet "$file" "$file.png" >/dev/null 2>&1; then
+					mv -f "$file.png" "$file"
+				else
+					rm -f "$file.png"
+				fi
+			done' sh
+done
+EOF
+)
+png_icons_hook_content="// Written by linux-toolbox (install-desktop.sh): convert the app catalogue's JPEG XL icons to PNG.
+// It runs after 50appstream's refresh, which unpacks the icons.
+APT::Update::Post-Invoke-Success {
+	\"if [ -x $png_icons_script ]; then $png_icons_script || true; fi\";
+};"
 old_unattended_files=(51unattended-upgrades-mozilla 51unattended-upgrades-vscode 51unattended-upgrades-claude-desktop
 	51unattended-upgrades-ubuntu-updates 99linux-toolbox-no-unattended-upgrades)
 
@@ -850,6 +893,8 @@ state_software() {
 		echo "$version, no Flathub"
 	elif old_unattended_left; then
 		echo "$version, earlier update settings left"
+	elif [[ ! -f $png_icons_hook ]]; then
+		echo "$version, JPEG XL icons not converted"
 	else
 		echo "$version"
 	fi
@@ -1158,6 +1203,17 @@ add_flathub() {
 # GNOME Software from the distribution: on Ubuntu it takes the place of the App Center, a Snap that the Ubuntu
 # cleanup removes. Its Recommends bring the plugin that lists and updates apt packages; the Flatpak plugin adds
 # Flatpak apps, from Flathub, set up for every user. unattended-upgrades goes back to the distribution's settings.
+# See png_icons_content. Converts the icons there already, so they show without waiting for an apt update.
+png_catalog_icons() {
+	local changed=0
+	apt_install libjxl-tools
+	write_root_file "$png_icons_script" "$png_icons_content"
+	sudo chmod 755 "$png_icons_script"
+	write_root_file "$png_icons_hook" "$png_icons_hook_content"
+	sudo "$png_icons_script"
+	ok "App catalogue icons converted from JPEG XL to PNG"
+}
+
 step_software() {
 	local file
 	apt_install gnome-software gnome-software-plugin-flatpak
@@ -1168,6 +1224,7 @@ step_software() {
 		done
 		ok "unattended-upgrades is back to the distribution's settings"
 	fi
+	png_catalog_icons
 	ok "GNOME Software $(deb_version gnome-software) with Flatpak and Flathub"
 }
 

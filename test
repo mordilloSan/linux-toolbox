@@ -438,6 +438,7 @@ EOF
 	done
 	# Run with the system's settings folder moved into the test folder; the fake sudo runs each command as it is.
 	sed -e "s#/etc/#$fs/etc/#g" -e "s#/proc/#$fs/proc/#g" -e "s#^system_apps=#&$fs#" \
+		-e "s#/var/lib/swcatalog/#$fs/var/lib/swcatalog/#g" -e "s#/usr/local/libexec/#$fs/usr/local/libexec/#g" \
 		desktop/install-desktop.sh >"$root/install-desktop.sh"
 	cp common/lib.sh "$root/"
 	run=(env -u LC_ALL -u LC_MESSAGES MOCK_LOG="$root/log" MOCK_STATE="$root/state" PATH="$root/bin:$PATH"
@@ -553,14 +554,24 @@ EOF
 	grep -Fq 'GNOME Software 50.3 with Flatpak and Flathub' <<<"$output"
 	grep -q '^apt-get .* install -y gnome-software gnome-software-plugin-flatpak$' "$root/log"
 	grep -Fq "unattended-upgrades is back to the distribution's settings" <<<"$output"
-	[[ $(ls "$fs/etc/apt/apt.conf.d") == 50unattended-upgrades ]]
+	# The apt hook that converts the app catalogue's JPEG XL icons to PNG, and the script it runs.
+	grep -q '^apt-get .* install -y libjxl-tools$' "$root/log"
+	grep -Fq "App catalogue icons converted from JPEG XL to PNG" <<<"$output"
+	[[ -x $fs/usr/local/libexec/linux-toolbox/png-catalog-icons ]]
+	grep -Fq "$fs/usr/local/libexec/linux-toolbox/png-catalog-icons || true" \
+		"$fs/etc/apt/apt.conf.d/60linux-toolbox-png-catalog-icons"
+	rm "$fs/etc/apt/apt.conf.d/60linux-toolbox-png-catalog-icons"
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\t50.3, JPEG XL icons not converted' ]]
+	"${run[@]}" bash "$root/install-desktop.sh" software >/dev/null
+	[[ $(ls "$fs/etc/apt/apt.conf.d") == $'50unattended-upgrades\n60linux-toolbox-png-catalog-icons' ]]
 	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\t50.3' ]]
 	touch "$fs/etc/apt/apt.conf.d/51unattended-upgrades-vscode"
 	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\t50.3, earlier update settings left' ]]
 	# A second run removes it, and has nothing more to say about unattended-upgrades.
 	"${run[@]}" bash "$root/install-desktop.sh" software >/dev/null
 	output=$("${run[@]}" bash "$root/install-desktop.sh" software)
-	[[ $output != *unattended-upgrades* && $(ls "$fs/etc/apt/apt.conf.d") == 50unattended-upgrades ]]
+	[[ $output != *unattended-upgrades* &&
+		$(ls "$fs/etc/apt/apt.conf.d") == $'50unattended-upgrades\n60linux-toolbox-png-catalog-icons' ]]
 	# BudsLink from Flathub for every user. Alone, it adds Flathub itself; a second run installs nothing.
 	rm "$root/state.flathub"
 	: >"$root/log"
