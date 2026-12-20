@@ -21,11 +21,11 @@
 #                   (Super+Up/Down, Super+Left/Right, dragging a window to a screen edge) and forgets
 #                   extensions that are no longer installed, with their settings
 #   extensions      Bluetooth Battery Meter, Hide Top Bar and Vitals (left off) from extensions.gnome.org, with
-#                   the settings of every extension the toolbox installs and the Ubuntu logo on the dock's
-#                   Show Apps button
-#   look           Adwaita in every app (following light/dark), Yaru icons, orange accent, Ubuntu wallpaper,
-#                   minimize/maximize buttons, Super+D to show the desktop, and Firefox, Claude and VS Code
-#                   pinned to the dock
+#                   the settings of every extension the toolbox installs and, on Ubuntu, the Ubuntu logo on
+#                   the dock's Show Apps button
+#   look           Adwaita in every app (following light/dark), minimize/maximize buttons, Super+D to show
+#                   the desktop, and Firefox, Claude and VS Code pinned to the dock; on Ubuntu also Yaru
+#                   icons, the orange accent and Ubuntu's wallpaper
 #   updaters        Ubuntu only. Remove Ubuntu's Software Updater, its notices and its release-upgrade
 #                   window, where GNOME Software shows the updates
 #   debloat         Ubuntu only. Remove telemetry, crash reporters, server and VM packages, the Help app,
@@ -200,7 +200,7 @@ libreoffice_apps=(writer calc impress)
 budslink=io.github.maniacx.BudsLink
 theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
 user_icons=$HOME/.local/share/icons/hicolor
-# Dhruva's Show Apps button gets the Ubuntu logo in orange with no tile behind it: Yaru's one-colour logo,
+# On Ubuntu, Dhruva's Show Apps button gets the Ubuntu logo in orange with no tile behind it: Yaru's one-colour logo,
 # recoloured and cropped to its edges. Dhruva takes the icon as a file's path, which is under your home, so
 # the extensions step sets it apart from extension_settings. The icon is desktop/ubuntu-logo-orange.svg, kept
 # here too since this script also runs with no file beside it.
@@ -722,7 +722,7 @@ extension_settings_applied() {
 		*) [[ $(dconf read "$dir${line%%=*}") == "${line#*=}" ]] || return 1 ;;
 		esac
 	done <<<"$extension_settings"
-	[[ $(dconf read "$dhruva_logo_key") == "'$dhruva_logo'" ]]
+	! on_ubuntu || [[ $(dconf read "$dhruva_logo_key") == "'$dhruva_logo'" ]]
 }
 
 # Add a launcher to the dock, after the ones already there. Each argument is a name to try, the first that
@@ -1236,9 +1236,12 @@ step_extensions() {
 	done
 	enable_extensions "${enable[@]}"
 	dconf load /org/gnome/shell/extensions/ <<<"$extension_settings"
-	mkdir -p "${dhruva_logo%/*}"
-	printf '%s\n' "$dhruva_logo_svg" >"$dhruva_logo"
-	dconf write "$dhruva_logo_key" "'$dhruva_logo'"
+	# Ubuntu's logo is for Ubuntu: elsewhere the button keeps the icon Dhruva draws.
+	if on_ubuntu; then
+		mkdir -p "${dhruva_logo%/*}"
+		printf '%s\n' "$dhruva_logo_svg" >"$dhruva_logo"
+		dconf write "$dhruva_logo_key" "'$dhruva_logo'"
+	fi
 	ok "Extension settings applied"
 	((! installed)) || notice "Log out and back in to start the extensions just installed."
 }
@@ -1324,15 +1327,16 @@ EOF
 		notice "No user session bus; the theme service starts at your next login"
 	fi
 
-	# Yaru icons and Ubuntu's orange accent stay; Yaru's GTK theme and sounds go.
-	if pkg_available yaru-theme-icon; then
+	# On Ubuntu, Yaru icons and the orange accent stay; another distribution keeps its own icons and accent.
+	# Yaru's GTK theme and sounds go.
+	if on_ubuntu && pkg_available yaru-theme-icon; then
 		apt_install yaru-theme-icon
 		sudo apt-mark manual yaru-theme-icon >/dev/null
 		gnome_set org.gnome.desktop.interface icon-theme Yaru-dark
 	fi
 	# The Ubuntu logo that this step linked onto Dash to Dock's Show Apps button before; Dhruva draws its own.
 	[[ ! -d $user_icons ]] || find "$user_icons" -type l -name 'view-app-grid-user-symbolic.*' -delete
-	gnome_set org.gnome.desktop.interface accent-color orange
+	! on_ubuntu || gnome_set org.gnome.desktop.interface accent-color orange
 	gnome_set org.gnome.desktop.sound theme-name freedesktop
 	# Yaru's shell theme styles the Ubuntu session: it goes only once that session is gone.
 	if pkg_installed ubuntu-session; then
@@ -1340,7 +1344,11 @@ EOF
 	else
 		purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}" yaru-theme-gnome-shell
 	fi
-	ok "Adwaita following light/dark, Yaru icons, orange accent"
+	if on_ubuntu; then
+		ok "Adwaita following light/dark, Yaru icons, orange accent"
+	else
+		ok "Adwaita following light/dark"
+	fi
 
 	pin_to_dock firefox.desktop
 	pin_to_dock com.anthropic.Claude.desktop

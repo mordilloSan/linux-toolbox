@@ -640,7 +640,11 @@ EOF
 		/^\[.*\]$/ {dir = "/org/gnome/shell/extensions/" substr($0, 2, length($0) - 2) "/"; next}
 		/=/ && dir != "" {print dir $0}' >"$root/dconf"
 	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tsettings differ' ]]
-	# The dock's Show Apps icon is a path under the home, set apart from the rest.
+	# The dock's Show Apps icon, the Ubuntu logo, is for Ubuntu: on another distribution nothing is missing.
+	printf '%s\n' 'ID=debian' 'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"' >"$root/os-release-debian"
+	[[ $(LINUX_TOOLBOX_OS_RELEASE="$root/os-release-debian" PATH="$root/bin:$PATH" HOME="$root/home" \
+		bash desktop/install-desktop.sh --status extensions) == $'extensions\tinstalled' ]]
+	# On Ubuntu it is a path under the home, set apart from the rest.
 	echo "/org/gnome/shell/extensions/dhruva/custom-grid-icon='$root/home/.local/share/icons/hicolor/scalable/places/ubuntu-logo-orange.svg'" >>"$root/dconf"
 	grep -Fqx "/org/gnome/shell/extensions/dhruva/hide-mode='intelligent'" "$root/dconf"
 	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tinstalled' ]]

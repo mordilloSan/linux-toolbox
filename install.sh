@@ -60,7 +60,7 @@ desktop_labels=('System upgrade: apt upgrade and autoremove' 'Firefox .deb from 
 	'VS Code .deb from the Microsoft repository' 'Claude Desktop .deb from the Anthropic repository'
 	'LibreOffice .debs: Writer, Calc, Impress, scanner' 'GNOME Software: apps from apt and Flathub'
 	'BudsLink Flatpak: earbud battery and controls' 'GNOME upstream: session, dock, AppIndicator'
-	'GNOME extensions: Battery Meter, Vitals, settings' 'GNOME look: Adwaita, Yaru icons, dock pins' 'Updater cleanup: Software Updater, notices'
+	'GNOME extensions: Battery Meter, Vitals, settings' 'GNOME look: Adwaita, window buttons, dock pins' 'Updater cleanup: Software Updater, notices'
 	'Desktop cleanup: telemetry, crash reports, Help')
 desktop_titles=('System upgrade' Firefox 'VS Code' 'Claude Desktop' LibreOffice 'GNOME Software' BudsLink 'Upstream GNOME Shell'
 	'GNOME extensions' 'GNOME look' 'Updater cleanup' 'Desktop cleanup')
