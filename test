@@ -2557,7 +2557,7 @@ EOF
 	mkdir -p "$root/fs/usr/lib/apt"
 	ln -s ../../../../bin/mock "$root/fs/usr/lib/apt/apt-helper"
 	for command in apt-cache dpkg-query apt-mark apt-get update-locale locale locale-gen systemctl plymouth dpkg gpg \
-		debconf-set-selections; do
+		debconf-set-selections dconf; do
 		ln -s mock "$root/bin/$command"
 	done
 	# Its system paths move into the test folder. install.sh is a stand-in that records the part and the items it
@@ -2571,7 +2571,7 @@ EOF
 	printf '%s\n' '# Debian has these' 'ca_ES.UTF-8 UTF-8' 'ca_ES@valencia UTF-8' 'en_US.UTF-8 UTF-8' 'es_ES.UTF-8 UTF-8' \
 		'fr_BE.UTF-8 UTF-8' 'hi_IN UTF-8' 'nl_BE.UTF-8 UTF-8' 'pt_PT ISO-8859-1' 'pt_PT.UTF-8 UTF-8' >"$root/fs/usr/share/i18n/SUPPORTED"
 	late_script() {
-		sed -E "s#(/usr/local/|/usr/share/i18n/|/usr/share/keyrings/|/usr/lib/apt/|/etc/systemd/|/etc/apt/|/etc/default/|/etc/locale.gen|/var/log/|/var/lib/|/tmp/)#$root/fs\\1#g" \
+		sed -E "s#(/usr/local/|/usr/share/i18n/|/usr/share/keyrings/|/usr/lib/apt/|/etc/systemd/|/etc/apt/|/etc/dconf/|/usr/share/gdm/|/etc/default/|/etc/locale.gen|/var/log/|/var/lib/|/tmp/)#$root/fs\\1#g" \
 			installers/debian-late.sh >"$root/late.sh"
 		cp "$root/toolbox-stand-in" "$root/fs/tmp/linux-toolbox-install.sh"
 		: >"$root/log"
@@ -2611,6 +2611,17 @@ EOF
 	# files, and the desktop's settings as the defaults of every user, so nothing waits for a login.
 	items='packages shell prompt firefox libreoffice software-next software gnome extensions look boot'
 	grep -Fqx "install.sh image desktop $items" "$root/log"
+	# NumLock is on for every user, as a default beside the toolbox's own in the system's settings, and at the
+	# login screen, in the folder GDM makes its settings from. Without GDM, nothing is written for it.
+	[[ $(tail -n +2 "$root/fs/etc/dconf/db/linux_toolbox.d/10-numlock") == $'[org/gnome/desktop/peripherals/keyboard]\nnumlock-state=true' ]]
+	diff -u <(printf '%s\n' user-db:user system-db:linux_toolbox) "$root/fs/etc/dconf/profile/user"
+	grep -Fqx "dconf update $root/fs/etc/dconf/db" "$root/log"
+	[[ ! -e $root/fs/usr/share/gdm ]]
+	mkdir -p "$root/fs/usr/share/gdm/dconf"
+	late_script
+	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_INSTALLED='' sh "$root/late.sh"
+	[[ $(tail -n +2 "$root/fs/usr/share/gdm/dconf/95-linux-toolbox") == $'[org/gnome/desktop/peripherals/keyboard]\nnumlock-state=true' ]]
+	[[ $(wc -l <"$root/fs/etc/dconf/profile/user") == 2 ]]
 	# VS Code and Claude Desktop are offered, not installed: each maker's key (Microsoft's checked against its
 	# fingerprint) and apt source, as the toolbox's own items write them, and an entry in Software's catalogue.
 	[[ $(<"$root/fs/etc/apt/keyrings/packages.microsoft.asc") == 'key from https://packages.microsoft.com/keys/microsoft.asc' ]]
