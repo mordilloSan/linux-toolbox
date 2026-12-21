@@ -2568,10 +2568,18 @@ apt-cache)
 apt-get) [[ -z ${MOCK_APT_FAIL:-} ]] ;;
 dpkg-query) [[ " $MOCK_INSTALLED " != *" ${!#} "* ]] || echo 'ii ' ;;
 locale) printf '%s\n' C ${MOCK_LOCALES:-} ;;
+dpkg) echo amd64 ;;
+# Serves a key for each maker but the one MOCK_NO_KEY names; gpg reads the fingerprint MOCK_FINGERPRINT.
+apt-helper) [[ $2 != *"${MOCK_NO_KEY:-none}"* ]] && echo "key from $2" >"$3" ;;
+gpg) echo "fpr:::::::::${MOCK_FINGERPRINT:-BC528686B50D79E339D3721CEB3E94ADBE1229CF}:" ;;
+debconf-set-selections) cat >>"$MOCK_LOG" ;;
 esac
 EOF
 	chmod +x "$root/bin/mock"
-	for command in apt-cache dpkg-query apt-mark apt-get update-locale locale locale-gen systemctl plymouth; do
+	mkdir -p "$root/fs/usr/lib/apt"
+	ln -s ../../../../bin/mock "$root/fs/usr/lib/apt/apt-helper"
+	for command in apt-cache dpkg-query apt-mark apt-get update-locale locale locale-gen systemctl plymouth dpkg gpg \
+		debconf-set-selections; do
 		ln -s mock "$root/bin/$command"
 	done
 	# Its system paths move into the test folder. install.sh is a stand-in that records the part and the items it
@@ -2580,12 +2588,12 @@ EOF
 	# shellcheck disable=SC2016
 	printf '%s\n' 'echo "install.sh $LINUX_TOOLBOX_PART $LINUX_TOOLBOX_ENVIRONMENT $LINUX_TOOLBOX_ITEMS" >>"$MOCK_LOG"' \
 		'[ "${MOCK_FAIL:-}" != "$LINUX_TOOLBOX_PART" ]' >"$root/fs/tmp/linux-toolbox-install.sh"
-	mkdir -p "$root/fs/etc/apt/preferences.d" "$root/fs/etc/default" "$root/fs/usr/share/i18n"
+	mkdir -p "$root/fs/etc/apt/preferences.d" "$root/fs/etc/apt/sources.list.d" "$root/fs/etc/default" "$root/fs/usr/share/i18n"
 	echo 'LANG="en_US.UTF-8"' >"$root/fs/etc/default/locale"
 	printf '%s\n' '# Debian has these' 'ca_ES.UTF-8 UTF-8' 'ca_ES@valencia UTF-8' 'en_US.UTF-8 UTF-8' 'es_ES.UTF-8 UTF-8' \
 		'fr_BE.UTF-8 UTF-8' 'hi_IN UTF-8' 'nl_BE.UTF-8 UTF-8' 'pt_PT ISO-8859-1' 'pt_PT.UTF-8 UTF-8' >"$root/fs/usr/share/i18n/SUPPORTED"
 	late_script() {
-		sed -E "s#(/usr/local/|/usr/share/i18n/|/etc/systemd/|/etc/apt/|/etc/default/|/etc/locale.gen|/var/log/|/var/lib/|/tmp/)#$root/fs\\1#g" \
+		sed -E "s#(/usr/local/|/usr/share/i18n/|/usr/share/keyrings/|/usr/lib/apt/|/etc/systemd/|/etc/apt/|/etc/default/|/etc/locale.gen|/var/log/|/var/lib/|/tmp/)#$root/fs\\1#g" \
 			installers/debian-late.sh >"$root/late.sh"
 		cp "$root/toolbox-stand-in" "$root/fs/tmp/linux-toolbox-install.sh"
 		: >"$root/log"
@@ -2623,8 +2631,41 @@ EOF
 	)LC_MEASUREMENT=pt_PT.UTF-8 LC_NAME=pt_PT.UTF-8 LC_ADDRESS=pt_PT.UTF-8 LC_TELEPHONE=pt_PT.UTF-8" "$root/log"
 	# The toolbox's image part runs as root here, with the image's own list of items: the system's packages and
 	# files, and the desktop's settings as the defaults of every user, so nothing waits for a login.
-	items='packages shell prompt firefox vscode libreoffice software-next software gnome extensions look boot'
+	items='packages shell prompt firefox libreoffice software-next software gnome extensions look boot'
 	grep -Fqx "install.sh image desktop $items" "$root/log"
+	# VS Code and Claude Desktop are offered, not installed: each maker's key (Microsoft's checked against its
+	# fingerprint) and apt source, as the toolbox's own items write them, and an entry in Software's catalogue.
+	[[ $(<"$root/fs/etc/apt/keyrings/packages.microsoft.asc") == 'key from https://packages.microsoft.com/keys/microsoft.asc' ]]
+	[[ $(<"$root/fs/usr/share/keyrings/claude-desktop-archive-keyring.asc") == 'key from https://downloads.claude.ai/claude-desktop/key.asc' ]]
+	[[ $(stat -c %a "$root/fs/etc/apt/keyrings/packages.microsoft.asc") == 644 ]]
+	diff -u <(printf '%s\n' 'Types: deb' 'URIs: https://packages.microsoft.com/repos/code' 'Suites: stable' 'Components: main' \
+		'Architectures: amd64' "Signed-By: $root/fs/etc/apt/keyrings/packages.microsoft.asc") "$root/fs/etc/apt/sources.list.d/vscode.sources"
+	[[ $(<"$root/fs/etc/apt/sources.list.d/claude-desktop.list") == "deb [arch=amd64,arm64 signed-by=$root/fs/usr/share/keyrings/claude-desktop-archive-keyring.asc] https://downloads.claude.ai/claude-desktop/apt/stable stable main" ]]
+	grep -Fqx 'code code/add-microsoft-repo boolean false' "$root/log"
+	if grep -Eq '^apt-get .*install.* (code|claude-desktop)( |$)' "$root/log"; then
+		return 1
+	fi
+	catalog="$root/fs/var/lib/swcatalog/xml/linux-toolbox.xml"
+	[[ $(grep -c '<component ' "$catalog") == 2 ]]
+	grep -Fq '<pkgname>code</pkgname>' "$catalog"
+	grep -Fq '<pkgname>claude-desktop</pkgname>' "$catalog"
+	if command -v appstreamcli >/dev/null; then
+		appstreamcli validate --no-net "$catalog" >/dev/null
+	fi
+	# A key that is not Microsoft's leaves VS Code out, with nothing of it written, and Claude Desktop is offered;
+	# with no key at all, neither is, there is no catalogue, and the install goes on to the toolbox.
+	rm -rf "$root/fs/etc/apt/keyrings" "$root/fs/usr/share/keyrings" "$root/fs/etc/apt/sources.list.d"/* "$root/fs/var/lib/swcatalog"
+	late_script
+	output=$(PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_INSTALLED='' MOCK_FINGERPRINT=0000 sh "$root/late.sh" 2>&1 >/dev/null)
+	[[ $output == 'debian-late: vscode is not offered in Software: its signing key could not be installed' ]]
+	[[ ! -e $root/fs/etc/apt/keyrings/packages.microsoft.asc && ! -e $root/fs/etc/apt/sources.list.d/vscode.sources ]]
+	[[ -s $root/fs/etc/apt/sources.list.d/claude-desktop.list && $(grep -c '<component ' "$catalog") == 1 ]]
+	rm -rf "$root/fs/usr/share/keyrings" "$root/fs/etc/apt/sources.list.d"/* "$root/fs/var/lib/swcatalog"
+	late_script
+	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_INSTALLED='' MOCK_NO_KEY=https sh "$root/late.sh" 2>/dev/null
+	[[ ! -e $catalog && ! -e $root/fs/etc/apt/sources.list.d/claude-desktop.list ]]
+	grep -Fqx "install.sh image desktop $items" "$root/log"
+	rm -rf "$root/fs/var/lib/linux-toolbox"
 	[[ ! -e $root/fs/tmp/linux-toolbox-install.sh && -s $root/fs/usr/local/share/linux-toolbox/install.sh ]]
 	[[ ! -e $root/fs/etc/xdg && ! -e $root/fs/usr/local/libexec/linux-toolbox/first-login ]]
 	# The first start runs the image part once more, before the login screen, for what the installer cannot do
