@@ -3012,7 +3012,8 @@ apt-get | apt-cache)
 			"'https://packages.mozilla.org/apt/pool/main/f/firefox/firefox_162.0_amd64.deb' firefox_162.0_amd64.deb 10 SHA256:0" \
 			"'https://cli.github.com/packages/pool/main/g/gh/gh_2.1_amd64.deb' gh_2.1_amd64.deb 10 SHA256:0"
 		;;
-	*--download-only*grub-pc*) echo package >"$archives/grub-pc_2.14-5_amd64.deb" ;;
+	# Its progress on the status descriptor it is given.
+	*--download-only*grub-pc*) echo 'dlstatus:1:100.0000:Retrieving file 1 of 1' >&3 && echo package >"$archives/grub-pc_2.14-5_amd64.deb" ;;
 	*--download-only*)
 		for file in gnome-shell_51.0-4+b1_amd64.deb libreoffice-core_4%3a26.8-1_amd64.deb firefox_162.0_amd64.deb gh_2.1_amd64.deb; do
 			echo "package $file" >"$archives/$file"
@@ -3129,7 +3130,15 @@ EOF
 		LINUX_TOOLBOX_NETINST="$root/netinst.iso" LINUX_TOOLBOX_DEBIAN_KEYRING="$root/debian-archive-keyring.gpg"
 		bash installers/build-debian-iso.sh "$root/install.sh" "$root/out.iso")
 	output=$(MOCK_SIG=good "${build[@]}" 2>"$root/notices")
-	[[ $(<"$root/notices") == 'build-debian-iso: no release of hidetopbar@mathieu.bidon.ca for GNOME Shell 51: the install downloads it' ]]
+	# Each stage as it starts, and the one notice.
+	diff -u <(printf 'build-debian-iso: %s\n' "Checking Debian's signed checksums of its stable images..." \
+		"Checking $root/netinst.iso against them..." "Adding the answers and Tare's look to the installer..." \
+		"Downloading the toolbox's files: shell tools, prompt, keys and Flatpak remotes..." \
+		'Reading the package lists of Debian testing, Mozilla and GitHub...' \
+		'Downloading the packages of Debian testing for the image, about 1.5 GB...' 'Indexing the packages...' \
+		"Downloading GNOME's extensions for GNOME Shell 51..." \
+		'no release of hidetopbar@mathieu.bidon.ca for GNOME Shell 51: the install downloads it' \
+		"Writing $root/out.iso...") "$root/notices"
 	[[ $output == "build-debian-iso: $root/out.iso, from Debian GNU/Linux 13.8.0 \"Trixie\" - Official amd64 NETINST with firmware 20261121-09:46, with 5 packages of Debian testing (forky)" ]]
 	[[ $(<"$root/out.iso") == "image from $root/netinst.iso" ]]
 	out=$root/out
@@ -3138,7 +3147,7 @@ EOF
 	# and the toolbox's own, and GRUB for BIOS apart, with the toolbox's pin among its settings.
 	grep -q '^apt-get --print-uris -qq -y install ?priority(required) ?priority(important) ?priority(standard) task-desktop task-gnome-desktop task-english nautilus gnome-shell fonts-noto-color-emoji geoclue-2.0 linux-image-amd64 initramfs-tools grub-efi-amd64 .* installation-report .* firefox .*dconf-cli$' "$root/log"
 	grep -Fqx 'apt-get --print-uris -qq -y install grub-pc' "$root/log"
-	grep -Fqx 'apt-get --download-only -qq -y install grub-pc' "$root/log"
+	grep -Fqx 'apt-get --download-only -qq -y -o APT::Status-Fd=3 install grub-pc' "$root/log"
 	# gnome and gnome-core alone, for debian-late.sh's list from them.
 	grep -Fqx 'apt-get download -qq gnome gnome-core' "$root/log"
 	# Debian's packages are in the pool at their path on the mirror; Mozilla's and GitHub's beside their lists, under
