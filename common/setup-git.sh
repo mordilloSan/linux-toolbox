@@ -41,7 +41,8 @@ if [[ $mode != identity ]]; then
 	if gh auth status --hostname github.com >/dev/null 2>&1; then
 		echo 'GitHub CLI is already authenticated.'
 	else
-		gh auth login --hostname github.com --git-protocol https --web
+		# gh copies the one-time code to the clipboard by default, and warns where there is no clipboard tool.
+		gh auth login --hostname github.com --git-protocol https --web --clipboard=false
 	fi
 	gh auth setup-git --hostname github.com
 	gh auth status --hostname github.com
