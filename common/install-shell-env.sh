@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Write the toolbox's bash settings to one file, ~/.config/linux-toolbox/bashrc, and read it from ~/.bashrc: the
-# installed tools on PATH, nvm on first use, history and the Starship prompt.
+# installed tools on PATH, nvm on first use, history and the Starship prompt. An image's part writes it for every
+# user: /etc/linux-toolbox/bashrc, read from /etc/bash.bashrc, which bash reads before your ~/.bashrc.
 # Usage: install-shell-env.sh ENV_TEXT, where ENV_TEXT is the content of shell-env.sh.
 set -euo pipefail
 
@@ -12,8 +13,14 @@ require_user
 
 env_text=${1:?Usage: install-shell-env.sh ENV_TEXT}
 env_file=$HOME/.config/linux-toolbox/bashrc
+rc=$HOME/.bashrc
 # shellcheck disable=SC2016
 hook='if [ -r "$HOME/.config/linux-toolbox/bashrc" ]; then . "$HOME/.config/linux-toolbox/bashrc"; fi'
+if image_part; then
+	env_file=$image_root/etc/linux-toolbox/bashrc
+	rc=$image_root/etc/bash.bashrc
+	hook='if [ -r /etc/linux-toolbox/bashrc ]; then . /etc/linux-toolbox/bashrc; fi'
+fi
 
 mkdir -p "${env_file%/*}"
 # Replace the file whole, so a shell that starts meanwhile never reads half of it.
@@ -22,10 +29,11 @@ mv -f "$env_file.new" "$env_file"
 # Earlier versions kept the PATH part in env.sh; without it, the line that read it from ~/.bashrc does nothing.
 rm -f "${env_file%/*}/env.sh"
 
-rc=$HOME/.bashrc
 added=
 if ! grep -Fqxs -- "$hook" "$rc"; then
-	printf '\n# linux-toolbox: tools, history and prompt; your own settings go below it\n%s\n' "$hook" >>"$rc"
+	note='your own settings go below it'
+	! image_part || note='for every user, whose own settings in ~/.bashrc win'
+	printf '\n# linux-toolbox: tools, history and prompt; %s\n%s\n' "$note" "$hook" >>"$rc"
 	added=1
 fi
 

@@ -152,18 +152,26 @@ menu() {
 }
 
 # Which part of the setup this run does, from LINUX_TOOLBOX_PART: all of it (the default), system (packages and
-# system files, as root and with no desktop session: what an OS installer can run) or user (your settings and
-# home folder, as you and without sudo: what a first login can run).
+# system files, as root and with no desktop session: what an OS installer can run), user (your settings and
+# home folder, as you and without sudo: what a first login can run) or image (the system part, and in place of
+# the user part the same settings as the defaults of every user, so that nothing is left for a login to do:
+# what an OS installer's image runs).
 part=${LINUX_TOOLBOX_PART:-all}
 case $part in
-all | system | user) ;;
-*) fail "LINUX_TOOLBOX_PART is $part: it can be all, system or user." ;;
+all | system | user | image) ;;
+*) fail "LINUX_TOOLBOX_PART is $part: it can be all, system, user or image." ;;
 esac
 system_part() { [[ $part != user ]]; }
-user_part() { [[ $part != system ]]; }
-# As root the system part needs no sudo, which an OS installer's new system may not have yet. The user part
-# never uses it: a step that would stops there rather than wait for a password nobody types.
-if [[ $part == system ]] && ((EUID == 0)); then
+user_part() { [[ $part == all || $part == user ]]; }
+image_part() { [[ $part == image ]]; }
+# The image part writes every user's defaults under /etc, /usr/local and /var/lib itself, so it runs as root.
+# LINUX_TOOLBOX_IMAGE_ROOT stands in for /, for the tests.
+image_root=${LINUX_TOOLBOX_IMAGE_ROOT:-}
+[[ $part != image || -n $image_root ]] || ((EUID == 0)) ||
+	fail "LINUX_TOOLBOX_PART=image runs as root, as an OS installer's last step."
+# As root the system and image parts need no sudo, which an OS installer's new system may not have yet. The user
+# part never uses it: a step that would stops there rather than wait for a password nobody types.
+if [[ $part == system || $part == image ]] && ((EUID == 0)); then
 	sudo() {
 		[[ ${1:-} != -v ]] || return 0
 		"$@"
@@ -174,9 +182,9 @@ elif [[ $part == user ]]; then
 	}
 fi
 
-# The system part may run as root; the rest of the setup is yours.
+# The system and image parts may run as root; the rest of the setup is yours.
 require_user() {
-	((EUID != 0)) || [[ $part == system ]] || fail "Run as your regular user, not with sudo."
+	((EUID != 0)) || [[ $part == system || $part == image ]] || fail "Run as your regular user, not with sudo."
 }
 
 require_root() {

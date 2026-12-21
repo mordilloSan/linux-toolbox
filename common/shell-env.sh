@@ -1,6 +1,7 @@
 # shellcheck shell=bash
-# Written by linux-toolbox to ~/.config/linux-toolbox/bashrc, and replaced on every run. Keep your own settings
-# in ~/.bashrc, after the line that reads this file, so they win over these.
+# Written by linux-toolbox to ~/.config/linux-toolbox/bashrc, and replaced on every run: by an installer's image
+# to /etc/linux-toolbox/bashrc, for every user. Keep your own settings in ~/.bashrc, after the line that reads
+# this file, so they win over these.
 
 # Put a folder first on PATH, unless it is already there.
 linux_toolbox_path() {
@@ -69,10 +70,14 @@ case "${PROMPT_COMMAND-} ${STARSHIP_PROMPT_COMMAND-}" in
 *) PROMPT_COMMAND="history -a${PROMPT_COMMAND:+; $PROMPT_COMMAND}" ;;
 esac
 
-# Prompt: Starship once the toolbox's prompt item has set it up, with your ~/.config/starship.toml when you have one.
-if command -v starship >/dev/null && [ -r "$HOME/.config/linux-toolbox/starship.toml" ]; then
+# Prompt: Starship once the toolbox's prompt item has set it up, for you or, in an installer's image, for every
+# user, with your ~/.config/starship.toml when you have one.
+linux_toolbox_starship=$HOME/.config/linux-toolbox/starship.toml
+[ -r "$linux_toolbox_starship" ] || linux_toolbox_starship=/etc/linux-toolbox/starship.toml
+if command -v starship >/dev/null && [ -r "$linux_toolbox_starship" ]; then
 	if [ -z "${STARSHIP_CONFIG-}" ] && [ ! -e "$HOME/.config/starship.toml" ]; then
-		export STARSHIP_CONFIG="$HOME/.config/linux-toolbox/starship.toml"
+		export STARSHIP_CONFIG="$linux_toolbox_starship"
 	fi
 	eval "$(starship init bash)"
 fi
+unset linux_toolbox_starship

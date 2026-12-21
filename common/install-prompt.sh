@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Install the Starship prompt in /usr/local/bin, and its settings in ~/.config/linux-toolbox/starship.toml. The
-# toolbox's bashrc, which the shell setup writes, starts Starship once that file is there.
+# Install the Starship prompt in /usr/local/bin, and its settings in ~/.config/linux-toolbox/starship.toml: in
+# /etc/linux-toolbox/starship.toml for every user, in an image's part. The toolbox's bashrc, which the shell
+# setup writes, starts Starship once that file is there.
 set -euo pipefail
 
 # install.sh puts lib.sh in front of this script; on its own, the script reads the copy beside it.
@@ -13,12 +14,13 @@ require_commands curl install sha256sum tar
 require_arch
 
 config_dir=$HOME/.config/linux-toolbox
+! image_part || config_dir=$image_root/etc/linux-toolbox
 mkdir -p "$HOME/.cache" "$config_dir"
 tmp_dir=$(mktemp -d "$HOME/.cache/linux-toolbox.XXXXXX")
 trap 'rm -rf "$tmp_dir"' EXIT
 
 # Starship from its latest release, checked against the checksum published beside it: the system part. Its
-# settings, in your home folder, are the user part.
+# settings, in your home folder, are the user part; an image's part writes them for every user.
 if system_part && wanted starship; then
 	info "Installing or updating Starship..."
 	url=https://github.com/starship/starship/releases/latest/download/starship-$machine_arch-unknown-linux-musl.tar.gz
@@ -32,13 +34,13 @@ if system_part && wanted starship; then
 	ok "Starship installed"
 fi
 
-user_part || exit 0
+user_part || image_part || exit 0
 toml=$config_dir/starship.toml
 fresh=
 [[ -e $toml ]] || fresh=1
 cat >"$toml.new" <<'EOF'
 # Written by linux-toolbox, and replaced on every run of its prompt item. Starship reads it only when there is
-# no ~/.config/starship.toml.
+# no ~/.config/starship.toml of your own.
 
 # Show the user name everywhere, not only over SSH.
 [username]

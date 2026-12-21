@@ -23,11 +23,19 @@ The installer takes no options. These environment variables answer its questions
                                             and anything you set up yourself is kept
   LINUX_TOOLBOX_ENVIRONMENT=server|desktop  the environment, without being asked
   LINUX_TOOLBOX_SCOPE=full|partial          the scope, without being asked; full with no menu takes every
-                                            item, the ones that remove parts of the system too
-  LINUX_TOOLBOX_PART=system|user            one part of the setup, with no menu and no questions: system
+                                            item, the ones that remove parts of the system too, but the
+                                            Yaru look, which only a tick in the Partial list takes
+  LINUX_TOOLBOX_PART=system|user|image      one part of the setup, with no menu and no questions: system
                                             (packages and system files) as root, as an OS installer's last
                                             step, then user (your settings and home folder) as you, without
-                                            sudo, as at the first login. Git setup waits for a later run
+                                            sudo, as at the first login. Git setup waits for a later run.
+                                            image, as root, is the system part with the desktop's settings
+                                            as the defaults of every user, so no login has anything to do
+  LINUX_TOOLBOX_ITEMS='packages firefox'    the items to take, by key and with no menu, in place of the
+                                            suggested ones: packages go node shell prompt release claude
+                                            codex aisetup git cleanup, and on a desktop upgrade firefox vscode
+                                            claude-desktop libreoffice software-next software budslink gnome
+                                            extensions look yaru boot updaters debloat
   LINUX_TOOLBOX_SKIP_AGENT_GUIDANCE=1       leave the AI agents' guidance, permission rules and hooks alone
 EOF
 }
@@ -61,19 +69,20 @@ step() {
 selected() { [[ " $components " == *" $1 "* ]]; }
 
 # The desktop items, in the order they run: apps before the dock pins them.
-desktop_keys=(upgrade firefox vscode claude-desktop libreoffice software-next software budslink gnome extensions look boot
-	updaters debloat)
+desktop_keys=(upgrade firefox vscode claude-desktop libreoffice software-next software budslink gnome extensions look yaru
+	boot updaters debloat)
 desktop_labels=('System upgrade: apt upgrade and autoremove' 'Firefox .deb from the Mozilla repository'
 	'VS Code .deb from the Microsoft repository' 'Claude Desktop .deb from the Anthropic repository'
 	'LibreOffice .debs: Writer, Calc, Impress, scanner' 'Software Next: GNOME Software from FlatPark'
 	'GNOME Software: apt, Flathub and FlatPark apps'
 	'BudsLink Flatpak: earbud battery and controls' 'GNOME upstream: session, dock, AppIndicator'
 	'GNOME extensions: Battery Meter, Vitals, settings' 'GNOME look: Adwaita, window buttons, dock pins'
+	"Yaru look: Ubuntu's icons and orange accent"
 	"Boot screen: maker's logo, hidden GRUB menu" 'Updater cleanup: Software Updater, notices'
 	'Desktop cleanup: telemetry, crash reports, Help')
 # The desktop steps with a user half (settings, launchers, extensions, Flatpak remotes, files in your home folder).
 # Every step has a system half.
-desktop_user_steps=(firefox vscode libreoffice software-next software budslink gnome extensions look debloat)
+desktop_user_steps=(firefox vscode libreoffice software-next software budslink gnome extensions look yaru debloat)
 
 # Succeeds when the component has something to do in this run's part (LINUX_TOOLBOX_PART). The AI agents and
 # Git setup wait for a run of every part.
@@ -81,14 +90,18 @@ in_part() {
 	case $part:$1 in
 	all:*) return 0 ;;
 	*:claude | *:codex | *:git | system:node | system:release | system:aisetup) return 1 ;;
+	# Each of these belongs to one account: an image has none of its own.
+	image:node | image:release | image:aisetup) return 1 ;;
 	user:cleanup | user:packages | user:shell) return 1 ;;
 	user:*) [[ " ${desktop_keys[*]} " != *" $1 "* || " ${desktop_user_steps[*]} " == *" $1 "* ]] ;;
 	*) return 0 ;;
 	esac
 }
 desktop_titles=('System upgrade' Firefox 'VS Code' 'Claude Desktop' LibreOffice 'Software Next' 'GNOME Software' BudsLink
-	'Upstream GNOME Shell' 'GNOME extensions' 'GNOME look' 'Boot screen' 'Updater cleanup' 'Desktop cleanup')
+	'Upstream GNOME Shell' 'GNOME extensions' 'GNOME look' 'Yaru look' 'Boot screen' 'Updater cleanup' 'Desktop cleanup')
 desktop_script=
+# 1 where the Yaru look is the one desktop item on the list: with dnf, which runs no other.
+yaru_alone=0
 
 # Set environment to server or desktop. LINUX_TOOLBOX_ENVIRONMENT answers without asking. With no terminal,
 # or LINUX_TOOLBOX_NONINTERACTIVE=1, it is server, as it was before the desktop items existed.
@@ -109,8 +122,8 @@ choose_environment() {
 	*) fail "LINUX_TOOLBOX_ENVIRONMENT is '$LINUX_TOOLBOX_ENVIRONMENT'; use server or desktop." ;;
 	esac
 	if [[ $environment == desktop && $pkg_manager != apt ]]; then
-		notice "The desktop items need apt; showing the server items only."
-		environment=server
+		notice "The desktop items need apt, all but the Yaru look; showing it with the server items."
+		environment=server yaru_alone=1
 	fi
 	ok "Environment: $environment"
 }
@@ -213,7 +226,7 @@ choose_components() {
 	if ((${#ai_agents[@]})); then
 		ai_tools_script=$(load_script common/install-ai-tools.sh)
 	fi
-	if [[ $environment == desktop ]]; then
+	if [[ $environment == desktop ]] || ((yaru_alone)); then
 		desktop_script=$(load_script desktop/install-desktop.sh)
 	fi
 	state_dir=$(mktemp -d)
@@ -266,10 +279,9 @@ choose_components() {
 	for i in "${!keys[@]}"; do
 		states+=("$(<"$state_dir/${keys[i]}")")
 	done
+	local -A desktop_state=()
+	local name state kept_keys=() kept_labels=() kept_states=()
 	if [[ $environment == desktop ]]; then
-		# The desktop script knows what each of its steps changes, so it reports their states in one call.
-		local -A desktop_state=()
-		local name state kept_keys=() kept_labels=() kept_states=()
 		# A desktop gets no AI agents from the installer: it leaves the Claude Code and Codex CLI items out.
 		for i in "${!keys[@]}"; do
 			[[ ${keys[i]} != claude && ${keys[i]} != codex ]] || continue
@@ -278,6 +290,9 @@ choose_components() {
 			kept_states+=("${states[i]}")
 		done
 		keys=("${kept_keys[@]}") labels=("${kept_labels[@]}") states=("${kept_states[@]}")
+	fi
+	if [[ -n $desktop_script ]]; then
+		# The desktop script knows what each of its steps changes, so it reports their states in one call.
 		while IFS=$'\t' read -r name state; do
 			desktop_state[$name]=$state
 		done < <(cat -- "$state_dir/desktop" 2>/dev/null || true)
@@ -287,6 +302,10 @@ choose_components() {
 			# which Ubuntu and Fedora have already, on Debian alone.
 			[[ $distro == ubuntu || ($name != updaters && $name != debloat) ]] || continue
 			[[ $distro == debian || $name != boot ]] || continue
+			# The Yaru look is Ubuntu's own, which the GNOME look keeps there: it is offered elsewhere, and with
+			# dnf it is the one desktop item.
+			[[ $distro != ubuntu || $name != yaru ]] || continue
+			((! yaru_alone)) || [[ $name == yaru ]] || continue
 			keys+=("$name")
 			labels+=("${desktop_labels[i]}")
 			states+=("${desktop_state[$name]:-unknown}")
@@ -310,13 +329,16 @@ choose_components() {
 		keys=("${part_keys[@]}") labels=("${part_labels[@]}") states=("${part_states[@]}")
 	fi
 	# One row an item, for the menu and for the printed list. Items that remove parts of the system start
-	# unchecked, except in a full desktop install, which is every item.
+	# unchecked, except in a full desktop install, which is every item but the Yaru look: a matter of taste, it
+	# starts unchecked in every scope, so only a tick in the Partial list takes it. The Debian installer image,
+	# which runs a full install with nobody to ask, never does.
 	local menu_rows=() menu_picked=() menu_cursor=0 removals=0
 	[[ $environment != desktop || $scope != full ]] || removals=1
 	for i in "${!keys[@]}"; do
 		printf -v 'menu_rows[i]' '%-47s %s%s%s' "${labels[i]}" "$GREY" "${states[i]}" "$RESET"
 		case ${keys[i]} in
 		software-next | gnome | updaters | debloat | cleanup) menu_picked[i]=$removals ;;
+		yaru) menu_picked[i]=0 ;;
 		*) menu_picked[i]=1 ;;
 		esac
 	done
@@ -326,6 +348,21 @@ choose_components() {
 		for i in "${!keys[@]}"; do
 			[[ ${keys[i]} != git ]] || menu_picked[i]=0
 		done
+	fi
+	# LINUX_TOOLBOX_ITEMS names the items itself, and nobody is asked. A name that is no item of this run is a
+	# mistake to hear about, not to pass over: a mistyped one would leave its item out without a word.
+	if [[ -n ${LINUX_TOOLBOX_ITEMS:-} ]]; then
+		local item items
+		read -r -a items <<<"$LINUX_TOOLBOX_ITEMS"
+		for item in "${items[@]}"; do
+			[[ " ${keys[*]} " == *" $item "* ]] ||
+				fail "LINUX_TOOLBOX_ITEMS names $item, which is no item of this run: it has ${keys[*]}."
+		done
+		for i in "${!keys[@]}"; do
+			menu_picked[i]=0
+			[[ " ${items[*]} " != *" ${keys[i]} "* ]] || menu_picked[i]=1
+		done
+		interactive=0
 	fi
 
 	if ((interactive)) && [[ $scope == partial ]]; then
@@ -397,7 +434,8 @@ main() {
 	ok "$(uname -m) is supported"
 	require_distro
 	ok "$distro_name ($pkg_manager) is supported"
-	# One part runs with nobody to ask. The user part uses no sudo, and the system part as root needs none.
+	# One part runs with nobody to ask. The user part uses no sudo, and the system and image parts as root need
+	# none.
 	if [[ $part != all ]]; then
 		export LINUX_TOOLBOX_NONINTERACTIVE=1
 		ok "Part of the setup: $part"
@@ -618,8 +656,8 @@ main() {
 	ok "All installed commands are available"
 
 	# Every run with your part: one file gives bash the folders of the tools above, nvm on first use, history and
-	# the prompt.
-	if user_part; then
+	# the prompt. An image's part writes it for every user, with the prompt it goes with.
+	if user_part || { image_part && selected prompt; }; then
 		step "Shell setup"
 		shell_env_script=$(load_script common/install-shell-env.sh)
 		# The text the shell setup writes, not a script: no lib.sh in front of it.

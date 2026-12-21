@@ -107,6 +107,20 @@ EOF
 	diff -u <(printf 'common/%s 1\n' install-ai-tools.sh install-node.sh install-prompt.sh install-release-flow.sh \
 		install-ai-tools.sh install-shell-env.sh) "$root/user"
 	[[ $output != *'sudo'* ]]
+	# An image's part runs the system halves and, in place of the user part, the shell setup for every user. It
+	# takes the items its list names and no other: here no Go. An item that belongs to one account is none of its.
+	output=$("${run[@]}" MOCK_LOG="$root/image" LINUX_TOOLBOX_PART=image LINUX_TOOLBOX_IMAGE_ROOT="$root/image-root" \
+		LINUX_TOOLBOX_ITEMS='packages shell prompt' bash <"$root/install.sh" 2>&1)
+	grep -Fq 'Part of the setup: image' <<<"$output"
+	grep -Eq '\[ \]  2\) Go ' <<<"$output"
+	grep -Eq '\[x\]  4\) Prompt: Starship and history in bash' <<<"$output"
+	diff -u <(printf 'common/%s 1\n' install-ai-tools.sh install-dependencies.sh install-dependencies.sh install-shell-tools.sh \
+		install-prompt.sh install-shell-env.sh) "$root/image"
+	if output=$("${run[@]}" MOCK_LOG="$root/image" LINUX_TOOLBOX_PART=image LINUX_TOOLBOX_IMAGE_ROOT="$root/image-root" \
+		LINUX_TOOLBOX_ITEMS='packages node' bash <"$root/install.sh" 2>&1); then
+		return 1
+	fi
+	grep -Fq 'LINUX_TOOLBOX_ITEMS names node, which is no item of this run: it has packages go shell prompt' <<<"$output"
 
 	# On a terminal, Enter takes the suggested environment (server, with no graphical session) and then a full
 	# install: the items as listed, with no list to tick. With no Git identity the Git item starts checked and
@@ -177,6 +191,8 @@ EOF
 	grep -Eq '\[ \] 20\) Updater cleanup' <<<"$output"
 	grep -Eq '\[ \] 21\) Desktop cleanup' <<<"$output"
 	[[ $output != *'AI tools installed'* ]]
+	# The Yaru look is Ubuntu's own already: no item for it here.
+	[[ $output != *'Yaru look'* ]]
 	# The upgrade is the first step; the GNOME look runs after the apps it pins to the dock.
 	grep -Fq '1/16 System upgrade' <<<"$output"
 	grep -Fq 'VS Code done' <<<"$output"
@@ -220,6 +236,29 @@ EOF
 		LINUX_TOOLBOX_OS_RELEASE="$root/os-release-debian" LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh")
 	grep -Eq '\[x\] 19\) GNOME look' <<<"$output"
 	[[ $output != *'Updater cleanup'* && $output != *'Desktop cleanup'* && $output != *'Ubuntu cleanup'* ]]
+	# There the Yaru look is an item, unchecked in every scope: a full install with nobody to ask, as the Debian
+	# installer image runs, leaves it out.
+	grep -Eq '\[ \] 20\) Yaru look' <<<"$output"
+	output=$("${run[@]}" MOCK_LOG="$root/desktop-debian" LINUX_TOOLBOX_ENVIRONMENT=desktop LINUX_TOOLBOX_SCOPE=full \
+		LINUX_TOOLBOX_OS_RELEASE="$root/os-release-debian" LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh")
+	grep -Eq '\[x\] 17\) GNOME upstream' <<<"$output"
+	grep -Eq '\[ \] 20\) Yaru look' <<<"$output"
+	[[ $output != *'Yaru look done'* ]]
+	# A tick in the Partial list takes it: Enter for Partial, up twice from the top to item 20, Space, Enter.
+	output=$(printf '\nkk \n' | "${run[@]}" MOCK_LOG="$root/desktop-debian" LINUX_TOOLBOX_ENVIRONMENT=desktop \
+		LINUX_TOOLBOX_OS_RELEASE="$root/os-release-debian" timeout 20 script -qfec "bash <'$root/install.sh'" /dev/null)
+	grep -Fq 'Yaru look done' <<<"$output"
+	# With dnf no other desktop item runs: Desktop there is the server list, AI agents and all, with the Yaru look.
+	printf '%s\n' 'ID=fedora' 'PRETTY_NAME="Fedora Linux 43"' >"$root/os-release-fedora"
+	ln -s mock "$root/bin/dnf"
+	ln -s mock "$root/bin/rpm"
+	output=$("${run[@]}" MOCK_LOG="$root/desktop-fedora" LINUX_TOOLBOX_ENVIRONMENT=desktop \
+		LINUX_TOOLBOX_OS_RELEASE="$root/os-release-fedora" LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh" 2>&1)
+	grep -Fq 'The desktop items need apt, all but the Yaru look; showing it with the server items.' <<<"$output"
+	grep -Fq 'Environment: server' <<<"$output"
+	grep -Eq '\[ \] 11\) Yaru look' <<<"$output"
+	[[ $output == *'Claude Code'* && $output != *'GNOME look'* && $output != *'Yaru look done'* ]]
+	rm "$root/bin/dnf" "$root/bin/rpm"
 
 	# A misspelt environment stops before any step.
 	if output=$("${run[@]}" MOCK_LOG="$root/stopped" LINUX_TOOLBOX_ENVIRONMENT=laptop \
@@ -379,7 +418,7 @@ test_lib_loading() {
 }
 
 test_desktop_firefox() {
-	local root="$test_dir/firefox" fs run output step
+	local root="$test_dir/firefox" fs run output step image
 	fs="$root/fs"
 	mkdir -p "$root/bin" "$root/home" "$fs/etc/apt/sources.list.d"
 	# While MOCK_MOZILLA is set, apt has Firefox 150.0 and the language packs in MOCK_PACKS from Mozilla. Without
@@ -424,6 +463,14 @@ apt-cache)
 gsettings)
 	[[ $* != 'get org.gnome.shell favorite-apps' ]] || echo "${MOCK_FAVORITES:-['firefox.desktop', 'libreoffice-writer.desktop']}"
 	;;
+# An image's part starts a settings bus of its own: here a process that only waits to be stopped, at an address
+# nothing answers on. dconf then lists the settings the steps wrote.
+dbus-daemon)
+	[[ -z ${MOCK_NO_BUS:-} ]] || exit 1
+	sleep 300 >/dev/null 2>&1 &
+	printf '%s\n' unix:path=/nonexistent/linux-toolbox-test "$!" | tee "$MOCK_STATE.bus"
+	;;
+dconf) [[ $1 != dump ]] || printf '%s\n' '[org/gnome/shell]' "favorite-apps=['firefox.desktop']" ;;
 apt-get)
 	# MOCK_LOCKED names a file: until it is there, another apt holds the lists lock and the update fails.
 	if [[ " $* " == *' update '* && -n ${MOCK_LOCKED:-} && ! -e $MOCK_LOCKED ]]; then
@@ -461,7 +508,8 @@ flatpak)
 esac
 EOF
 	chmod +x "$root/bin/mock"
-	for command in sudo curl gpg dpkg dpkg-query apt-cache apt-get apt-mark gnome-shell gsettings flatpak python3 code systemctl ischroot; do
+	for command in sudo curl gpg dpkg dpkg-query apt-cache apt-get apt-mark gnome-shell gsettings flatpak python3 code systemctl ischroot \
+		dbus-daemon dconf; do
 		ln -s mock "$root/bin/$command"
 	done
 	# Run with the system's settings folder moved into the test folder; the fake sudo runs each command as it is.
@@ -610,6 +658,54 @@ EOF
 		return 1
 	fi
 	grep -q '^gsettings set org.gnome.shell favorite-apps ' "$root/log"
+	# An image's part, as root in an OS installer: the same launcher, icon, dock and look, as the defaults of every
+	# user. The launcher and icon go where every user's GNOME finds them, the settings into a database of the
+	# system by way of a settings bus of the run's own, and the theme service is one systemd starts for every
+	# user but the login screen's. gtk.css, a file of one account, is left out.
+	rm -r "$root/home/.config" "$root/home/.local"
+	: >"$root/log"
+	image=$root/image
+	output=$("${run[@]}" LINUX_TOOLBOX_PART=image LINUX_TOOLBOX_IMAGE_ROOT="$image" bash "$root/install-desktop.sh" libreoffice look)
+	grep -Fq "Desktop settings published as every user's defaults" <<<"$output"
+	[[ ! -e $root/home/.config && ! -e $root/home/.local ]]
+	cmp -s desktop/libreoffice-startcenter-custom.svg \
+		"$image/usr/local/share/icons/hicolor/scalable/apps/libreoffice-startcenter-custom.svg"
+	[[ -e $image/usr/local/share/applications/libreoffice-startcenter.desktop ]]
+	[[ $(grep -n -m1 -e '^dbus-daemon --session --fork ' -e '^gsettings set ' "$root/log") == 1:dbus-daemon* ]]
+	grep -q '^gsettings set org.gnome.shell favorite-apps ' "$root/log"
+	grep -Fqx "gsettings set org.gnome.desktop.wm.keybindings show-desktop ['<Super>d']" "$root/log"
+	[[ -x $image$fs/usr/local/libexec/linux-toolbox/gtk3-theme-auto ]]
+	output=$(<"$image$fs/etc/systemd/user/gtk3-theme-auto.service")
+	[[ $output == *$'\nConditionUser=!@system\n'* && $output == *$'\nExecStart='*'/usr/local/libexec/linux-toolbox/gtk3-theme-auto'$'\n'* ]]
+	[[ $output != *%h* ]]
+	grep -Fqx "systemctl --root=$image --global enable gtk3-theme-auto.service" "$root/log"
+	if grep -q '^systemctl --user ' "$root/log"; then
+		return 1
+	fi
+	diff -u <(printf '%s\n' user-db:user system-db:linux_toolbox) "$image$fs/etc/dconf/profile/user"
+	[[ $(tail -n +2 "$image$fs/etc/dconf/db/linux_toolbox.d/00-defaults") == $'[org/gnome/shell]\nfavorite-apps=[\'firefox.desktop\']' ]]
+	grep -Fqx "dconf update $image$fs/etc/dconf/db" "$root/log"
+	# Each step's run stops the bus it started. A second run adds nothing to the profile.
+	if kill -0 "$(tail -n 1 "$root/state.bus")" 2>/dev/null; then
+		return 1
+	fi
+	# An extension unpacked by root is made readable for every user: its metadata.json comes out as root's alone.
+	mkdir -p "$image/usr/local/share/gnome-shell/extensions/dock@test"
+	(umask 077 && echo '{}' >"$image/usr/local/share/gnome-shell/extensions/dock@test/metadata.json")
+	"${run[@]}" LINUX_TOOLBOX_PART=image LINUX_TOOLBOX_IMAGE_ROOT="$image" bash "$root/install-desktop.sh" look >/dev/null
+	[[ $(wc -l <"$image$fs/etc/dconf/profile/user") == 2 ]]
+	[[ $(stat -c %a "$image/usr/local/share/gnome-shell/extensions/dock@test/metadata.json") == 644 ]]
+	# With no settings bus to start, the system's half still runs, and the desktop's defaults are left alone.
+	rm -r "$image"
+	: >"$root/log"
+	output=$("${run[@]}" MOCK_NO_BUS=1 LINUX_TOOLBOX_PART=image LINUX_TOOLBOX_IMAGE_ROOT="$image" \
+		bash "$root/install-desktop.sh" libreoffice look)
+	grep -Fq "the desktop's defaults are left as they are" <<<"$output"
+	grep -Fq 'LibreOffice 26.8.2.2' <<<"$output"
+	[[ ! -e $image$fs/etc/dconf && ! -e $image/usr/local/share/applications ]]
+	if grep -q '^gsettings set ' "$root/log"; then
+		return 1
+	fi
 	# GNOME Software with the Flatpak plugin and Flathub. unattended-upgrades goes back to the distribution's
 	# settings: the files this script wrote before are removed, and the distribution's own stay.
 	mkdir -p "$fs/etc/apt/apt.conf.d"
@@ -801,7 +897,7 @@ EOF
 		bash desktop/install-desktop.sh --status)
 	diff -u - <(printf '%s\t%s\n' upgrade '2 to upgrade' firefox 'not installed' vscode '1.2.3, no Claude extension' \
 		claude-desktop 'not installed' libreoffice '1.2.3, no impress' software-next 'not installed' software '1.2.3, no Flatpak plugin' budslink 'not installed' gnome 'Ubuntu session' extensions '4 to install' look 'not applied' \
-		boot 'Debian only' updaters '1 packages to remove' debloat '2 packages to remove') \
+		yaru 'Ubuntu has it' boot 'Debian only' updaters '1 packages to remove' debloat '2 packages to remove') \
 		<<<"$output"
 	# Upstream GNOME once the Ubuntu session is gone and both extensions are in place.
 	mkdir -p "$root/home/.local/share/gnome-shell/extensions/dhruva@narkagni" \
@@ -904,6 +1000,14 @@ EOF
 	sed -n '/^grub_boot_settings=/,/^EOF$/p' desktop/install-desktop.sh | sed '1,2d;$d' \
 		>"$root/etc-default/grub.d/linux-toolbox-boot.cfg"
 	[[ $("${run[@]}" MOCK_THEME=bgrt bash desktop/install-desktop.sh --status boot) == $'boot\tlogo, menu hidden' ]]
+	# Read by /bin/sh, as grub-mkconfig reads them: the kernel options, and no picture behind GRUB (Debian's blue
+	# one shows between the hidden menu and the logo) unless you chose one yourself.
+	# shellcheck disable=SC2016
+	[[ $(sh -c '. "$1"; echo "${GRUB_BACKGROUND+set}:$GRUB_BACKGROUND:$GRUB_CMDLINE_LINUX_DEFAULT"' -- \
+		"$root/etc-default/grub.d/linux-toolbox-boot.cfg") == 'set::quiet splash loglevel=3' ]]
+	# shellcheck disable=SC2016
+	[[ $(GRUB_BACKGROUND=/boot/mine.png sh -c '. "$1"; echo "$GRUB_BACKGROUND"' -- \
+		"$root/etc-default/grub.d/linux-toolbox-boot.cfg") == /boot/mine.png ]]
 	# A settings file that differs from the step's counts as not done.
 	echo 'GRUB_TIMEOUT=0' >>"$root/etc-default/grub.d/linux-toolbox-boot.cfg"
 	[[ $("${run[@]}" MOCK_THEME=bgrt bash desktop/install-desktop.sh --status boot) == $'boot\tlogo, menu shown' ]]
@@ -960,7 +1064,7 @@ EOF
 	if output=$(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh firefx 2>&1); then
 		return 1
 	fi
-	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop libreoffice software-next software budslink gnome extensions look boot updaters debloat)' <<<"$output"
+	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop libreoffice software-next software budslink gnome extensions look yaru boot updaters debloat)' <<<"$output"
 	pass 'desktop: step states, unknown step refused'
 }
 
@@ -1051,6 +1155,9 @@ case ${0##*/} in
 sudo) exec "$@" ;;
 gnome-shell) echo 'GNOME Shell 50.1' ;;
 dpkg-query) [[ " $MOCK_INSTALLED " == *" ${!#} "* ]] && echo 'install ok installed' ;;
+rpm) [[ " ${MOCK_INSTALLED:-} " == *" ${!#} "* ]] || exit 1 ;;
+# apt has a candidate for the packages in MOCK_AVAILABLE.
+apt-cache) [[ $1 != policy || " ${MOCK_AVAILABLE:-} " != *" ${!#} "* ]] || echo '  Candidate: 1.0' ;;
 # A laptop that Ubuntu's desktop installer set up: cloud-init switched off, and no virtual machine.
 cloud-id) echo disabled ;;
 systemd-detect-virt) echo none ;;
@@ -1203,6 +1310,72 @@ EOF
 	[[ ! -e $pin/linux-toolbox-no-ubuntu-shell.pref && ! -e $pin/linux-toolbox-no-yaru.pref ]]
 	pass 'desktop: Ubuntu leftovers removed with the Ubuntu session'
 
+	# The Yaru look, Ubuntu's icons and orange accent, is Ubuntu's own already: there the step changes nothing.
+	local yaru debs='yaru-theme-icon yaru-theme-gtk yaru-theme-gnome-shell yaru-theme-sound'
+	local rpms='yaru-icon-theme yaru-gtk3-theme yaru-gtk4-theme gnome-shell-theme-yaru yaru-sound-theme'
+	: >"$root/yaru-settings"
+	yaru=("${run[@]}" MOCK_SETTINGS="$root/yaru-settings")
+	[[ $("${yaru[@]}" bash "$root/install-desktop.sh" --status yaru) == $'yaru\tUbuntu has it' ]]
+	: >"$root/log"
+	output=$("${yaru[@]}" MOCK_AVAILABLE="$debs" bash "$root/install-desktop.sh" yaru)
+	grep -Fq "Yaru is Ubuntu's own look" <<<"$output"
+	if grep -Eq '^(apt-get|gsettings set) ' "$root/log"; then
+		return 1
+	fi
+	# On Debian the system part installs Yaru from Debian's own packages, the icons with the GTK theme, the Shell
+	# theme and the sounds, and takes away the block an earlier version put on those. The user part sets the icons
+	# and the accent, and nothing else. With no package yet, it leaves the settings alone.
+	yaru+=(LINUX_TOOLBOX_OS_RELEASE="$root/os-release")
+	echo 'Package: yaru-theme-gtk yaru-theme-sound yaru-theme-gnome-shell' >"$pin/linux-toolbox-no-yaru.pref"
+	[[ $("${yaru[@]}" bash "$root/install-desktop.sh" --status yaru) == $'yaru\tnot installed' ]]
+	"${yaru[@]}" MOCK_AVAILABLE="$debs" LINUX_TOOLBOX_PART=system bash "$root/install-desktop.sh" yaru >/dev/null
+	grep -Eq "^apt-get .* install -y $debs\$" "$root/log"
+	[[ ! -e $pin/linux-toolbox-no-yaru.pref ]]
+	output=$("${yaru[@]}" LINUX_TOOLBOX_PART=user bash "$root/install-desktop.sh" yaru)
+	grep -Fq 'yaru-theme-icon is not installed yet' <<<"$output"
+	[[ ! -s $root/yaru-settings ]]
+	# The icons alone, as an earlier run of this step left them: the three others are still to install.
+	[[ $("${yaru[@]}" MOCK_INSTALLED=yaru-theme-icon bash "$root/install-desktop.sh" --status yaru) == $'yaru\t3 to install' ]]
+	: >"$root/log"
+	"${yaru[@]}" MOCK_INSTALLED=yaru-theme-icon MOCK_AVAILABLE="$debs" LINUX_TOOLBOX_PART=system \
+		bash "$root/install-desktop.sh" yaru >/dev/null
+	grep -Eq '^apt-get .* install -y yaru-theme-gtk yaru-theme-gnome-shell yaru-theme-sound$' "$root/log"
+	[[ $("${yaru[@]}" MOCK_INSTALLED="$debs" bash "$root/install-desktop.sh" --status yaru) == $'yaru\tinstalled, not applied' ]]
+	: >"$root/log"
+	"${yaru[@]}" MOCK_INSTALLED="$debs" bash "$root/install-desktop.sh" yaru >/dev/null
+	diff -u - "$root/yaru-settings" <<-'EOF'
+		org.gnome.desktop.interface icon-theme=Yaru-dark
+		org.gnome.desktop.interface accent-color=orange
+	EOF
+	if grep -q '^apt-get ' "$root/log"; then
+		return 1
+	fi
+	# A Debian release without the package stops the step.
+	if output=$("${yaru[@]}" bash "$root/install-desktop.sh" yaru 2>&1); then
+		return 1
+	fi
+	grep -Fq 'has no yaru-theme-icon package' <<<"$output"
+	# With dnf it is the one step that runs, from Fedora's packages: the others read "needs apt" and stop.
+	printf '%s\n' 'ID=fedora' 'PRETTY_NAME="Fedora Linux 43"' >"$root/os-release"
+	ln -s mock "$root/bin/dnf"
+	ln -s mock "$root/bin/rpm"
+	: >"$root/yaru-settings"
+	[[ $("${yaru[@]}" bash "$root/install-desktop.sh" --status look yaru) == $'look\tneeds apt\nyaru\tnot installed' ]]
+	: >"$root/log"
+	"${yaru[@]}" LINUX_TOOLBOX_PART=system bash "$root/install-desktop.sh" yaru >/dev/null
+	grep -Fqx "dnf install -y -q $rpms" "$root/log"
+	"${yaru[@]}" MOCK_INSTALLED="$rpms" bash "$root/install-desktop.sh" yaru >/dev/null
+	grep -Fqx 'org.gnome.desktop.interface icon-theme=Yaru-dark' "$root/yaru-settings"
+	# gsettings prints a text value in quotes.
+	echo "org.gnome.desktop.interface icon-theme='Yaru-dark'" >"$root/yaru-settings"
+	[[ $("${yaru[@]}" MOCK_INSTALLED="$rpms" bash "$root/install-desktop.sh" --status yaru) == $'yaru\tapplied' ]]
+	if output=$("${yaru[@]}" bash "$root/install-desktop.sh" look yaru 2>&1); then
+		return 1
+	fi
+	grep -Fq 'with dnf, only its yaru step runs' <<<"$output"
+	rm "$root/bin/dnf" "$root/bin/rpm"
+	pass 'desktop: Yaru look on Debian and Fedora, left alone on Ubuntu'
+
 	# Dhruva as extensions.gnome.org ships it: of each fix the script carries, the lines it finds there.
 	local dhruva="$extensions/dhruva@narkagni" trash=src/ui/context-menu/AppContextMenu.js
 	dhruva_release "$dhruva"
@@ -1340,6 +1513,17 @@ test_shell_env() {
 	[[ $output != *'Open a new terminal'* ]]
 	diff -u common/shell-env.sh "$home/.config/linux-toolbox/bashrc"
 	[[ $(grep -Fc 'linux-toolbox/bashrc' "$home/.bashrc") == 1 && ! -e $home/.config/linux-toolbox/env.sh ]]
+
+	# An image's part writes the file for every user, read from /etc/bash.bashrc, and leaves your home folder alone.
+	mkdir -p "$home/image/etc" "$home/empty"
+	echo '# System-wide .bashrc file' >"$home/image/etc/bash.bashrc"
+	for _ in 1 2; do
+		HOME="$home/empty" LINUX_TOOLBOX_PART=image LINUX_TOOLBOX_IMAGE_ROOT="$home/image" LINUX_TOOLBOX_NONINTERACTIVE=1 \
+			bash common/install-shell-env.sh "$(<common/shell-env.sh)" >/dev/null
+	done
+	diff -u common/shell-env.sh "$home/image/etc/linux-toolbox/bashrc"
+	[[ $(grep -Fcx 'if [ -r /etc/linux-toolbox/bashrc ]; then . /etc/linux-toolbox/bashrc; fi' "$home/image/etc/bash.bashrc") == 1 ]]
+	[[ $(head -n 1 "$home/image/etc/bash.bashrc") == '# System-wide .bashrc file' && -z $(ls -A "$home/empty") ]]
 
 	# Answered yes, only nvm's lines go; the user's own stay.
 	# shellcheck disable=SC2016
@@ -1851,7 +2035,15 @@ EOF
 	status=0
 	"${run[@]}" MOCK_TAMPER=1 LINUX_TOOLBOX_BIN_DIR="$root/bad" bash common/install-prompt.sh >/dev/null 2>&1 || status=$?
 	[[ $status != 0 && ! -e $root/bad/starship ]]
-	pass 'prompt: Starship checked, its settings written'
+
+	# An image's part writes the settings for every user, and none into a home folder (its downloads pass through
+	# ~/.cache).
+	mkdir "$root/empty"
+	"${run[@]}" HOME="$root/empty" LINUX_TOOLBOX_PART=image LINUX_TOOLBOX_IMAGE_ROOT="$root/image" \
+		bash common/install-prompt.sh >/dev/null
+	cmp -s "$config/starship.toml" "$root/image/etc/linux-toolbox/starship.toml"
+	[[ ! -e $root/empty/.config ]]
+	pass 'prompt: Starship checked, its settings written, for you or for every user'
 }
 
 test_ai_tools() {
@@ -2268,7 +2460,7 @@ EOF
 
 # The answers for the Debian installer, and the scripts they run in it and at its end.
 test_debian_install() {
-	local root="$test_dir/debian-install" output boot_line early file country
+	local root="$test_dir/debian-install" output boot_line early file country items
 	mkdir -p "$root/bin"
 	# This machine's debconf checks the answers, but for the one that marks a question of the installer as seen:
 	# it does not have that question.
@@ -2332,31 +2524,33 @@ EOF
 	for command in apt-cache dpkg-query apt-mark apt-get update-locale locale locale-gen systemctl plymouth; do
 		ln -s mock "$root/bin/$command"
 	done
-	# Its system paths move into the test folder. install.sh is a stand-in that records the part it was given.
-	mkdir -p "$root/fs/tmp" "$root/fs/etc/xdg/autostart" "$root/fs/etc/systemd/system"
+	# Its system paths move into the test folder. install.sh is a stand-in that records the part and the items it
+	# was given.
+	mkdir -p "$root/fs/tmp" "$root/fs/etc/systemd/system"
 	# shellcheck disable=SC2016
-	printf '%s\n' 'echo "install.sh $LINUX_TOOLBOX_PART $LINUX_TOOLBOX_ENVIRONMENT $LINUX_TOOLBOX_SCOPE $(id -un)" >>"$MOCK_LOG"' \
+	printf '%s\n' 'echo "install.sh $LINUX_TOOLBOX_PART $LINUX_TOOLBOX_ENVIRONMENT $LINUX_TOOLBOX_ITEMS" >>"$MOCK_LOG"' \
 		'[ "${MOCK_FAIL:-}" != "$LINUX_TOOLBOX_PART" ]' >"$root/fs/tmp/linux-toolbox-install.sh"
 	mkdir -p "$root/fs/etc/apt/preferences.d" "$root/fs/etc/default" "$root/fs/usr/share/i18n"
 	echo 'LANG="en_US.UTF-8"' >"$root/fs/etc/default/locale"
 	printf '%s\n' '# Debian has these' 'ca_ES.UTF-8 UTF-8' 'ca_ES@valencia UTF-8' 'en_US.UTF-8 UTF-8' 'es_ES.UTF-8 UTF-8' \
 		'fr_BE.UTF-8 UTF-8' 'hi_IN UTF-8' 'nl_BE.UTF-8 UTF-8' 'pt_PT ISO-8859-1' 'pt_PT.UTF-8 UTF-8' >"$root/fs/usr/share/i18n/SUPPORTED"
 	late_script() {
-		sed -E "s#(/usr/local/|/usr/share/i18n/|/etc/xdg/|/etc/systemd/|/etc/apt/|/etc/default/|/etc/locale.gen|/var/log/|/tmp/)#$root/fs\\1#g" \
+		sed -E "s#(/usr/local/|/usr/share/i18n/|/etc/systemd/|/etc/apt/|/etc/default/|/etc/locale.gen|/var/log/|/var/lib/|/tmp/)#$root/fs\\1#g" \
 			installers/debian-late.sh >"$root/late.sh"
 		cp "$root/toolbox-stand-in" "$root/fs/tmp/linux-toolbox-install.sh"
 		: >"$root/log"
 	}
 	mv "$root/fs/tmp/linux-toolbox-install.sh" "$root/toolbox-stand-in"
 	# Asked by the installer before it installs the software: what gnome and gnome-core ask for, each once, without
-	# the two, the apps left out, the later browsers of a choice, a virtual package and a suggestion, then the two
-	# that only those apps bring. The apps are pinned out while apt tries the list and the installer installs it.
+	# the two, the apps left out (Firefox ESR among them, and so the whole choice of browsers: the toolbox installs
+	# Mozilla's Firefox), a virtual package and a suggestion, then the two that only those apps bring. The apps are
+	# pinned out while apt tries the list and the installer installs it.
 	late_script
 	output=$(PATH="$root/bin:$PATH" MOCK_LOG="$root/log" sh "$root/late.sh" packages)
-	[[ $output == 'file-roller nautilus wsdd gnome-shell gnome-connections firefox-esr fonts-noto-color-emoji geoclue-2.0' ]]
+	[[ $output == 'file-roller nautilus wsdd gnome-shell gnome-connections fonts-noto-color-emoji geoclue-2.0' ]]
 	grep -Fqx "apt-get -s -q -y install task-desktop task-gnome-desktop $output" "$root/log"
 	output=$(<"$root/fs/etc/apt/preferences.d/linux-toolbox-installer.pref")
-	[[ $output == 'Package: gnome gnome-core evolution evolution-plugins gnome-contacts '*$' gnome-tour\nPin: release *\nPin-Priority: -1' ]]
+	[[ $output == 'Package: gnome gnome-core evolution evolution-plugins gnome-contacts '*$' gnome-tour firefox-esr\nPin: release *\nPin-Priority: -1' ]]
 	# A list that apt cannot install is no list, and leaves no pin: the installer then installs all of GNOME.
 	if output=$(PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_APT_FAIL=1 sh "$root/late.sh" packages); then
 		return 1
@@ -2369,52 +2563,48 @@ EOF
 	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_INSTALLED='gnome-shell orca gnome-connections firefox-esr fonts-noto-color-emoji' \
 		LINUX_TOOLBOX_COUNTRY=PT sh "$root/late.sh"
 	[[ ! -e $root/fs/etc/apt/preferences.d/linux-toolbox-installer.pref ]]
-	grep -Fqx 'apt-mark manual fonts-noto-color-emoji gnome-shell gnome-connections firefox-esr' "$root/log"
-	grep -Fqx 'apt-get purge -y orca' "$root/log"
+	grep -Fqx 'apt-mark manual fonts-noto-color-emoji gnome-shell gnome-connections' "$root/log"
+	grep -Fqx 'apt-get purge -y orca firefox-esr' "$root/log"
 	grep -Fqx 'apt-get autoremove --purge -y' "$root/log"
 	[[ $(<"$root/fs/etc/locale.gen") == 'pt_PT.UTF-8 UTF-8' ]]
 	grep -Fqx 'locale-gen ' "$root/log"
 	grep -Fqx "update-locale LC_NUMERIC=pt_PT.UTF-8 LC_TIME=pt_PT.UTF-8 LC_MONETARY=pt_PT.UTF-8 LC_PAPER=pt_PT.UTF-8 $(
 	)LC_MEASUREMENT=pt_PT.UTF-8 LC_NAME=pt_PT.UTF-8 LC_ADDRESS=pt_PT.UTF-8 LC_TELEPHONE=pt_PT.UTF-8" "$root/log"
-	# The toolbox's system part runs as root here (as the tests' user), for a full desktop install.
-	grep -Fqx "install.sh system desktop full $(id -un)" "$root/log"
+	# The toolbox's image part runs as root here, with the image's own list of items: the system's packages and
+	# files, and the desktop's settings as the defaults of every user, so nothing waits for a login.
+	items='packages shell prompt firefox vscode libreoffice software-next software gnome extensions look boot'
+	grep -Fqx "install.sh image desktop $items" "$root/log"
 	[[ ! -e $root/fs/tmp/linux-toolbox-install.sh && -s $root/fs/usr/local/share/linux-toolbox/install.sh ]]
-	# The first start runs the system part once more, before the login screen, for what the installer cannot do
-	# (Software Next), and turns itself off; a failure is left for the first login to report.
+	[[ ! -e $root/fs/etc/xdg && ! -e $root/fs/usr/local/libexec/linux-toolbox/first-login ]]
+	# The first start runs the image part once more, before the login screen, for what the installer cannot do
+	# (Software Next). A run that fails is tried again at the next start, three times in all; one that works turns
+	# the service off.
 	output=$(<"$root/fs/etc/systemd/system/linux-toolbox-first-boot.service")
 	[[ $output == *"ExecStart=$root/fs/usr/local/libexec/linux-toolbox/first-boot"* && $output == *'Before=display-manager.service'* ]]
 	[[ $output == *$'\nEnvironment=HOME=/root\n'* ]]
 	grep -Fqx 'systemctl enable linux-toolbox-first-boot.service' "$root/log"
 	shellcheck -s sh "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
 	: >"$root/log"
-	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_FAIL=system "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
-	diff -u <(printf '%s\n' 'systemctl disable linux-toolbox-first-boot.service' \
-		'plymouth display-message --text=Finishing the setup...' "install.sh system desktop full $(id -un)") "$root/log"
-	[[ -e $root/fs/var/log/linux-toolbox/first-boot.failed ]]
-	# Every user's first login runs the user part once, with the same install.sh, and says how it went.
-	output=$(<"$root/fs/etc/xdg/autostart/linux-toolbox-first-login.desktop")
-	[[ $output == *"Exec=$root/fs/usr/local/libexec/linux-toolbox/first-login"* && $output == *'OnlyShowIn=GNOME;'* ]]
-	shellcheck -s sh "$root/fs/usr/local/libexec/linux-toolbox/first-login"
-	cat >"$root/bin/gdbus" <<'EOF'
-#!/usr/bin/env bash
-echo "notify ${12}" >>"$MOCK_LOG"
-EOF
-	chmod +x "$root/bin/gdbus"
+	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_FAIL=image "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
+	diff -u <(printf '%s\n' 'plymouth display-message --text=Finishing the setup...' "install.sh image desktop $items") "$root/log"
+	[[ -e $root/fs/var/log/linux-toolbox/first-boot.failed && $(<"$root/fs/var/lib/linux-toolbox/first-boot-tries") == 1 ]]
+	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_FAIL=image "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
+	if grep -q '^systemctl disable' "$root/log"; then
+		return 1
+	fi
+	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_FAIL=image "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
+	grep -Fqx 'systemctl disable linux-toolbox-first-boot.service' "$root/log"
+	[[ $(<"$root/fs/var/lib/linux-toolbox/first-boot-tries") == 3 ]]
 	: >"$root/log"
-	PATH="$root/bin:$PATH" HOME="$root/home" MOCK_LOG="$root/log" MOCK_FAIL=user \
-		"$root/fs/usr/local/libexec/linux-toolbox/first-login"
-	grep -Fqx 'notify Setup did not finish' "$root/log"
-	grep -Fqx 'notify System setup did not finish' "$root/log"
-	[[ ! -e $root/home/.local/state/linux-toolbox/first-login-done ]]
+	echo 1 >"$root/fs/var/lib/linux-toolbox/first-boot-tries"
 	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
-	[[ ! -e $root/fs/var/log/linux-toolbox/first-boot.failed ]]
-	PATH="$root/bin:$PATH" HOME="$root/home" MOCK_LOG="$root/log" "$root/fs/usr/local/libexec/linux-toolbox/first-login"
-	grep -Fqx "install.sh user desktop full $(id -un)" "$root/log"
-	grep -Fqx 'notify Setup finished' "$root/log"
-	[[ -e $root/home/.local/state/linux-toolbox/first-login-done ]]
+	grep -Fqx 'systemctl disable linux-toolbox-first-boot.service' "$root/log"
+	[[ ! -e $root/fs/var/log/linux-toolbox/first-boot.failed && ! -e $root/fs/var/lib/linux-toolbox/first-boot-tries ]]
+	# While it runs, the boot screen names the step install.sh has reached.
+	printf '%s\n' 'echo "[INFO] 3/12 Starship prompt"' 'sleep 3' >"$root/fs/usr/local/share/linux-toolbox/install.sh"
 	: >"$root/log"
-	PATH="$root/bin:$PATH" HOME="$root/home" MOCK_LOG="$root/log" "$root/fs/usr/local/libexec/linux-toolbox/first-login"
-	[[ ! -s $root/log ]]
+	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
+	grep -Fqx 'plymouth display-message --text=Finishing the setup: Starship prompt (3 of 12)' "$root/log"
 	# It deletes itself from the new system.
 	[[ ! -e $root/late.sh ]]
 	# A country with several languages gives its main one, and one named by another language's code its own; a
@@ -2433,7 +2623,7 @@ EOF
 		fi
 	done
 	unset -f late_script
-	pass 'Debian install: answers, installer hooks, GNOME apps left out and kept, formats, toolbox system part, first boot and first login'
+	pass 'Debian install: answers, installer hooks, GNOME apps left out and kept, formats, toolbox image part, first boot'
 }
 
 # The installer image: Debian's netinst, checked against its signed checksums, with the answers and the three
@@ -2473,10 +2663,12 @@ EOF
 	for file in curl gpg gpgv xorriso; do
 		ln -s mock "$root/bin/$file"
 	done
+	# The graphical initrd has the installer's gtkrc, which names its theme and font.
+	mkdir -p "$root/etc/gtk-2.0"
 	echo init >"$root/init"
-	for file in install.amd/initrd.gz install.amd/gtk/initrd.gz; do
-		(cd "$root" && echo init | cpio --quiet -o -H newc | gzip >"$iso/$file")
-	done
+	printf '%s\n' 'gtk-theme-name = "Clearlooks"' 'gtk-font-name="DejaVu Sans 9"' >"$root/etc/gtk-2.0/gtkrc"
+	(cd "$root" && echo init | cpio --quiet -o -H newc | gzip >"$iso/install.amd/initrd.gz")
+	(cd "$root" && printf '%s\n' init etc etc/gtk-2.0 etc/gtk-2.0/gtkrc | cpio --quiet -o -H newc | gzip >"$iso/install.amd/gtk/initrd.gz")
 	printf '%s\n' "menuentry --hotkey=g 'Graphical install' {" "menuentry --hotkey=i 'Install' {" >"$iso/boot/grub/grub.cfg"
 	for file in 1 dark-1; do
 		echo 'title-text: "Debian GNU/Linux testing"' >"$iso/boot/grub/theme/$file"
@@ -2503,14 +2695,30 @@ EOF
 	for file in install.amd/initrd.gz install.amd/gtk/initrd.gz; do
 		rm -rf "$root/initrd"
 		mkdir "$root/initrd"
-		(cd "$root/initrd" && gzip -dc "$root/out/$file" | cpio --quiet -id)
+		# -u: as the kernel does, a file that comes twice is the later one.
+		(cd "$root/initrd" && gzip -dc "$root/out/$file" | cpio --quiet -idu)
 		[[ $(<"$root/initrd/init") == init ]]
 		cmp -s installers/debian-preseed.cfg "$root/initrd/preseed.cfg"
 		cmp -s installers/debian-hooks.sh "$root/initrd/linux-toolbox/debian-hooks.sh"
 		cmp -s installers/debian-late.sh "$root/initrd/linux-toolbox/debian-late.sh"
 		cmp -s "$root/install.sh" "$root/initrd/linux-toolbox/install.sh"
 		grep -Fqx "$(md5sum <"$root/out/$file" | cut -d' ' -f1)  ./$file" "$root/out/md5sum.txt"
+		# The graphical one alone has the look: Adwaita Sans, the rule that puts it in front of the installer's own
+		# font, and the dark colours after the lines its gtkrc had.
+		if [[ $file == */gtk/* ]]; then
+			cmp -s installers/AdwaitaSans-Regular.ttf "$root/initrd/usr/share/fonts/truetype/adwaita/AdwaitaSans-Regular.ttf"
+			cmp -s installers/debian-installer-fonts.conf "$root/initrd/etc/fonts/conf.d/30-linux-toolbox.conf"
+			diff -u <(cat "$root/etc/gtk-2.0/gtkrc" installers/debian-installer-gtkrc) "$root/initrd/etc/gtk-2.0/gtkrc"
+		else
+			[[ ! -e $root/initrd/usr && ! -e $root/initrd/etc ]]
+		fi
 	done
+	# The font is the one the fontconfig rule names, and comes with its licence.
+	if command -v fc-scan >/dev/null; then
+		[[ $(fc-scan --format '%{family}' installers/AdwaitaSans-Regular.ttf) == 'Adwaita Sans'* ]]
+	fi
+	grep -Fq '<string>Adwaita Sans</string>' installers/debian-installer-fonts.conf
+	grep -Fq 'SIL OPEN FONT LICENSE Version 1.1' installers/AdwaitaSans-LICENSE
 	grep -Fqx "$(md5sum <"$root/out/boot/grub/grub.cfg" | cut -d' ' -f1)  ./boot/grub/grub.cfg" "$root/out/md5sum.txt"
 	grep -Fqx '0123456789abcdef0123456789abcdef  ./install.amd/xen/initrd.gz' "$root/out/md5sum.txt"
 	diff -u <(printf '%s\n' "menuentry --hotkey=g 'Install Linux Toolbox' {" \
@@ -2538,7 +2746,14 @@ EOF
 		return 1
 	fi
 	[[ ! -e $root/out.iso ]]
-	pass 'Debian installer image: signed netinst, answers in both initrds, menus, checksums, refusals'
+	printf '%s\n' "menuentry --hotkey=g 'Graphical install' {" "menuentry --hotkey=i 'Install' {" >"$iso/boot/grub/grub.cfg"
+	(cd "$root" && echo init | cpio --quiet -o -H newc | gzip >"$iso/install.amd/gtk/initrd.gz")
+	if output=$(MOCK_SIG=good "${build[@]}" 2>&1) ||
+		[[ $output != *'/install.amd/gtk/initrd.gz no longer has /etc/gtk-2.0/gtkrc with its theme and font.'* ]]; then
+		return 1
+	fi
+	[[ ! -e $root/out.iso ]]
+	pass 'Debian installer image: signed netinst, answers in both initrds, font and dark colours, menus, checksums, refusals'
 }
 
 tests=(test_installer_orchestration test_bundle test_menu test_download_helper test_lib_loading test_desktop_status test_desktop_ubuntu_leftovers test_dhruva_fixes_check test_desktop_firefox test_node_installer
