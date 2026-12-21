@@ -225,11 +225,29 @@ wanted() {
 # curl for every download, with curl's own arguments: HTTPS only, redirects included, and no more than a minute
 # without data. A download saved to a file (-o) is tried again when the transfer fails. One that is printed is
 # not: curl would print the part it already had a second time.
+# LINUX_TOOLBOX_DOWNLOADS names a folder of downloads made beforehand, each in a file named by the SHA-256 of
+# its address: the installer image has one (build-debian-iso.sh). An address that is there is taken from it,
+# with no network; any other is downloaded as ever. The checks a script makes on a download stay the same.
 fetch_url() {
-	local retries=0 argument
+	local retries=0 argument previous='' url='' output='' saved
 	for argument; do
 		[[ $argument != -o ]] || retries=3
+		[[ $previous != -o ]] || output=$argument
+		[[ $argument != https://* ]] || url=$argument
+		previous=$argument
 	done
+	if [[ -n ${LINUX_TOOLBOX_DOWNLOADS:-} && -n $url ]]; then
+		saved=$(printf '%s' "$url" | sha256sum)
+		saved=$LINUX_TOOLBOX_DOWNLOADS/${saved%% *}
+		if [[ -f $saved ]]; then
+			if [[ -n $output ]]; then
+				cat -- "$saved" >"$output"
+			else
+				cat -- "$saved"
+			fi
+			return
+		fi
+	fi
 	curl -fsSL --proto '=https' --tlsv1.2 --retry "$retries" --speed-limit 1 --speed-time 60 "$@"
 }
 
@@ -331,10 +349,11 @@ pkg_installed() {
 	fi
 }
 
-# Print the proxy settings, one NAME=value a line, for "sudo env": sudo resets the environment.
+# Print the proxy settings, one NAME=value a line, for "sudo env": sudo resets the environment. The folder of
+# downloads made beforehand goes with them (fetch_url).
 proxy_env() {
 	local var
-	for var in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do
+	for var in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY LINUX_TOOLBOX_DOWNLOADS; do
 		[[ -z ${!var:-} ]] || printf '%s\n' "$var=${!var}"
 	done
 }

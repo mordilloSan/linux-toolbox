@@ -59,13 +59,17 @@ jobs:
       # The installer image for Debian testing: Debian's stable netinst, checked against its signed checksums, with
       # the answers, debian-hooks.sh, debian-late.sh and install.sh inside. Nothing from it runs here: xorriso reads
       # it and writes the image. It is built before the release is published, because a published release is
-      # immutable; an image that does not build leaves the release without one, rather than stopping it.
+      # immutable; an image that does not build leaves the release without one, rather than stopping it. The image
+      # also gets the toolbox's own small downloads (shell tools, prompt, GNOME's extensions); the token is for
+      # GitHub's list of each tool's latest release, which a runner's shared address is often refused without one.
       - name: Build Debian installer image
         id: image
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends xorriso cpio
+          sudo apt-get install -y -q --no-install-recommends xorriso cpio jq
           installers/build-debian-iso.sh dist/install.sh dist/linux-toolbox-debian-testing-amd64.iso
           (cd dist && sha256sum linux-toolbox-debian-testing-amd64.iso >linux-toolbox-debian-testing-amd64.iso.sha256)
       - name: Publish release
