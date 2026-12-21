@@ -854,8 +854,13 @@ EOF
 }
 
 test_desktop_status() {
-	local root="$test_dir/desktop" output extension state run
+	local root="$test_dir/desktop" output extension state run script
 	mkdir -p "$root/bin" "$root/home"
+	# The states read apt's pins and settings (the Software Next pin, for one), which this machine has once the
+	# toolbox has run on it: the script runs from a copy that looks for them in the test folder.
+	script="$root/install-desktop.sh"
+	sed "s#/etc/apt/#$root/etc-apt/#g" desktop/install-desktop.sh >"$script"
+	cp common/lib.sh "$root/"
 	# The packages in MOCK_INSTALLED are installed, each at version 1:1.2.3-4ubuntu1.
 	# Like dpkg-query -W, it takes several packages and prints a line for each it knows.
 	cat >"$root/bin/dpkg-query" <<'EOF'
@@ -894,7 +899,7 @@ EOF
 	printf '#!/usr/bin/env bash\n[[ $1 == list ]] && printf %%s "${MOCK_DRIVERS:-}"\n' >"$root/bin/ubuntu-drivers"
 	chmod +x "$root/bin/"*
 	output=$(MOCK_INSTALLED='code libreoffice-core libreoffice-writer libreoffice-calc gnome-software ubuntu-session apport yelp update-manager' PATH="$root/bin:$PATH" HOME="$root/home" \
-		bash desktop/install-desktop.sh --status)
+		bash "$script" --status)
 	diff -u - <(printf '%s\t%s\n' upgrade '2 to upgrade' firefox 'not installed' vscode '1.2.3, no Claude extension' \
 		claude-desktop 'not installed' libreoffice '1.2.3, no impress' software-next 'not installed' software '1.2.3, no Flatpak plugin' budslink 'not installed' gnome 'Ubuntu session' extensions '4 to install' look 'not applied' \
 		yaru 'Ubuntu has it' boot 'Debian only' updaters '1 packages to remove' debloat '2 packages to remove') \
@@ -903,35 +908,41 @@ EOF
 	mkdir -p "$root/home/.local/share/gnome-shell/extensions/dhruva@narkagni" \
 		"$root/home/.local/share/gnome-shell/extensions/appindicatorsupport@rgcjonas.gmail.com"
 	output=$(MOCK_INSTALLED='' PATH="$root/bin:$PATH" HOME="$root/home" \
-		bash desktop/install-desktop.sh --status libreoffice gnome debloat)
+		bash "$script" --status libreoffice gnome debloat)
 	[[ $output == $'libreoffice\tnot installed\ngnome\tupstream\ndebloat\tclean' ]]
 	# The extensions step's are installed once their folders are there and dconf has every setting it applies.
 	for extension in Bluetooth-Battery-Meter@maniacx.github.com hidetopbar@mathieu.bidon.ca no-overview@fthx \
 		Vitals@CoreCoding.com; do
 		mkdir -p "$root/home/.local/share/gnome-shell/extensions/$extension"
 	done
-	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tsettings differ' ]]
+	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash "$script" --status extensions) == $'extensions\tsettings differ' ]]
 	sed -n '/^extension_settings=/,/^EOF$/p' desktop/install-desktop.sh | awk '
 		/^\[.*\]$/ {dir = "/org/gnome/shell/extensions/" substr($0, 2, length($0) - 2) "/"; next}
 		/=/ && dir != "" {print dir $0}' >"$root/dconf"
-	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tsettings differ' ]]
+	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash "$script" --status extensions) == $'extensions\tsettings differ' ]]
 	# The dock's Show Apps icon, the Ubuntu logo, is for Ubuntu: on another distribution nothing is missing.
 	printf '%s\n' 'ID=debian' 'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"' >"$root/os-release-debian"
 	[[ $(LINUX_TOOLBOX_OS_RELEASE="$root/os-release-debian" PATH="$root/bin:$PATH" HOME="$root/home" \
-		bash desktop/install-desktop.sh --status extensions) == $'extensions\tinstalled' ]]
+		bash "$script" --status extensions) == $'extensions\tinstalled' ]]
 	# On Ubuntu it is a path under the home, set apart from the rest.
 	echo "/org/gnome/shell/extensions/dhruva/custom-grid-icon='$root/home/.local/share/icons/hicolor/scalable/places/ubuntu-logo-orange.svg'" >>"$root/dconf"
 	grep -Fqx "/org/gnome/shell/extensions/dhruva/hide-mode='intelligent'" "$root/dconf"
-	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tinstalled' ]]
+	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash "$script" --status extensions) == $'extensions\tinstalled' ]]
 	# One setting changed since.
 	sed -i "s#/dhruva/hide-mode='intelligent'#/dhruva/hide-mode='none'#" "$root/dconf"
-	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tsettings differ' ]]
+	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash "$script" --status extensions) == $'extensions\tsettings differ' ]]
 	# The icon in the script is the one in desktop/, and Dhruva's settings there are the ones of its own export,
 	# desktop/dhruva_config.json, as make dhruva writes them: writing them again changes nothing.
 	diff -u desktop/ubuntu-logo-orange.svg <(sed -n '/^dhruva_logo_svg=/,/^EOF$/p' desktop/install-desktop.sh | sed '1,2d;$d')
 	cp desktop/install-desktop.sh "$root/rewritten.sh"
 	bash desktop/dhruva-settings desktop/dhruva_config.json "$root/rewritten.sh"
 	diff -u desktop/install-desktop.sh "$root/rewritten.sh"
+	# The same with a decimal comma in the number format, where this machine has such a locale: awk would read
+	# 1.4 as 1.
+	if grep -qix 'pt_PT\.utf-\?8' < <(locale -a 2>/dev/null); then
+		LC_NUMERIC=pt_PT.UTF-8 bash desktop/dhruva-settings desktop/dhruva_config.json "$root/rewritten.sh"
+		diff -u desktop/install-desktop.sh "$root/rewritten.sh"
+	fi
 	jq -e '.settings["custom-grid-icon"] | endswith("/.local/share/icons/hicolor/scalable/places/ubuntu-logo-orange.svg")' \
 		desktop/dhruva_config.json >/dev/null
 	# make dhruva writes each kind of setting as dconf prints it, and leaves out the defaults, Dhruva's records
@@ -971,19 +982,19 @@ EOF
 	[[ $output == "dhruva-settings: $root/dconf has no [dhruva] line" ]]
 	# Ubuntu's updaters are removed only where GNOME Software shows the updates instead.
 	output=$(MOCK_INSTALLED='update-manager' PATH="$root/bin:$PATH" HOME="$root/home" \
-		bash desktop/install-desktop.sh --status updaters debloat)
+		bash "$script" --status updaters debloat)
 	[[ $output == $'updaters\tkept: no GNOME Software\ndebloat\tclean' ]]
 	# Both remove what Ubuntu adds to a desktop: on another distribution they say so, whatever is installed,
 	# and change nothing.
 	printf '%s\n' 'ID=debian' 'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"' >"$root/os-release"
 	output=$(MOCK_INSTALLED='gnome-software update-manager yelp apport' LINUX_TOOLBOX_OS_RELEASE="$root/os-release" \
-		PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status updaters debloat)
+		PATH="$root/bin:$PATH" HOME="$root/home" bash "$script" --status updaters debloat)
 	[[ $output == $'updaters\tUbuntu only\ndebloat\tUbuntu only' ]]
 	: >"$root/sudo-log"
 	printf '#!/usr/bin/env bash\necho "$*" >>%q\n' "$root/sudo-log" >"$root/bin/sudo"
 	chmod +x "$root/bin/sudo"
 	output=$(MOCK_INSTALLED='curl gnome-software update-manager yelp apport' LINUX_TOOLBOX_OS_RELEASE="$root/os-release" \
-		PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh updaters debloat)
+		PATH="$root/bin:$PATH" HOME="$root/home" bash "$script" updaters debloat)
 	grep -Fq 'The updater cleanup is for Ubuntu; nothing to change on Debian GNU/Linux 13 (trixie)' <<<"$output"
 	grep -Fq 'The desktop cleanup is for Ubuntu; nothing to change on Debian GNU/Linux 13 (trixie)' <<<"$output"
 	[[ ! -s $root/sudo-log ]]
@@ -994,12 +1005,12 @@ EOF
 	mkdir -p "$root/etc-default/grub.d"
 	run=(env LINUX_TOOLBOX_OS_RELEASE="$root/os-release" LINUX_TOOLBOX_DEFAULT_DIR="$root/etc-default"
 		PATH="$root/bin:$PATH" HOME="$root/home")
-	[[ $("${run[@]}" bash desktop/install-desktop.sh --status boot) == $'boot\tno logo, no GRUB' ]]
+	[[ $("${run[@]}" bash "$script" --status boot) == $'boot\tno logo, no GRUB' ]]
 	echo 'GRUB_TIMEOUT=5' >"$root/etc-default/grub"
-	[[ $("${run[@]}" bash desktop/install-desktop.sh --status boot) == $'boot\tno logo, menu shown' ]]
+	[[ $("${run[@]}" bash "$script" --status boot) == $'boot\tno logo, menu shown' ]]
 	sed -n '/^grub_boot_settings=/,/^EOF$/p' desktop/install-desktop.sh | sed '1,2d;$d' \
 		>"$root/etc-default/grub.d/linux-toolbox-boot.cfg"
-	[[ $("${run[@]}" MOCK_THEME=bgrt bash desktop/install-desktop.sh --status boot) == $'boot\tlogo, menu hidden' ]]
+	[[ $("${run[@]}" MOCK_THEME=bgrt bash "$script" --status boot) == $'boot\tlogo, menu hidden' ]]
 	# Read by /bin/sh, as grub-mkconfig reads them: the kernel options, and no picture behind GRUB (Debian's blue
 	# one shows between the hidden menu and the logo) unless you chose one yourself.
 	# shellcheck disable=SC2016
@@ -1010,10 +1021,10 @@ EOF
 		"$root/etc-default/grub.d/linux-toolbox-boot.cfg") == /boot/mine.png ]]
 	# A settings file that differs from the step's counts as not done.
 	echo 'GRUB_TIMEOUT=0' >>"$root/etc-default/grub.d/linux-toolbox-boot.cfg"
-	[[ $("${run[@]}" MOCK_THEME=bgrt bash desktop/install-desktop.sh --status boot) == $'boot\tlogo, menu shown' ]]
+	[[ $("${run[@]}" MOCK_THEME=bgrt bash "$script" --status boot) == $'boot\tlogo, menu shown' ]]
 	# The step sets the theme, writes the GRUB settings and updates GRUB, as root.
 	rm "$root/etc-default/grub.d/linux-toolbox-boot.cfg"
-	output=$("${run[@]}" MOCK_INSTALLED='curl plymouth plymouth-themes' bash desktop/install-desktop.sh boot)
+	output=$("${run[@]}" MOCK_INSTALLED='curl plymouth plymouth-themes' bash "$script" boot)
 	grep -Fq 'GRUB menu hidden: press Esc while the system starts to see it' <<<"$output"
 	diff -u - "$root/sudo-log" <<EOF
 plymouth-set-default-theme -R bgrt
@@ -1024,44 +1035,44 @@ EOF
 	# Without GRUB only the logo is set.
 	rm "$root/etc-default/grub"
 	: >"$root/sudo-log"
-	output=$("${run[@]}" MOCK_INSTALLED='curl plymouth plymouth-themes' MOCK_THEME=bgrt bash desktop/install-desktop.sh boot)
+	output=$("${run[@]}" MOCK_INSTALLED='curl plymouth plymouth-themes' MOCK_THEME=bgrt bash "$script" boot)
 	grep -Fq 'GRUB does not start this system: add splash to the kernel options for the logo to show' <<<"$output"
 	[[ ! -s $root/sudo-log ]]
 	# Ubuntu has its own boot screen: the step changes nothing there.
-	output=$(MOCK_INSTALLED='curl' PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh boot)
+	output=$(MOCK_INSTALLED='curl' PATH="$root/bin:$PATH" HOME="$root/home" bash "$script" boot)
 	grep -Fq 'The boot screen is for Debian; Ubuntu 26.10 has its own' <<<"$output"
 	[[ ! -s $root/sudo-log ]]
 	rm -f "$root/bin/sudo" "$root/bin/plymouth-set-default-theme"
 	# Chinese input methods count as packages to remove, except on a Chinese system.
 	output=$(MOCK_INSTALLED='yelp ibus-table libpinyin15' LANG=en_US.UTF-8 PATH="$root/bin:$PATH" HOME="$root/home" \
-		env -u LC_ALL -u LC_MESSAGES bash desktop/install-desktop.sh --status debloat)
+		env -u LC_ALL -u LC_MESSAGES bash "$script" --status debloat)
 	[[ $output == $'debloat\t3 packages to remove' ]]
 	output=$(MOCK_INSTALLED='yelp ibus-table libpinyin15' LANG=zh_TW.UTF-8 PATH="$root/bin:$PATH" HOME="$root/home" \
-		env -u LC_ALL -u LC_MESSAGES bash desktop/install-desktop.sh --status debloat)
+		env -u LC_ALL -u LC_MESSAGES bash "$script" --status debloat)
 	[[ $output == $'debloat\t1 packages to remove' ]]
 	# cloud-init goes where it found no datasource, and where it is switched off, as Ubuntu's desktop installer
 	# leaves it after the first boot. Where it found one it provisions the machine, and stays.
 	for state in none disabled; do
 		output=$(MOCK_INSTALLED='cloud-init cloud-init-base' MOCK_CLOUD_ID=$state PATH="$root/bin:$PATH" HOME="$root/home" \
-			bash desktop/install-desktop.sh --status debloat)
+			bash "$script" --status debloat)
 		[[ $output == $'debloat\t2 packages to remove' ]]
 	done
 	output=$(MOCK_INSTALLED='cloud-init cloud-init-base' MOCK_CLOUD_ID=aws PATH="$root/bin:$PATH" HOME="$root/home" \
-		bash desktop/install-desktop.sh --status debloat)
+		bash "$script" --status debloat)
 	[[ $output == $'debloat\tclean' ]]
 	# Ubuntu's driver tool goes where it has no driver for this hardware. It stays where it has one, and where
 	# Software & Updates is installed, whose Additional Drivers tab it is.
 	output=$(MOCK_INSTALLED='ubuntu-drivers-common' PATH="$root/bin:$PATH" HOME="$root/home" \
-		bash desktop/install-desktop.sh --status debloat)
+		bash "$script" --status debloat)
 	[[ $output == $'debloat\t1 packages to remove' ]]
 	output=$(MOCK_INSTALLED='ubuntu-drivers-common' MOCK_DRIVERS='nvidia-driver-580' PATH="$root/bin:$PATH" HOME="$root/home" \
-		bash desktop/install-desktop.sh --status debloat)
+		bash "$script" --status debloat)
 	[[ $output == $'debloat\tclean' ]]
 	output=$(MOCK_INSTALLED='ubuntu-drivers-common software-properties-gtk' PATH="$root/bin:$PATH" HOME="$root/home" \
-		bash desktop/install-desktop.sh --status debloat)
+		bash "$script" --status debloat)
 	[[ $output == $'debloat\tclean' ]]
 	# A misspelt step changes nothing and names the steps there are.
-	if output=$(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh firefx 2>&1); then
+	if output=$(PATH="$root/bin:$PATH" HOME="$root/home" bash "$script" firefx 2>&1); then
 		return 1
 	fi
 	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop libreoffice software-next software budslink gnome extensions look yaru boot updaters debloat)' <<<"$output"
