@@ -25,9 +25,9 @@
 #                   session and Ubuntu's extensions; then it switches back on what those left off
 #                   (Super+Up/Down, Super+Left/Right, dragging a window to a screen edge) and forgets
 #                   extensions that are no longer installed, with their settings
-#   extensions      Bluetooth Battery Meter, Hide Top Bar and Vitals (left off) from extensions.gnome.org, with
-#                   the settings of every extension the toolbox installs and, on Ubuntu, the Ubuntu logo on
-#                   the dock's Show Apps button
+#   extensions      Bluetooth Battery Meter, Hide Top Bar, No overview at start-up and Vitals (left off) from
+#                   extensions.gnome.org, with the settings of every extension the toolbox installs and, on
+#                   Ubuntu, the Ubuntu logo on the dock's Show Apps button
 #   look           Adwaita in every app (following light/dark), minimize/maximize buttons, Super+D to show
 #                   the desktop, and Firefox, Claude and VS Code pinned to the dock; on Ubuntu also Yaru
 #                   icons, the orange accent and Ubuntu's wallpaper
@@ -136,7 +136,9 @@ system_extensions=/usr/share/gnome-shell/extensions
 # (maximize and restore), so that the installer's window stays as it is. No package owns the file.
 installer_override=/usr/share/glib-2.0/schemas/20_ubuntu-desktop-installer-wm.gschema.override
 # The extensions step's own.
-more_extensions=(Bluetooth-Battery-Meter@maniacx.github.com hidetopbar@mathieu.bidon.ca Vitals@CoreCoding.com)
+# No overview at start-up lands a login on the desktop instead of the overview, as Ubuntu Dock does on Ubuntu.
+more_extensions=(Bluetooth-Battery-Meter@maniacx.github.com hidetopbar@mathieu.bidon.ca no-overview@fthx
+	Vitals@CoreCoding.com)
 # Installed but not turned on: switch it on in Extension Manager when you want it.
 off_extensions=(Vitals@CoreCoding.com)
 # The settings of the extensions from both steps, as dconf dump /org/gnome/shell/extensions/ prints them; other
@@ -1562,6 +1564,9 @@ step_look() {
 		return 0
 	}
 	if system_part; then
+		# Adwaita-dark for GTK 3 apps, which gtk3-theme-auto (below) switches to in dark style. Without it they
+		# stay light: GTK 3 has no Adwaita-dark of its own, and on Debian nothing else installs it.
+		apt_install gnome-themes-extra
 		# Ubuntu's wallpaper, for light and dark style and the lock screen.
 		! pkg_available ubuntu-wallpapers || apt_install ubuntu-wallpapers
 		# On Ubuntu, Yaru icons and the orange accent stay; another distribution keeps its own icons and
