@@ -800,7 +800,7 @@ EOF
 	output=$(MOCK_INSTALLED='code libreoffice-core libreoffice-writer libreoffice-calc gnome-software ubuntu-session apport yelp update-manager' PATH="$root/bin:$PATH" HOME="$root/home" \
 		bash desktop/install-desktop.sh --status)
 	diff -u - <(printf '%s\t%s\n' upgrade '2 to upgrade' firefox 'not installed' vscode '1.2.3, no Claude extension' \
-		claude-desktop 'not installed' libreoffice '1.2.3, no impress' software-next 'not installed' software '1.2.3, no Flatpak plugin' budslink 'not installed' gnome 'Ubuntu session' extensions '3 to install' look 'not applied' \
+		claude-desktop 'not installed' libreoffice '1.2.3, no impress' software-next 'not installed' software '1.2.3, no Flatpak plugin' budslink 'not installed' gnome 'Ubuntu session' extensions '4 to install' look 'not applied' \
 		boot 'Debian only' updaters '1 packages to remove' debloat '2 packages to remove') \
 		<<<"$output"
 	# Upstream GNOME once the Ubuntu session is gone and both extensions are in place.
@@ -810,7 +810,8 @@ EOF
 		bash desktop/install-desktop.sh --status libreoffice gnome debloat)
 	[[ $output == $'libreoffice\tnot installed\ngnome\tupstream\ndebloat\tclean' ]]
 	# The extensions step's are installed once their folders are there and dconf has every setting it applies.
-	for extension in Bluetooth-Battery-Meter@maniacx.github.com hidetopbar@mathieu.bidon.ca Vitals@CoreCoding.com; do
+	for extension in Bluetooth-Battery-Meter@maniacx.github.com hidetopbar@mathieu.bidon.ca no-overview@fthx \
+		Vitals@CoreCoding.com; do
 		mkdir -p "$root/home/.local/share/gnome-shell/extensions/$extension"
 	done
 	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash desktop/install-desktop.sh --status extensions) == $'extensions\tsettings differ' ]]
