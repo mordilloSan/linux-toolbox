@@ -53,12 +53,13 @@ jobs:
           mkdir dist
           bash bundle >dist/install.sh
           bash -n dist/install.sh
-          cp installers/debian-preseed.cfg installers/debian-late.sh dist/
+          cp installers/debian-preseed.cfg installers/debian-hooks.sh installers/debian-late.sh dist/
+          sh -n dist/debian-hooks.sh
           sh -n dist/debian-late.sh
       # The installer image for Debian testing: Debian's weekly netinst, checked against its signed checksums, with
-      # the answers, debian-late.sh and install.sh inside. Nothing from it runs here: xorriso reads it and writes the
-      # image. It is built before the release is published, because a published release is immutable; an image that
-      # does not build leaves the release without one, rather than stopping it.
+      # the answers, debian-hooks.sh, debian-late.sh and install.sh inside. Nothing from it runs here: xorriso reads
+      # it and writes the image. It is built before the release is published, because a published release is
+      # immutable; an image that does not build leaves the release without one, rather than stopping it.
       - name: Build Debian installer image
         id: image
         continue-on-error: true
@@ -74,7 +75,7 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           IMAGE_OUTCOME: ${{ steps.image.outcome }}
         run: |
-          files=(dist/install.sh dist/debian-preseed.cfg dist/debian-late.sh)
+          files=(dist/install.sh dist/debian-preseed.cfg dist/debian-hooks.sh dist/debian-late.sh)
           if [[ $IMAGE_OUTCOME == success ]]; then
             files+=(dist/linux-toolbox-debian-testing-amd64.iso dist/linux-toolbox-debian-testing-amd64.iso.sha256)
           else

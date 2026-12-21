@@ -38,7 +38,9 @@ rows=$(jq -r '
 		else ["other", $key, $default, tojson] end
 	| join("\t")' "$export") || refuse "could not read Dhruva's settings in $export"
 
-settings=$(awk -F '\t' '
+# awk reads and writes numbers as the C locale does: with a decimal comma in the number format (LC_NUMERIC of
+# Portugal, Germany and most of Europe) it would read 1.4 as 1.
+settings=$(LC_ALL=C awk -F '\t' '
 	$1 == "fraction" {
 		$4 = sprintf("%.17g", $4)
 		if ($4 ~ /^-?[0-9]+$/) $4 = $4 ".0"

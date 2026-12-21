@@ -31,6 +31,10 @@
 #   look           Adwaita in every app (following light/dark), minimize/maximize buttons, Super+D to show
 #                   the desktop, and Firefox, Claude and VS Code pinned to the dock; on Ubuntu also Yaru
 #                   icons, the orange accent and Ubuntu's wallpaper
+#   yaru            Not on Ubuntu, where the look step does it. Ubuntu's look on Debian and Fedora: Yaru from the
+#                   distribution's own packages, with its icons and the orange accent set; its GTK theme, Shell
+#                   theme and sounds are installed for you to choose. The one step that runs with dnf, and
+#                   the one that no install takes by itself: it runs when you ask for it
 #   boot            Debian only. The maker's logo from the firmware while the system starts (Plymouth's bgrt
 #                   theme, as on Ubuntu and Fedora) in place of the kernel's messages, and the GRUB menu hidden
 #                   (Esc during its one second brings it up)
@@ -43,7 +47,11 @@
 #   --sources       only add the keys, apt repositories and apt settings of the given steps, without updating
 #                   apt's lists or installing anything: install.sh adds every repository first, then updates once
 #   --snap-profile  only copy Firefox's Snap profile to ~/.mozilla/firefox, before the Ubuntu cleanup deletes it
-# Runs as your regular user, since GNOME settings belong to the user; it uses sudo for system changes.
+# Runs as your regular user, since GNOME settings belong to the user; it uses sudo for system changes. In an
+# image's part (LINUX_TOOLBOX_PART=image) it runs as root, and what a step would set up for you, it sets up as
+# the defaults of every user: extensions, launchers and icons in /usr/local/share, settings in a dconf database
+# of the system (/etc/dconf/db/linux_toolbox.d), the theme service for every user. What belongs to one account
+# alone is left out there: a Firefox profile, VS Code's extension, a Flathub remote of your own, gtk.css.
 set -euo pipefail
 
 # install.sh puts lib.sh in front of this script. On its own, the script reads the copy beside it (the two
@@ -54,8 +62,8 @@ declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/li
 	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_user
 
-all_steps=(upgrade firefox vscode claude-desktop libreoffice software-next software budslink gnome extensions look boot updaters
-	debloat)
+all_steps=(upgrade firefox vscode claude-desktop libreoffice software-next software budslink gnome extensions look yaru boot
+	updaters debloat)
 status=0
 mode=steps
 case ${1:-} in
@@ -76,7 +84,13 @@ for step; do
 	}
 done
 detect_distro
-[[ $pkg_manager == apt ]] || fail "The desktop setup needs apt (Debian, Ubuntu and their derivatives)."
+# Every step but yaru needs apt. With dnf, the states of the others read "needs apt", and a run of one stops here.
+if [[ $pkg_manager != apt ]] && ((! status)); then
+	for step; do
+		[[ $step == yaru ]] ||
+			fail "The desktop setup needs apt (Debian, Ubuntu and their derivatives); with dnf, only its yaru step runs."
+	done
+fi
 
 # The updaters and debloat steps remove what Ubuntu itself adds to a desktop, so they run on Ubuntu alone (the
 # ID in /etc/os-release, as for the Ubuntu cleanup). Elsewhere their state reads "Ubuntu only" and they change
@@ -106,14 +120,15 @@ chinese_input=(
 # Ubuntu's Software Updater, its notices and its release-upgrade window: GNOME Software shows the updates instead.
 # The command-line do-release-upgrade stays, in ubuntu-release-upgrader-core.
 ubuntu_updaters=(update-manager update-notifier ubuntu-release-upgrader-gtk)
-yaru_packages=(yaru-theme-gtk yaru-theme-sound)
 # The boot step's GRUB settings, in a file of their own that grub-mkconfig reads after /etc/default/grub.
 # LINUX_TOOLBOX_DEFAULT_DIR stands in for /etc/default, for the tests.
 default_dir=${LINUX_TOOLBOX_DEFAULT_DIR:-/etc/default}
 grub_boot_file=$default_dir/grub.d/linux-toolbox-boot.cfg
 # grub-mkconfig sources it with /bin/sh. One second of a hidden menu, not none: GRUB looks for Esc only while it
 # waits. splash starts Plymouth's logo, and loglevel=3 keeps the firmware's ACPI complaints off the screen, should
-# the logo fail; each is added once to the options already there.
+# the logo fail; each is added once to the options already there. An empty GRUB_BACKGROUND is Debian's way to say
+# no picture: without it Debian's blue wallpaper fills the screen for the moment between the hidden menu and the
+# logo. A picture you chose yourself stays.
 grub_boot_settings=$(
 	cat <<'EOF'
 # Written by linux-toolbox (install-desktop.sh): the maker's logo while the system starts, and no GRUB menu.
@@ -126,6 +141,7 @@ for linux_toolbox_option in quiet splash loglevel=3; do
 	*) GRUB_CMDLINE_LINUX_DEFAULT="${GRUB_CMDLINE_LINUX_DEFAULT:+$GRUB_CMDLINE_LINUX_DEFAULT }$linux_toolbox_option" ;;
 	esac
 done
+[ -n "${GRUB_BACKGROUND+x}" ] || GRUB_BACKGROUND=
 unset linux_toolbox_option
 EOF
 )
@@ -239,8 +255,28 @@ software_next=org.gnome.Software
 software_next_pin=/etc/apt/preferences.d/linux-toolbox-no-gnome-software.pref
 gnome_software_debs=(gnome-software gnome-software-common gnome-software-plugin-deb gnome-software-plugin-flatpak
 	gnome-software-plugin-fwupd gnome-software-plugin-snap)
+# Where your own data files go, and in an image's part every user's: GNOME looks in /usr/local/share before
+# /usr/share for extensions, launchers and icons.
+! image_part || export XDG_DATA_HOME=$image_root/usr/local/share
+data_home=${XDG_DATA_HOME:-$HOME/.local/share}
+# The service that has GTK 3 apps follow the light/dark style, and its program as the service names it.
 theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
-user_icons=$HOME/.local/share/icons/hicolor
+theme_program=$HOME/.local/bin/gtk3-theme-auto
+theme_exec=%h/.local/bin/gtk3-theme-auto
+theme_condition=
+if image_part; then
+	theme_service=$image_root/etc/systemd/user/gtk3-theme-auto.service
+	theme_exec=/usr/local/libexec/linux-toolbox/gtk3-theme-auto
+	theme_program=$image_root$theme_exec
+	# Not for the login screen, which is a desktop session of a system account.
+	theme_condition=$'\nConditionUser=!@system'
+fi
+# An image's part collects the settings its steps write in a dconf database of its own, and publishes them as a
+# database of the system, which gives every user's settings their defaults.
+defaults_dir=$image_root/var/lib/linux-toolbox/defaults
+dconf_dir=$image_root/etc/dconf
+defaults_ready=0
+user_icons=$data_home/icons/hicolor
 # On Ubuntu, Dhruva's Show Apps button gets the Ubuntu logo in orange with no tile behind it: Yaru's one-colour logo,
 # recoloured and cropped to its edges. Dhruva takes the icon as a file's path, which is under your home, so
 # the extensions step sets it apart from extension_settings. The icon is desktop/ubuntu-logo-orange.svg, kept
@@ -267,7 +303,7 @@ EOF
 # that asks for it. The icon is desktop/libreoffice-startcenter-custom.svg, kept here too since this script
 # also runs with no file beside it.
 system_apps=/usr/share/applications
-user_apps=$HOME/.local/share/applications
+user_apps=$data_home/applications
 startcenter=libreoffice-startcenter
 startcenter_icon=$(
 	cat <<'EOF'
@@ -439,6 +475,15 @@ Pin: release *
 Pin-Priority: -10"
 }
 
+# Take away a pin that purge_and_block wrote before 3.2.0, and that no step writes any more: the block on
+# Ubuntu's session where there is no Ubuntu session, and the one on Yaru, which is a theme and nothing else.
+unblock() {
+	local pin=/etc/apt/preferences.d/$1
+	[[ -e $pin ]] || return 0
+	sudo rm -f -- "$pin"
+	ok "$1 removed: apt may install those packages again"
+}
+
 # Write a system file when its content differs, and set the caller's changed=1 when it did.
 write_root_file() {
 	local file=$1 content=$2
@@ -561,7 +606,67 @@ gnome_set() {
 }
 
 extension_dir() {
-	echo "$HOME/.local/share/gnome-shell/extensions/$1"
+	echo "$data_home/gnome-shell/extensions/$1"
+}
+
+# The half of a step that sets up the desktop: yours, or in an image's part every user's, once the settings
+# have somewhere to go (start_defaults).
+settings_part() {
+	user_part || { image_part && ((defaults_ready)); }
+}
+
+# For an image's part: a settings database and a session bus of their own, which gsettings and dconf then write
+# to as they would to yours. The bus starts after the variables are set: it starts dconf's writer, which takes
+# the place of its database from them. GNOME's file access (gvfs) stays out of it: on such a bus it would start
+# too, and mount a folder of its own inside the run's temporary one, in an OS installer's new system.
+start_defaults() {
+	local bus
+	command -v dbus-daemon >/dev/null && command -v dconf >/dev/null || return 1
+	mkdir -p "$defaults_dir" "$tmp_dir/run"
+	chmod 700 "$tmp_dir/run"
+	printf 'user-db:user\n' >"$defaults_dir/profile"
+	export XDG_CONFIG_HOME=$defaults_dir XDG_RUNTIME_DIR=$tmp_dir/run DCONF_PROFILE=$defaults_dir/profile
+	export GIO_USE_VFS=local GVFS_DISABLE_FUSE=1
+	unset DISPLAY WAYLAND_DISPLAY
+	bus=$(dbus-daemon --session --fork --print-address=1 --print-pid=1) || return 1
+	export DBUS_SESSION_BUS_ADDRESS=${bus%%$'\n'*}
+	defaults_bus=${bus##*$'\n'}
+	defaults_ready=1
+}
+
+# Stop the settings bus, and wait for it to go: what it started (dconf's writer) goes with it, and writes
+# nothing more into the temporary folder that is deleted next.
+stop_defaults() {
+	local tries=0
+	[[ -n $defaults_bus ]] || return 0
+	kill "$defaults_bus" 2>/dev/null || return 0
+	while kill -0 "$defaults_bus" 2>/dev/null && ((++tries <= 20)); do
+		sleep 0.1
+	done
+}
+
+# Publish the settings collected so far as the defaults of every user: a keyfile in a system database of the
+# toolbox's own, which the profile of every user reads after their own settings. Its name has no hyphen: dconf
+# tells running apps of a change at a D-Bus path made from the name, and a hyphen is no part of such a path.
+publish_defaults() {
+	local keyfile=$dconf_dir/db/linux_toolbox.d/00-defaults profile=$dconf_dir/profile/user settings
+	# Unpacked as root, an extension's files keep the owner its archive names, and its metadata.json is root's
+	# alone: GNOME Shell starts it only for a user who can read them, and no user should be able to change them.
+	if [[ -d $data_home/gnome-shell/extensions ]]; then
+		((EUID != 0)) || chown -R root:root "$data_home/gnome-shell/extensions"
+		chmod -R u=rwX,go=rX "$data_home/gnome-shell/extensions"
+	fi
+	# gnome-extensions leaves a file manager's notes about the folder it unpacked into.
+	rm -rf -- "$data_home/gvfs-metadata"
+	settings=$(dconf dump /)
+	[[ -n $settings ]] || return 0
+	mkdir -p "${keyfile%/*}" "${profile%/*}"
+	printf '%s\n' '# Written by linux-toolbox (install-desktop.sh): the defaults of every user. Your own settings win.' \
+		"$settings" >"$keyfile"
+	[[ -e $profile ]] || echo user-db:user >"$profile"
+	grep -Fqx system-db:linux_toolbox "$profile" || echo system-db:linux_toolbox >>"$profile"
+	dconf update "$dconf_dir/db"
+	ok "Desktop settings published as every user's defaults"
 }
 
 # Fixes to Dhruva that wait in pull requests at github.com/NarkAgni/dhruva, as each request's diff under a
@@ -790,7 +895,7 @@ forget_missing_extensions() {
 # schema to read at all, nothing tells which settings are in use, so every folder stays.
 forget_extension_settings() {
 	local root=/org/gnome/shell/extensions/ named dir cleared=()
-	named=$(grep -hos "path=[\"']${root}[^/\"']*/" "$HOME"/.local/share/gnome-shell/extensions/*/schemas/*.xml \
+	named=$(grep -hos "path=[\"']${root}[^/\"']*/" "$data_home"/gnome-shell/extensions/*/schemas/*.xml \
 		"$system_extensions"/*/schemas/*.xml /usr/local/share/gnome-shell/extensions/*/schemas/*.xml \
 		"${installer_override%/*}"/*.xml || true)
 	[[ -n $named ]] || return 0
@@ -1045,7 +1150,7 @@ state_gnome() {
 		return
 	fi
 	for extension in "${gnome_extensions[@]}"; do
-		[[ -d $HOME/.local/share/gnome-shell/extensions/$extension ]] || {
+		[[ -d $(extension_dir "$extension") ]] || {
 			echo 'extensions missing'
 			return
 		}
@@ -1091,6 +1196,42 @@ state_look() {
 		echo applied
 	else
 		echo 'not applied'
+	fi
+}
+
+# Yaru as the distribution packages it, Debian under one set of names and Fedora under another: the icons first,
+# which the yaru step sets, then the GTK theme, the Shell theme and the sounds, which it installs and leaves for
+# you to choose. On Fedora the Shell theme brings GNOME's User Themes extension, which loads it.
+yaru_packages() {
+	if [[ $pkg_manager == apt ]]; then
+		echo yaru-theme-icon yaru-theme-gtk yaru-theme-gnome-shell yaru-theme-sound
+	else
+		echo yaru-icon-theme yaru-gtk3-theme yaru-gtk4-theme gnome-shell-theme-yaru yaru-sound-theme
+	fi
+}
+
+state_yaru() {
+	local packages package left=0
+	read -ra packages <<<"$(yaru_packages)"
+	if on_ubuntu; then
+		echo 'Ubuntu has it'
+		return
+	fi
+	have_gnome || {
+		echo 'GNOME not found'
+		return
+	}
+	for package in "${packages[@]}"; do
+		pkg_installed "$package" || ((++left))
+	done
+	if ((left == ${#packages[@]})); then
+		echo 'not installed'
+	elif ((left)); then
+		echo "$left to install"
+	elif [[ $(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null) == "'Yaru"* ]]; then
+		echo applied
+	else
+		echo 'installed, not applied'
 	fi
 }
 
@@ -1183,7 +1324,11 @@ if ((status)); then
 	status_dir=$(mktemp -d)
 	trap 'rm -rf -- "$status_dir"' EXIT
 	for step; do
-		"state_${step//-/_}" >"$status_dir/$step" 2>/dev/null </dev/null &
+		if [[ $pkg_manager != apt && $step != yaru ]]; then
+			echo 'needs apt' >"$status_dir/$step"
+		else
+			"state_${step//-/_}" >"$status_dir/$step" 2>/dev/null </dev/null &
+		fi
 	done
 	wait
 	for step; do
@@ -1255,7 +1400,7 @@ step_firefox() {
 		[[ -z $pack ]] || apt_install "$pack"
 	fi
 	# Debian's dock pins Firefox ESR, which the system half removes.
-	! user_part || replace_in_dock firefox-esr.desktop firefox.desktop
+	! settings_part || replace_in_dock firefox-esr.desktop firefox.desktop
 }
 
 sources_vscode() {
@@ -1336,7 +1481,7 @@ step_libreoffice() {
 		! pkg_installed simple-scan || ok "Document Scanner $(deb_version simple-scan)"
 	fi
 
-	user_part && have_gnome && [[ -f $system_apps/$startcenter.desktop ]] || return 0
+	settings_part && have_gnome && [[ -f $system_apps/$startcenter.desktop ]] || return 0
 	mkdir -p "$user_icons/scalable/apps" "$user_apps"
 	printf '%s\n' "$startcenter_icon" >"$user_icons/scalable/apps/$startcenter-custom.svg"
 	# Only the launcher's own icon: its actions (Writer, Calc and the rest) name none.
@@ -1489,10 +1634,16 @@ step_gnome() {
 			notice "Extension Manager is not packaged here; extensions update from extensions.gnome.org instead"
 		fi
 	fi
-	! user_part || gnome_user_setup
+	! settings_part || gnome_user_setup
 	if system_part; then
-		# apt takes the ubuntu-desktop metapackages with them; purge_and_block keeps what those installed.
-		purge_and_block linux-toolbox-no-ubuntu-shell.pref gnome-shell-ubuntu-extensions ubuntu-session
+		# The Ubuntu session and Ubuntu's extensions are there on Ubuntu alone: elsewhere there is nothing to
+		# remove or to block.
+		if on_ubuntu; then
+			# apt takes the ubuntu-desktop metapackages with them; purge_and_block keeps what those installed.
+			purge_and_block linux-toolbox-no-ubuntu-shell.pref gnome-shell-ubuntu-extensions ubuntu-session
+		else
+			unblock linux-toolbox-no-ubuntu-shell.pref
+		fi
 		# What the Ubuntu session leaves behind. Tiling Assistant handled Super+Up and Super+Down there, so
 		# nobody missed the two shortcuts the installer's setting clears.
 		if [[ -e $installer_override ]]; then
@@ -1510,7 +1661,8 @@ step_gnome() {
 	! user_part || notice "Log out and back in to use the GNOME session."
 }
 
-# The user half of step_gnome: the dock and AppIndicator, and the GNOME session as the one you log in to.
+# The user half of step_gnome: the dock and AppIndicator, and the GNOME session as the one you log in to. An
+# image's part chooses no session: each account has its own, and Debian has only GNOME's.
 gnome_user_setup() {
 	for extension in "${gnome_extensions[@]}"; do
 		install_extension "$extension"
@@ -1518,7 +1670,9 @@ gnome_user_setup() {
 	apply_dhruva_fixes
 	enable_extensions "${gnome_extensions[@]}"
 
-	if gdbus call --system --dest org.freedesktop.Accounts \
+	if ! user_part; then
+		:
+	elif gdbus call --system --dest org.freedesktop.Accounts \
 		--object-path "/org/freedesktop/Accounts/User$(id -u)" \
 		--method org.freedesktop.Accounts.User.SetSession gnome >/dev/null 2>&1; then
 		ok "GNOME is the session you log in to"
@@ -1540,7 +1694,7 @@ step_extensions() {
 	if system_part; then
 		command -v dconf >/dev/null || apt_install dconf-cli
 	fi
-	user_part || return 0
+	settings_part || return 0
 	for extension in "${more_extensions[@]}"; do
 		install_extension "$extension"
 		[[ " ${off_extensions[*]} " == *" $extension "* ]] || enable+=("$extension")
@@ -1554,7 +1708,7 @@ step_extensions() {
 		dconf write "$dhruva_logo_key" "'$dhruva_logo'"
 	fi
 	ok "Extension settings applied"
-	((! installed)) || notice "Log out and back in to start the extensions just installed."
+	((! installed)) || ! user_part || notice "Log out and back in to start the extensions just installed."
 }
 
 step_look() {
@@ -1570,19 +1724,17 @@ step_look() {
 		# Ubuntu's wallpaper, for light and dark style and the lock screen.
 		! pkg_available ubuntu-wallpapers || apt_install ubuntu-wallpapers
 		# On Ubuntu, Yaru icons and the orange accent stay; another distribution keeps its own icons and
-		# accent. Yaru's GTK theme and sounds go.
+		# accent.
 		if on_ubuntu && pkg_available yaru-theme-icon; then
 			apt_install yaru-theme-icon
 			sudo apt-mark manual yaru-theme-icon >/dev/null
 		fi
-		# Yaru's shell theme styles the Ubuntu session: it goes only once that session is gone.
-		if pkg_installed ubuntu-session; then
-			purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}"
-		else
-			purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}" yaru-theme-gnome-shell
-		fi
+		# Yaru's GTK theme, Shell theme and sounds are data files that nothing here uses once the settings below
+		# name Adwaita. They stay installed and installable, on Ubuntu and on Debian, which packages them too:
+		# earlier versions purged and blocked them.
+		unblock linux-toolbox-no-yaru.pref
 	fi
-	user_part || return 0
+	settings_part || return 0
 	light=/usr/share/backgrounds/warty-final-ubuntu.png dark=/usr/share/backgrounds/ubuntu-wallpaper-d.png
 	if [[ -f $light && -f $dark ]]; then
 		gsettings set org.gnome.desktop.background picture-uri "file://$light"
@@ -1603,7 +1755,11 @@ windowcontrols {
 windowcontrols > button {
   margin: 0 1px;
 }'
-	if [[ ! -e $css || $(<"$css") == "$css_text" ]] || confirm "$css has other content. Replace it (backup in $css.bak)?"; then
+	# gtk.css is a file of your own, which no default stands in for: an image's part leaves the buttons as GTK
+	# spaces them.
+	if ! user_part; then
+		:
+	elif [[ ! -e $css || $(<"$css") == "$css_text" ]] || confirm "$css has other content. Replace it (backup in $css.bak)?"; then
 		[[ ! -e $css || $(<"$css") == "$css_text" ]] || backup_file "$css"
 		mkdir -p "${css%/*}"
 		printf '%s\n' "$css_text" >"$css"
@@ -1613,9 +1769,10 @@ windowcontrols > button {
 	fi
 
 	# GTK 3 apps do not follow GNOME's light/dark style by themselves (Ubuntu's own settings switched Yaru
-	# and Yaru-dark). This user service switches Adwaita and Adwaita-dark whenever the style changes.
-	mkdir -p "$HOME/.local/bin" "${theme_service%/*}"
-	cat >"$HOME/.local/bin/gtk3-theme-auto" <<'EOF'
+	# and Yaru-dark). This user service switches Adwaita and Adwaita-dark whenever the style changes: yours, or in
+	# an image's part one that systemd starts for every user who logs in to a desktop.
+	mkdir -p "${theme_program%/*}" "${theme_service%/*}"
+	cat >"$theme_program" <<'EOF'
 #!/bin/sh
 # GTK 3 apps follow GNOME's light/dark style (written by linux-toolbox).
 apply() {
@@ -1629,15 +1786,15 @@ apply() {
 apply
 gsettings monitor org.gnome.desktop.interface color-scheme | while read -r _; do apply; done
 EOF
-	chmod 755 "$HOME/.local/bin/gtk3-theme-auto"
-	cat >"$theme_service" <<'EOF'
+	chmod 755 "$theme_program"
+	cat >"$theme_service" <<EOF
 [Unit]
 Description=GTK 3 apps follow GNOME's light/dark style
 PartOf=graphical-session.target
-After=graphical-session.target
+After=graphical-session.target$theme_condition
 
 [Service]
-ExecStart=%h/.local/bin/gtk3-theme-auto
+ExecStart=$theme_exec
 Restart=on-failure
 
 [Install]
@@ -1648,7 +1805,10 @@ EOF
 		systemctl --user disable --now gtk3-tema-auto.service >/dev/null 2>&1 || true
 		rm -f -- "${theme_service%/*}/gtk3-tema-auto.service" "$HOME/.local/bin/gtk3-tema-auto"
 	fi
-	if systemctl --user daemon-reload 2>/dev/null; then
+	if image_part; then
+		# For every user, from their next login: the link goes into /etc/systemd/user.
+		systemctl ${image_root:+--root="$image_root"} --global enable gtk3-theme-auto.service 2>/dev/null
+	elif systemctl --user daemon-reload 2>/dev/null; then
 		systemctl --user enable gtk3-theme-auto.service 2>/dev/null
 		# Restart, so the theme that matches the current style applies now.
 		systemctl --user restart gtk3-theme-auto.service
@@ -1668,12 +1828,59 @@ EOF
 	fi
 
 	pin_to_dock firefox.desktop
-	pin_to_dock com.anthropic.Claude.desktop
+	# An image has no Claude Desktop unless its list of items names it, so there it is pinned only when there.
+	image_part && [[ ! -e $system_apps/com.anthropic.Claude.desktop ]] ||
+		pin_to_dock com.anthropic.Claude.desktop
 	pin_to_dock com.microsoft.VSCode.desktop code.desktop
 }
 
 # The maker's logo and a hidden GRUB menu, as Ubuntu and Fedora start. -R rebuilds the initramfs, which carries
 # the theme. A system that GRUB does not start keeps its own kernel options: splash goes there by hand.
+# Ubuntu's look where it is not the distribution's own: Yaru's icons and the orange accent, which the look step
+# keeps on Ubuntu. Debian and Fedora package Yaru themselves. Its GTK theme, Shell theme and sounds are installed
+# too and not set: the look step's Adwaita and sounds stay, as they do on Ubuntu. It is a matter of taste, so no
+# install takes it by itself (install.sh starts it unchecked in every scope).
+step_yaru() {
+	local packages package icons missing=()
+	read -ra packages <<<"$(yaru_packages)"
+	icons=${packages[0]}
+	if on_ubuntu; then
+		notice "Yaru is Ubuntu's own look; the GNOME look step keeps it"
+		return 0
+	fi
+	have_gnome || {
+		notice "GNOME Shell not found; nothing to change"
+		return 0
+	}
+	if system_part; then
+		# The block that earlier versions put on Yaru's themes, where the look step has not run since.
+		[[ $pkg_manager != apt ]] || unblock linux-toolbox-no-yaru.pref
+		for package in "${packages[@]}"; do
+			pkg_installed "$package" || missing+=("$package")
+		done
+		if ((${#missing[@]})); then
+			info "Installing ${missing[*]}..."
+			if [[ $pkg_manager == apt ]]; then
+				for package in "${missing[@]}"; do
+					pkg_available "$package" || fail "$distro_name has no $package package."
+				done
+				apt_get install -y "${missing[@]}"
+			else
+				sudo dnf install -y -q "${missing[@]}"
+			fi
+			ok "Yaru installed: icons, GTK theme, Shell theme and sounds"
+		fi
+	fi
+	user_part || return 0
+	pkg_installed "$icons" || {
+		notice "$icons is not installed yet; the icons and accent stay as they are"
+		return 0
+	}
+	gnome_set org.gnome.desktop.interface icon-theme Yaru-dark
+	gnome_set org.gnome.desktop.interface accent-color orange
+	ok "Yaru icons and the orange accent set"
+}
+
 step_boot() {
 	local changed=0
 	on_debian || {
@@ -1756,7 +1963,8 @@ step_debloat() {
 command -v curl >/dev/null || apt_install curl
 mkdir -p "$HOME/.cache"
 tmp_dir=$(mktemp -d "$HOME/.cache/linux-toolbox.XXXXXX")
-trap 'rm -rf "$tmp_dir"' EXIT
+defaults_bus=
+trap 'stop_defaults; rm -rf "$tmp_dir"' EXIT
 if [[ $mode == snap-profile ]]; then
 	copy_snap_profile
 	exit 0
@@ -1767,6 +1975,13 @@ for step; do
 	! system_part || ! declare -F "sources_${step//-/_}" >/dev/null || "sources_${step//-/_}"
 done
 [[ $mode != sources ]] || exit 0
+# An image's part collects the settings of the steps, and publishes them once every step has run. The tools for
+# that come with GNOME; without them the steps set up the system alone.
+if image_part && have_gnome; then
+	command -v dconf >/dev/null || apt_install dconf-cli
+	start_defaults || notice "No settings bus here (dbus-daemon, dconf): the desktop's defaults are left as they are"
+fi
 for step; do
 	"step_${step//-/_}"
 done
+! image_part || ((! defaults_ready)) || publish_defaults
