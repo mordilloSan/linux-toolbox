@@ -661,11 +661,22 @@ EOF
 	# An image's part, as root in an OS installer: the same launcher, icon, dock and look, as the defaults of every
 	# user. The launcher and icon go where every user's GNOME finds them, the settings into a database of the
 	# system by way of a settings bus of the run's own, and the theme service is one systemd starts for every
-	# user but the login screen's. gtk.css, a file of one account, is left out.
+	# user but the login screen's. gtk.css, a file of each account, goes where a new account's home is copied from
+	# and into the home of an account that is there already; one with a gtk.css of its own keeps it, and a
+	# system account gets none.
 	rm -r "$root/home/.config" "$root/home/.local"
 	: >"$root/log"
 	image=$root/image
+	mkdir -p "$image$fs/etc" "$image/home/ana" "$image/home/rui/.config/gtk-4.0" "$image/var/lib/daemon"
+	printf '%s\n' 'root:x:0:0:root:/root:/bin/bash' 'daemon:x:110:110::/var/lib/daemon:/usr/sbin/nologin' \
+		'ana:x:1000:1000:Ana:/home/ana:/bin/bash' 'rui:x:1001:1001:Rui:/home/rui:/bin/bash' \
+		'gone:x:1002:1002::/home/gone:/bin/bash' >"$image$fs/etc/passwd"
+	echo '/* mine */' >"$image/home/rui/.config/gtk-4.0/gtk.css"
 	output=$("${run[@]}" LINUX_TOOLBOX_PART=image LINUX_TOOLBOX_IMAGE_ROOT="$image" bash "$root/install-desktop.sh" libreoffice look)
+	grep -Fq 'windowcontrols > button' "$image$fs/etc/skel/.config/gtk-4.0/gtk.css"
+	cmp -s "$image$fs/etc/skel/.config/gtk-4.0/gtk.css" "$image/home/ana/.config/gtk-4.0/gtk.css"
+	[[ $(<"$image/home/rui/.config/gtk-4.0/gtk.css") == '/* mine */' ]]
+	[[ ! -e $image/var/lib/daemon/.config && ! -e $image/home/gone ]]
 	grep -Fq "Desktop settings published as every user's defaults" <<<"$output"
 	[[ ! -e $root/home/.config && ! -e $root/home/.local ]]
 	cmp -s desktop/libreoffice-startcenter-custom.svg \
@@ -2528,6 +2539,12 @@ test_debian_install() {
 printf '%s %s\n' "${0##*/}" "$*" >>"$MOCK_LOG"
 case ${0##*/} in
 apt-cache)
+	case $* in
+	'showpkg x-terminal-emulator') printf '%s\n' 'Package: x-terminal-emulator' 'Reverse Provides: ' 'alacritty 1 (= )' \
+		'ptyxis 1 (= )' 'xterm 1 (= )' '' && exit ;;
+	'showpkg x-www-browser') printf '%s\n' 'Reverse Provides: ' 'firefox-esr 1 (= )' 'chromium 1 (= )' && exit ;;
+	'showpkg gnome-www-browser') printf '%s\n' 'Reverse Provides: ' 'epiphany-browser 1 (= )' 'chromium 1 (= )' && exit ;;
+	esac
 	[[ $* != 'depends gnome gnome-core' ]] || printf '%s\n' gnome '  Depends: gnome-core' '  Depends: evolution' \
 		'  Depends: file-roller' '  Depends: nautilus' '  Recommends: wsdd'
 	printf '%s\n' gnome-core '  Depends: gnome-shell' '  Depends: orca' '  Depends: gnome-weather' \
@@ -2563,13 +2580,14 @@ EOF
 	# Asked by the installer before it installs the software: what gnome and gnome-core ask for, each once, without
 	# the two, the apps left out (Firefox ESR among them, and so the whole choice of browsers: the toolbox installs
 	# Mozilla's Firefox), a virtual package and a suggestion, then the two that only those apps bring. The apps are
-	# pinned out while apt tries the list and the installer installs it.
+	# pinned out while apt tries the list and the installer installs it, and so is every other terminal and
+	# graphical browser, each once: none comes with a package that recommends any.
 	late_script
 	output=$(PATH="$root/bin:$PATH" MOCK_LOG="$root/log" sh "$root/late.sh" packages)
 	[[ $output == 'file-roller nautilus wsdd gnome-shell gnome-connections fonts-noto-color-emoji geoclue-2.0' ]]
 	grep -Fqx "apt-get -s -q -y install task-desktop task-gnome-desktop $output" "$root/log"
 	output=$(<"$root/fs/etc/apt/preferences.d/linux-toolbox-installer.pref")
-	[[ $output == 'Package: gnome gnome-core evolution evolution-plugins gnome-contacts '*$' gnome-tour firefox-esr\nPin: release *\nPin-Priority: -1' ]]
+	[[ $output == 'Package: gnome gnome-core evolution evolution-plugins gnome-contacts '*$' gnome-tour firefox-esr epiphany-browser alacritty xterm chromium konqueror\nPin: release *\nPin-Priority: -1' ]]
 	# A list that apt cannot install is no list, and leaves no pin: the installer then installs all of GNOME.
 	if output=$(PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_APT_FAIL=1 sh "$root/late.sh" packages); then
 		return 1

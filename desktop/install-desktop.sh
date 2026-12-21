@@ -50,8 +50,9 @@
 # Runs as your regular user, since GNOME settings belong to the user; it uses sudo for system changes. In an
 # image's part (LINUX_TOOLBOX_PART=image) it runs as root, and what a step would set up for you, it sets up as
 # the defaults of every user: extensions, launchers and icons in /usr/local/share, settings in a dconf database
-# of the system (/etc/dconf/db/linux_toolbox.d), the theme service for every user. What belongs to one account
-# alone is left out there: a Firefox profile, VS Code's extension, a Flathub remote of your own, gtk.css.
+# of the system (/etc/dconf/db/linux_toolbox.d), the theme service for every user, gtk.css in /etc/skel and in
+# the home of each account that has none. What belongs to one account alone is left out there: a Firefox
+# profile, VS Code's extension, a Flathub remote of your own.
 set -euo pipefail
 
 # install.sh puts lib.sh in front of this script. On its own, the script reads the copy beside it (the two
@@ -1712,7 +1713,7 @@ step_extensions() {
 }
 
 step_look() {
-	local css=$HOME/.config/gtk-4.0/gtk.css css_text light dark
+	local css=$HOME/.config/gtk-4.0/gtk.css css_text light dark uid gid home dir
 	have_gnome || {
 		notice "GNOME Shell not found; nothing to change"
 		return 0
@@ -1755,10 +1756,29 @@ windowcontrols {
 windowcontrols > button {
   margin: 0 1px;
 }'
-	# gtk.css is a file of your own, which no default stands in for: an image's part leaves the buttons as GTK
-	# spaces them.
-	if ! user_part; then
-		:
+	# gtk.css is a file of each account, which GTK 4 reads from no folder of the system. An image's part writes
+	# it where a new account's home is copied from, and into the home of each account that is there already
+	# and has none (an OS installer creates its user before it runs this): a gtk.css of their own is kept.
+	if image_part; then
+		css=$image_root/etc/skel/.config/gtk-4.0/gtk.css
+		mkdir -p "${css%/*}"
+		printf '%s\n' "$css_text" >"$css"
+		while IFS=: read -r _ _ uid gid _ home _; do
+			[[ $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ && $uid -ge 1000 && $uid -lt 60000 ]] || continue
+			[[ $home == /* && -d $image_root$home ]] || continue
+			css=$image_root$home/.config/gtk-4.0/gtk.css
+			[[ ! -e $css && ! -L $css ]] || continue
+			# The folders and the file are the account's own, as if it had made them.
+			for dir in "${css%/*/*}" "${css%/*}"; do
+				[[ -d $dir ]] || {
+					mkdir "$dir"
+					((EUID != 0)) || chown "$uid:$gid" "$dir"
+				}
+			done
+			printf '%s\n' "$css_text" >"$css"
+			((EUID != 0)) || chown "$uid:$gid" "$css"
+		done < <(cat "$image_root/etc/passwd" 2>/dev/null)
+		ok "Minimize, maximize and close buttons"
 	elif [[ ! -e $css || $(<"$css") == "$css_text" ]] || confirm "$css has other content. Replace it (backup in $css.bak)?"; then
 		[[ ! -e $css || $(<"$css") == "$css_text" ]] || backup_file "$css"
 		mkdir -p "${css%/*}"
@@ -1820,7 +1840,6 @@ EOF
 	# The Ubuntu logo that this step linked onto Dash to Dock's Show Apps button before; Dhruva draws its own.
 	[[ ! -d $user_icons ]] || find "$user_icons" -type l -name 'view-app-grid-user-symbolic.*' -delete
 	! on_ubuntu || gnome_set org.gnome.desktop.interface accent-color orange
-	gnome_set org.gnome.desktop.sound theme-name freedesktop
 	if on_ubuntu; then
 		ok "Adwaita following light/dark, Yaru icons, orange accent"
 	else
@@ -1838,7 +1857,7 @@ EOF
 # the theme. A system that GRUB does not start keeps its own kernel options: splash goes there by hand.
 # Ubuntu's look where it is not the distribution's own: Yaru's icons and the orange accent, which the look step
 # keeps on Ubuntu. Debian and Fedora package Yaru themselves. Its GTK theme, Shell theme and sounds are installed
-# too and not set: the look step's Adwaita and sounds stay, as they do on Ubuntu. It is a matter of taste, so no
+# too and not set: the look step's Adwaita stays, as it does on Ubuntu. It is a matter of taste, so no
 # install takes it by itself (install.sh starts it unchecked in every scope).
 step_yaru() {
 	local packages package icons missing=()
