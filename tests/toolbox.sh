@@ -2498,6 +2498,3 @@ EOF
 	fi
 	pass 'Git setup: identity and GitHub auth independent'
 }
-
-# debian-hooks.sh, in the shell given (the installer's is BusyBox): the installer's commands and libraries are
-# stand-ins, and its folders are in the test folder.

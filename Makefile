@@ -38,7 +38,7 @@ bundle: ## Build a release's single-file installer, dist/install.sh
 	@bash bundle >dist/install.sh
 	@echo ' $(ok) dist/install.sh: $(words $(wildcard common/*.sh desktop/*.sh server/*.sh)) files inside'
 
-iso: check test bundle ## Build the installer image for Debian testing, dist/linux-toolbox-debian-testing-amd64.iso
+iso: check test-iso bundle ## Build the installer image for Debian testing, dist/linux-toolbox-debian-testing-amd64.iso
 	@installers/build-debian-iso.sh dist/install.sh dist/linux-toolbox-debian-testing-amd64.iso
 	@cd dist && sha256sum linux-toolbox-debian-testing-amd64.iso >linux-toolbox-debian-testing-amd64.iso.sha256
 	@echo ' $(ok) dist/linux-toolbox-debian-testing-amd64.iso: with its SHA-256 in .sha256 beside it'
