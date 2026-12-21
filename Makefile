@@ -1,9 +1,9 @@
-.PHONY: help check test bundle iso dhruva dhruva-fixes
+.PHONY: help check test test-toolbox test-iso bundle iso dhruva dhruva-fixes
 .DEFAULT_GOAL := help
 
 # Read here, before any include, so it names this file even when MAKEFILES loads others.
 THIS_MAKEFILE := $(lastword $(MAKEFILE_LIST))
-SHELL_FILES := $(wildcard *.sh common/*.sh desktop/*.sh server/*.sh installers/*.sh) bundle desktop/dhruva-fixes desktop/dhruva-settings test
+SHELL_FILES := $(wildcard *.sh common/*.sh desktop/*.sh server/*.sh installers/*.sh tests/*.sh) bundle desktop/dhruva-fixes desktop/dhruva-settings test
 
 # The installer's status tag, coloured only on a terminal and never with NO_COLOR set.
 ifeq ($(NO_COLOR)$(if $(MAKE_TERMOUT),,plain),)
@@ -24,8 +24,14 @@ check: ## Lint the shell scripts and workflows (shellcheck, shfmt, actionlint)
 	@actionlint
 	@echo ' $(ok) actionlint: $(words $(wildcard .github/workflows/*.yml)) workflows'
 
-test: ## Run the test suite
+test: ## Run every test: the toolbox's and the installer image's
 	@bash test
+
+test-toolbox: ## Run the toolbox's tests alone
+	@bash test toolbox
+
+test-iso: ## Run the installer image's tests alone
+	@bash test iso
 
 bundle: ## Build a release's single-file installer, dist/install.sh
 	@mkdir -p dist
