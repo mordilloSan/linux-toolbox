@@ -147,8 +147,10 @@ unset linux_toolbox_option
 EOF
 )
 gnome_extensions=(dhruva@narkagni appindicatorsupport@rgcjonas.gmail.com)
-# Where extensions installed for every user are; your own are under your home (extension_dir).
+# Where extensions installed for every user are, the distribution's and then an image part's; your own are under
+# your home (extension_dir).
 system_extensions=/usr/share/gnome-shell/extensions
+local_extensions=/usr/local/share/gnome-shell/extensions
 # The Ubuntu installer's own setting, which the installed system keeps: it clears Super+Up and Super+Down
 # (maximize and restore), so that the installer's window stays as it is. No package owns the file.
 installer_override=/usr/share/glib-2.0/schemas/20_ubuntu-desktop-installer-wm.gschema.override
@@ -262,11 +264,13 @@ gnome_software_debs=(gnome-software gnome-software-common gnome-software-plugin-
 data_home=${XDG_DATA_HOME:-$HOME/.local/share}
 # The service that has GTK 3 apps follow the light/dark style, and its program as the service names it.
 theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
+# The same service for every user, as an image's part writes it.
+system_theme_service=$image_root/etc/systemd/user/gtk3-theme-auto.service
 theme_program=$HOME/.local/bin/gtk3-theme-auto
 theme_exec=%h/.local/bin/gtk3-theme-auto
 theme_condition=
 if image_part; then
-	theme_service=$image_root/etc/systemd/user/gtk3-theme-auto.service
+	theme_service=$system_theme_service
 	theme_exec=/usr/local/libexec/linux-toolbox/gtk3-theme-auto
 	theme_program=$image_root$theme_exec
 	# Not for the login screen, which is a desktop session of a system account.
@@ -610,6 +614,19 @@ extension_dir() {
 	echo "$data_home/gnome-shell/extensions/$1"
 }
 
+# Where an extension is installed: your own copy, which GNOME Shell loads first, or else the one for every user,
+# as an image's part or a package installs it. Fails when it is in none of them.
+installed_extension_dir() {
+	local dir
+	for dir in "$(extension_dir "$1")" "$local_extensions/$1" "$system_extensions/$1"; do
+		[[ ! -d $dir ]] || {
+			echo "$dir"
+			return 0
+		}
+	done
+	return 1
+}
+
 # The half of a step that sets up the desktop: yours, or in an image's part every user's, once the settings
 # have somewhere to go (start_defaults).
 settings_part() {
@@ -798,11 +815,12 @@ index 4502ca7..4a1cdca 100644
          toggleShuffle() {
 DHRUVA_FIXES
 
-# Where one of the fixes stands in the installed Dhruva: in, fits (it can go in) or neither. A fix has to
-# match the lines it names exactly, since other lines of Dhruva look much like them.
+# Where one of the fixes stands in the installed Dhruva, your own copy or the one in the folder given: in, fits
+# (it can go in) or neither. A fix has to match the lines it names exactly, since other lines of Dhruva look much
+# like them.
 dhruva_fix_state() {
 	local dir
-	dir=$(extension_dir dhruva@narkagni)
+	dir=${2:-$(extension_dir dhruva@narkagni)}
 	if patch -d "$dir" -p1 -R -F0 -f -s --dry-run <<<"$1" >/dev/null 2>&1; then
 		echo in
 	elif patch -d "$dir" -p1 -N -F0 -f -s --dry-run <<<"$1" >/dev/null 2>&1; then
@@ -869,7 +887,7 @@ extension_installed() {
 	local extension
 	for extension; do
 		[[ ! -d $(extension_dir "$extension") && ! -d $system_extensions/$extension &&
-			! -d /usr/local/share/gnome-shell/extensions/$extension ]] || return 0
+			! -d $local_extensions/$extension ]] || return 0
 	done
 	return 1
 }
@@ -897,7 +915,7 @@ forget_missing_extensions() {
 forget_extension_settings() {
 	local root=/org/gnome/shell/extensions/ named dir cleared=()
 	named=$(grep -hos "path=[\"']${root}[^/\"']*/" "$data_home"/gnome-shell/extensions/*/schemas/*.xml \
-		"$system_extensions"/*/schemas/*.xml /usr/local/share/gnome-shell/extensions/*/schemas/*.xml \
+		"$system_extensions"/*/schemas/*.xml "$local_extensions"/*/schemas/*.xml \
 		"${installer_override%/*}"/*.xml || true)
 	[[ -n $named ]] || return 0
 	while IFS= read -r dir; do
@@ -1141,7 +1159,7 @@ state_software_next() {
 }
 
 state_gnome() {
-	local extension fixes=0
+	local extension dhruva fixes=0
 	have_gnome || {
 		echo 'GNOME not found'
 		return
@@ -1151,14 +1169,15 @@ state_gnome() {
 		return
 	fi
 	for extension in "${gnome_extensions[@]}"; do
-		[[ -d $(extension_dir "$extension") ]] || {
+		installed_extension_dir "$extension" >/dev/null || {
 			echo 'extensions missing'
 			return
 		}
 	done
 	if command -v patch >/dev/null; then
+		dhruva=$(installed_extension_dir dhruva@narkagni)
 		for extension in "${dhruva_fix_diffs[@]}"; do
-			[[ $(dhruva_fix_state "$extension") != fits ]] || fixes=$((fixes + 1))
+			[[ $(dhruva_fix_state "$extension" "$dhruva") != fits ]] || fixes=$((fixes + 1))
 		done
 	fi
 	case $fixes in
@@ -1175,7 +1194,7 @@ state_extensions() {
 		return
 	}
 	for extension in "${more_extensions[@]}"; do
-		[[ -d $(extension_dir "$extension") ]] || ((++absent))
+		installed_extension_dir "$extension" >/dev/null || ((++absent))
 	done
 	if ((absent)); then
 		echo "$absent to install"
@@ -1191,8 +1210,9 @@ state_look() {
 		echo 'GNOME not found'
 		return
 	}
-	# gtk3-tema-auto is the same service, as pos-instalacao.sh named it; the look step renames it.
-	if [[ -e $theme_service || -e ${theme_service%/*}/gtk3-tema-auto.service ]] &&
+	# gtk3-tema-auto is the same service, as pos-instalacao.sh named it; the look step renames it. An image's
+	# part has the service there for every user.
+	if [[ -e $theme_service || -e ${theme_service%/*}/gtk3-tema-auto.service || -e $system_theme_service ]] &&
 		[[ $(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null) == "'Adwaita"* ]]; then
 		echo applied
 	else

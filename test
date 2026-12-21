@@ -513,7 +513,7 @@ EOF
 		ln -s mock "$root/bin/$command"
 	done
 	# Run with the system's settings folder moved into the test folder; the fake sudo runs each command as it is.
-	sed -e "s#/etc/#$fs/etc/#g" -e "s#/proc/#$fs/proc/#g" -e "s#^system_apps=#&$fs#" \
+	sed -e "s#/etc/#$fs/etc/#g" -e "s#/proc/#$fs/proc/#g" -e "s#^system_apps=#&$fs#" -e "s#^local_extensions=#&$fs#" \
 		-e "s#/var/lib/swcatalog/#$fs/var/lib/swcatalog/#g" -e "s#/usr/local/libexec/#$fs/usr/local/libexec/#g" \
 		desktop/install-desktop.sh >"$root/install-desktop.sh"
 	cp common/lib.sh "$root/"
@@ -870,7 +870,8 @@ test_desktop_status() {
 	# The states read apt's pins and settings (the Software Next pin, for one), which this machine has once the
 	# toolbox has run on it: the script runs from a copy that looks for them in the test folder.
 	script="$root/install-desktop.sh"
-	sed "s#/etc/apt/#$root/etc-apt/#g" desktop/install-desktop.sh >"$script"
+	sed -e "s#/etc/apt/#$root/etc-apt/#g" -e "s#/etc/systemd/#$root/etc-systemd/#g" \
+		-e "s#^local_extensions=#&$root#" desktop/install-desktop.sh >"$script"
 	cp common/lib.sh "$root/"
 	# The packages in MOCK_INSTALLED are installed, each at version 1:1.2.3-4ubuntu1.
 	# Like dpkg-query -W, it takes several packages and prints a line for each it knows.
@@ -915,6 +916,18 @@ EOF
 		claude-desktop 'not installed' libreoffice '1.2.3, no impress' software-next 'not installed' software '1.2.3, no Flatpak plugin' budslink 'not installed' gnome 'Ubuntu session' extensions '4 to install' look 'not applied' \
 		yaru 'Ubuntu has it' boot 'Debian only' updaters '1 packages to remove' debloat '2 packages to remove') \
 		<<<"$output"
+	# What an image's part installed for every user counts as much as your own: its extensions in
+	# /usr/local/share, and its theme service in /etc/systemd/user once the theme is Adwaita.
+	local shared="$root/usr/local/share/gnome-shell/extensions"
+	mkdir -p "$shared/dhruva@narkagni" "$shared/appindicatorsupport@rgcjonas.gmail.com" "$shared/no-overview@fthx" \
+		"$root/etc-systemd/user"
+	: >"$root/etc-systemd/user/gtk3-theme-auto.service"
+	output=$(MOCK_INSTALLED='' PATH="$root/bin:$PATH" HOME="$root/home" bash "$script" --status gnome extensions look)
+	[[ $output == $'gnome\tupstream\nextensions\t3 to install\nlook\tnot applied' ]]
+	printf '#!/usr/bin/env bash\necho %q\n' "'Adwaita-dark'" >"$root/bin/gsettings"
+	[[ $(PATH="$root/bin:$PATH" HOME="$root/home" bash "$script" --status look) == $'look\tapplied' ]]
+	printf '#!/usr/bin/env bash\necho %q\n' "'Yaru'" >"$root/bin/gsettings"
+	rm -r "${root:?}/usr" "$root/etc-systemd"
 	# Upstream GNOME once the Ubuntu session is gone and both extensions are in place.
 	mkdir -p "$root/home/.local/share/gnome-shell/extensions/dhruva@narkagni" \
 		"$root/home/.local/share/gnome-shell/extensions/appindicatorsupport@rgcjonas.gmail.com"
@@ -1217,7 +1230,8 @@ EOF
 		ln -s mock "$root/bin/$command"
 	done
 	sed -e "s#/etc/#$fs/etc/#g" -e "s#/var/#$fs/var/#g" -e "s#^installer_override=#&$fs#" \
-		-e "s#^system_extensions=#&$fs#" desktop/install-desktop.sh >"$root/install-desktop.sh"
+		-e "s#^system_extensions=#&$fs#" -e "s#^local_extensions=#&$fs#" \
+		desktop/install-desktop.sh >"$root/install-desktop.sh"
 	cp common/lib.sh "$root/"
 	run=(env -u LC_ALL -u LC_MESSAGES LANG=en_US.UTF-8 MOCK_LOG="$root/log" MOCK_SETTINGS="$root/settings"
 		MOCK_DCONF="$root/dconf" PATH="$root/bin:$PATH" HOME="$root/home")
