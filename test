@@ -3192,16 +3192,29 @@ EOF
 		cpio --quiet -o -H newc | gzip >"$iso/install.amd/gtk/initrd.gz")
 	# The menus, with Debian's resolution: 800 by 600 in GRUB, which the installer keeps, and in the kernel's
 	# options with a BIOS. Its high-contrast menu has no picture.
-	printf '%s\n' '  set gfxmode=800x600' '  set gfxpayload=keep' "menuentry --hotkey=g 'Graphical install' {" \
-		"menuentry --hotkey=i 'Install' {" >"$iso/boot/grub/grub.cfg"
+	# After the two installs come Debian's other entries, in submenus and after them.
+	grub_menu() {
+		printf '%s\n' '  set gfxmode=800x600' '  set gfxpayload=keep' 'set theme=/boot/grub/theme/1' \
+			"menuentry --hotkey=g 'Graphical install' {" '    set background_color=black' \
+			'    linux    /install.amd/vmlinuz vga=788 --- quiet ' '    initrd   /install.amd/gtk/initrd.gz' '}' \
+			"menuentry --hotkey=i 'Install' {" '    set background_color=black' \
+			'    linux    /install.amd/vmlinuz vga=788 --- quiet ' '    initrd   /install.amd/initrd.gz' '}' \
+			"submenu --hotkey=a 'Advanced options ...' {" '    set theme=/boot/grub/theme/1-1' \
+			"    menuentry '... Expert install' {" '        linux    /install.amd/vmlinuz priority=low vga=788 --- ' '    }' '}' \
+			"menuentry --hotkey=s 'Install with speech synthesis' {" \
+			'    linux    /install.amd/vmlinuz vga=788 speakup.synth=soft --- quiet ' '}'
+	}
+	grub_menu >"$iso/boot/grub/grub.cfg"
 	printf '%s\n' 'title-text: "Debian GNU/Linux 13.8.0"' 'desktop-image: "/isolinux/splash.png"' >"$iso/boot/grub/theme/1"
 	echo 'title-text: "Debian GNU/Linux 13.8.0"' >"$iso/boot/grub/theme/dark-1"
 	printf '%s\n' 'label installgui' '	menu label ^Graphical install' \
 		'	append vga=788 initrd=/install.amd/gtk/initrd.gz --- quiet ' >"$iso/isolinux/gtk.cfg"
-	printf '%s\n' 'label install' '	menu label ^Install' \
+	printf '%s\n' 'label install' '	menu label ^Install' '	kernel /install.amd/vmlinuz' \
 		'	append vga=788 initrd=/install.amd/initrd.gz --- quiet ' >"$iso/isolinux/txt.cfg"
 	# The menu's title starts with the character that makes the BIOS beep.
 	printf 'menu title \aDebian GNU/Linux installer menu (BIOS mode)\n' >"$iso/isolinux/menu.cfg"
+	printf '%s\n' 'include stdmenu.cfg' 'include gtk.cfg' 'include txt.cfg' 'menu begin advanced' '	include adtxt.cfg' \
+		'menu end' 'include spk.cfg' >>"$iso/isolinux/menu.cfg"
 	# The look of the menus: the background of both, the chosen entry's in GRUB, and its colours in the BIOS menu.
 	echo "Debian's background" >"$iso/isolinux/splash.png"
 	echo "Debian's highlight" >"$iso/boot/grub/theme/hl_c.png"
@@ -3363,8 +3376,22 @@ EOF
 	# The menu and the installer after it take full HD where the screen has it, and else the screen's own
 	# resolution; with a BIOS, the kernel gets 1024 by 768. GRUB's background is a full-HD one, cut to the screen
 	# from the corner with the mark and not stretched; the high-contrast menu keeps its plain ground.
-	diff -u <(printf '%s\n' '  set gfxmode=1920x1080,auto' '  set gfxpayload=keep' "menuentry --hotkey=g 'Install Tare' {" \
-		"menuentry --hotkey=i 'Install Tare in text mode' {") "$root/out/boot/grub/grub.cfg"
+	# Three entries in each menu: the two installs and the rescue mode, which is the text install with
+	# rescue/enable=true. Debian's other entries are gone, the one with speech that starts by itself among them.
+	diff -u <(printf '%s\n' '  set gfxmode=1920x1080,auto' '  set gfxpayload=keep' 'set theme=/boot/grub/theme/1' \
+		"menuentry --hotkey=g 'Install Tare' {" '    set background_color=black' \
+		'    linux    /install.amd/vmlinuz vga=788 --- quiet ' '    initrd   /install.amd/gtk/initrd.gz' '}' \
+		"menuentry --hotkey=i 'Install Tare in text mode' {" '    set background_color=black' \
+		'    linux    /install.amd/vmlinuz vga=788 --- quiet ' '    initrd   /install.amd/initrd.gz' '}' \
+		"menuentry --hotkey=r 'Rescue mode' {" '    set background_color=black' \
+		'    linux    /install.amd/vmlinuz vga=788 rescue/enable=true --- quiet ' '    initrd   /install.amd/initrd.gz' '}') \
+		"$root/out/boot/grub/grub.cfg"
+	diff -u <(printf '%s\n' 'label install' '	menu label Install Tare in ^text mode' '	kernel /install.amd/vmlinuz' \
+		'	append vga=791 initrd=/install.amd/initrd.gz --- quiet ' 'label rescue' '	menu label ^Rescue mode' \
+		'	kernel /install.amd/vmlinuz' '	append vga=791 initrd=/install.amd/initrd.gz rescue/enable=true --- quiet ') \
+		"$root/out/isolinux/txt.cfg"
+	diff -u <(printf '%s\n' 'menu title Tare installer, based on Debian' 'include stdmenu.cfg' 'include gtk.cfg' \
+		'include txt.cfg') "$root/out/isolinux/menu.cfg"
 	diff -u <(printf '%s\n' 'title-text: "Tare, based on Debian testing"' 'desktop-image: "/linux-toolbox/tare-menu.png"' \
 		'desktop-image-scale-method: "crop"' 'desktop-image-h-align: "right"' 'desktop-image-v-align: "bottom"') \
 		"$root/out/boot/grub/theme/1"
@@ -3375,7 +3402,6 @@ EOF
 	grep -Fqx '	menu label Install Tare in ^text mode' "$root/out/isolinux/txt.cfg"
 	grep -Fqx '	append vga=791 initrd=/install.amd/gtk/initrd.gz --- quiet ' "$root/out/isolinux/gtk.cfg"
 	grep -Fqx '	append vga=791 initrd=/install.amd/initrd.gz --- quiet ' "$root/out/isolinux/txt.cfg"
-	[[ $(<"$root/out/isolinux/menu.cfg") == 'menu title Tare installer, based on Debian' ]]
 	# Tare's look: its banner in the graphical installer alone, its background and brass in both menus. The
 	# pictures are 8-bit RGB PNGs of the sizes of Debian's, which is what the installer and the menus take.
 	cmp -s installers/tare-banner.png "$root/initrd/usr/share/graphics/logo_debian.png"
@@ -3435,7 +3461,7 @@ EOF
 		return 1
 	fi
 	[[ ! -e $root/out.iso ]]
-	printf '%s\n' "menuentry --hotkey=g 'Graphical install' {" "menuentry --hotkey=i 'Install' {" >"$iso/boot/grub/grub.cfg"
+	grub_menu | sed 1d >"$iso/boot/grub/grub.cfg"
 	echo 'title-text: "Debian"' >"$iso/boot/grub/theme/1"
 	if output=$(MOCK_SIG=good "${build[@]}" 2>&1) ||
 		[[ $output != *'/boot/grub/theme/1 no longer has a line like: title-text: "Debian GNU/Linux '* ]]; then
@@ -3455,6 +3481,7 @@ EOF
 		return 1
 	fi
 	[[ ! -e $root/out.iso ]]
+	unset -f grub_menu
 	pass 'Debian installer image: signed stable netinst, kernel and its modules, answers in both initrds, look, menus, package pool, refusals'
 }
 
