@@ -1420,7 +1420,10 @@ step_software() {
 # GNOME Software .debs. It installs apt updates through PackageKit and firmware through fwupd, so those stay, with
 # Flatpak, marked as installed by hand: with the .debs gone, autoremove would take them. Software Next goes in
 # first, so a failed download leaves GNOME Software as it was; then the .debs are purged and pinned out. On Debian
-# that takes the gnome-core metapackage too, and what gnome-core installed stays.
+# that takes the gnome-core metapackage too, and what gnome-core installed stays. Inside an OS installer, which
+# runs the system part in a chroot, Linux does not let Flatpak set up the sandbox that unpacks Software Next's
+# extra data: GNOME Software stays until the system part runs again at the first boot, as the automated Debian
+# install does.
 step_software_next() {
 	local changed=0 keep=() package
 	if system_part; then
@@ -1431,6 +1434,10 @@ step_software_next() {
 		done
 		((${#keep[@]} == 0)) || sudo apt-mark manual "${keep[@]}" >/dev/null
 		if ! flatpak_version "$software_next" --system >/dev/null; then
+			if in_chroot; then
+				notice "Software Next installs at the next start: Flatpak cannot set up its sandbox inside the installer"
+				return 0
+			fi
 			info "Installing Software Next from FlatPark..."
 			sudo flatpak install --system --noninteractive flatpark "$software_next"
 		fi
@@ -1438,6 +1445,11 @@ step_software_next() {
 		ok "Software Next $(flatpak_version "$software_next" --system) from FlatPark in place of GNOME Software"
 	fi
 	! user_part || add_user_flathub
+}
+
+# Succeeds inside a chroot, such as an OS installer's: ischroot comes with Debian and Ubuntu.
+in_chroot() {
+	command -v ischroot >/dev/null && ischroot
 }
 
 # BudsLink shows the battery of Bluetooth earbuds and their case, and sets their noise control. It is a Flatpak
