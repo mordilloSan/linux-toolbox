@@ -24,7 +24,7 @@ jobs:
       group: ${{ github.workflow }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - name: Require passing checks
         env:
@@ -55,48 +55,34 @@ jobs:
           bash -n dist/install.sh
           cp installers/debian-preseed.cfg installers/debian-late.sh dist/
           sh -n dist/debian-late.sh
+      # The installer image for Debian testing: Debian's weekly netinst, checked against its signed checksums, with
+      # the answers, debian-late.sh and install.sh inside. Nothing from it runs here: xorriso reads it and writes the
+      # image. It is built before the release is published, because a published release is immutable; an image that
+      # does not build leaves the release without one, rather than stopping it.
+      - name: Build Debian installer image
+        id: image
+        continue-on-error: true
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends xorriso cpio
+          installers/build-debian-iso.sh dist/install.sh dist/linux-toolbox-debian-testing-amd64.iso
+          (cd dist && sha256sum linux-toolbox-debian-testing-amd64.iso >linux-toolbox-debian-testing-amd64.iso.sha256)
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          IMAGE_OUTCOME: ${{ steps.image.outcome }}
         run: |
+          files=(dist/install.sh dist/debian-preseed.cfg dist/debian-late.sh)
+          if [[ $IMAGE_OUTCOME == success ]]; then
+            files+=(dist/linux-toolbox-debian-testing-amd64.iso dist/linux-toolbox-debian-testing-amd64.iso.sha256)
+          else
+            echo '::warning::The Debian installer image did not build, so this release has none.'
+          fi
           release_args=()
           [[ "$RELEASE_TAG" == *-* ]] && release_args+=(--prerelease)
           # The release PR body holds the grouped changelog written by gh-release-flow open-pr.
           if [[ -n $PR_BODY ]]; then release_args+=(--notes "$PR_BODY"); else release_args+=(--generate-notes); fi
           # Without --title, a release with --notes has no name; name it after its tag.
-          gh release create "$RELEASE_TAG" dist/install.sh dist/debian-preseed.cfg dist/debian-late.sh --title "$RELEASE_TAG" --target "$MERGE_SHA" "${release_args[@]}"
-
-  image:
-    name: Publish Debian installer image
-    # After the release, so an image that does not build leaves the release and its files as they are.
-    needs: release
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
-          persist-credentials: false
-      - name: Install image tools
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends xorriso cpio
-      # Debian's weekly testing netinst, checked against its signed checksums. Nothing from it runs here: xorriso
-      # reads it and writes the image with the answers, debian-late.sh and the release's install.sh inside.
-      - name: Build image
-        env:
-          RELEASE_BRANCH: ${{ github.event.pull_request.head.ref }}
-        run: |
-          printf 'RELEASE_TAG=%s\n' "${RELEASE_BRANCH#dev/}" >> "$GITHUB_ENV"
-          mkdir dist
-          bash bundle >dist/install.sh
-          installers/build-debian-iso.sh dist/install.sh dist/linux-toolbox-debian-testing-amd64.iso
-          (cd dist && sha256sum linux-toolbox-debian-testing-amd64.iso >linux-toolbox-debian-testing-amd64.iso.sha256)
-      - name: Upload image
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release upload "$RELEASE_TAG" dist/linux-toolbox-debian-testing-amd64.iso \
-            dist/linux-toolbox-debian-testing-amd64.iso.sha256 --repo "$GITHUB_REPOSITORY"
+          gh release create "$RELEASE_TAG" "${files[@]}" --title "$RELEASE_TAG" --target "$MERGE_SHA" "${release_args[@]}"
