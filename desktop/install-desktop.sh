@@ -1614,10 +1614,12 @@ step_vscode() {
 sources_claude_desktop() {
 	local key=/usr/share/keyrings/claude-desktop-archive-keyring.asc
 	if ! kept_source claude-desktop.list 'downloads\.claude\.ai/claude-desktop/apt' 'Claude Desktop'; then
-		# No fingerprint to pin: the key is trusted as served over HTTPS from downloads.claude.ai.
+		# No fingerprint to pin: the key is trusted as served over HTTPS from downloads.claude.ai. Only this
+		# machine's architecture: with arm64 listed as well, apt reads that index too, and Software, given two
+		# packages of the one name, shows Claude Desktop as installed and to be updated.
 		install_key https://downloads.claude.ai/claude-desktop/key.asc "$key"
 		write_root_file /etc/apt/sources.list.d/claude-desktop.list \
-			"deb [arch=amd64,arm64 signed-by=$key] https://downloads.claude.ai/claude-desktop/apt/stable stable main"
+			"deb [arch=$(dpkg --print-architecture) signed-by=$key] https://downloads.claude.ai/claude-desktop/apt/stable stable main"
 	fi
 }
 

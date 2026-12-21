@@ -2946,26 +2946,35 @@ EOF
 	[[ $(stat -c %a "$root/fs/etc/apt/keyrings/packages.microsoft.asc") == 644 ]]
 	diff -u <(printf '%s\n' 'Types: deb' 'URIs: https://packages.microsoft.com/repos/code' 'Suites: stable' 'Components: main' \
 		'Architectures: amd64' "Signed-By: $root/fs/etc/apt/keyrings/packages.microsoft.asc") "$root/fs/etc/apt/sources.list.d/vscode.sources"
-	[[ $(<"$root/fs/etc/apt/sources.list.d/claude-desktop.list") == "deb [arch=amd64,arm64 signed-by=$root/fs/usr/share/keyrings/claude-desktop-archive-keyring.asc] https://downloads.claude.ai/claude-desktop/apt/stable stable main" ]]
+	[[ $(<"$root/fs/etc/apt/sources.list.d/claude-desktop.list") == "deb [arch=amd64 signed-by=$root/fs/usr/share/keyrings/claude-desktop-archive-keyring.asc] https://downloads.claude.ai/claude-desktop/apt/stable stable main" ]]
 	grep -Fqx 'code code/add-microsoft-repo boolean false' "$root/log"
 	if grep -Eq '^apt-get .*install.* (code|claude-desktop)( |$)' "$root/log"; then
 		return 1
 	fi
-	catalog="$root/fs/var/lib/swcatalog/xml/linux-toolbox.xml"
-	[[ $(grep -c '<component ' "$catalog") == 2 ]]
-	grep -Fq '<pkgname>code</pkgname>' "$catalog"
+	# Each its own catalogue, whose origin, the repository's address, is the source Software names, with the
+	# package's icon where Software looks for that origin's icons.
+	catalogs="$root/fs/var/lib/swcatalog"
+	catalog="$catalogs/xml/downloads.claude.ai.xml"
+	[[ $(ls "$catalogs/xml") == $'downloads.claude.ai.xml\npackages.microsoft.com.xml' ]]
+	grep -Fq '<components version="1.0" origin="packages.microsoft.com">' "$catalogs/xml/packages.microsoft.com.xml"
+	grep -Fq '<pkgname>code</pkgname>' "$catalogs/xml/packages.microsoft.com.xml"
+	grep -Fq '<components version="1.0" origin="downloads.claude.ai">' "$catalog"
 	grep -Fq '<pkgname>claude-desktop</pkgname>' "$catalog"
+	for icon in packages.microsoft.com/128x128/com.microsoft.VSCode.png downloads.claude.ai/128x128/com.anthropic.Claude.png; do
+		[[ $(head -c 8 "$catalogs/icons/$icon" | od -An -tx1 | tr -d ' \n') == 89504e470d0a1a0a ]]
+	done
 	if command -v appstreamcli >/dev/null; then
-		appstreamcli validate --no-net "$catalog" >/dev/null
+		appstreamcli validate --no-net "$catalogs"/xml/*.xml >/dev/null
 	fi
 	# A key that is not Microsoft's leaves VS Code out, with nothing of it written, and Claude Desktop is offered;
 	# with no key at all, neither is, there is no catalogue, and the install goes on to the toolbox.
 	rm -rf "$root/fs/etc/apt/keyrings" "$root/fs/usr/share/keyrings" "$root/fs/etc/apt/sources.list.d"/* "$root/fs/var/lib/swcatalog"
 	late_script
 	output=$(PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_INSTALLED='' MOCK_FINGERPRINT=0000 sh "$root/late.sh" 2>&1 >/dev/null)
-	[[ $output == 'debian-late: vscode is not offered in Software: its signing key could not be installed' ]]
+	[[ $output == 'debian-late: vscode is not offered in Software: its key, source or catalogue could not be written' ]]
 	[[ ! -e $root/fs/etc/apt/keyrings/packages.microsoft.asc && ! -e $root/fs/etc/apt/sources.list.d/vscode.sources ]]
-	[[ -s $root/fs/etc/apt/sources.list.d/claude-desktop.list && $(grep -c '<component ' "$catalog") == 1 ]]
+	[[ -s $root/fs/etc/apt/sources.list.d/claude-desktop.list && $(ls "$catalogs/xml") == downloads.claude.ai.xml ]]
+	[[ ! -e $catalogs/icons/packages.microsoft.com ]]
 	rm -rf "$root/fs/usr/share/keyrings" "$root/fs/etc/apt/sources.list.d"/* "$root/fs/var/lib/swcatalog"
 	late_script
 	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_INSTALLED='' MOCK_NO_KEY=https sh "$root/late.sh" 2>/dev/null
