@@ -1,4 +1,4 @@
-.PHONY: help check test test-toolbox test-iso bundle iso boot-test dhruva dhruva-fixes
+.PHONY: help check test test-toolbox test-iso bundle setup iso boot-test dhruva dhruva-fixes
 .DEFAULT_GOAL := help
 
 # Read here, before any include, so it names this file even when MAKEFILES loads others.
@@ -37,6 +37,16 @@ bundle: ## Build a release's single-file installer, dist/install.sh
 	@mkdir -p dist
 	@bash bundle >dist/install.sh
 	@echo ' $(ok) dist/install.sh: $(words $(wildcard common/*.sh desktop/*.sh server/*.sh)) files inside'
+
+# What make iso and make boot-test need, from apt: xorriso and the tools the image is built with, and QEMU with
+# OVMF's firmware (UEFI) and netpbm (the pictures as PNG) to start it.
+SETUP_PACKAGES := xorriso cpio jq curl gnupg gpgv apt-utils debian-archive-keyring qemu-system-x86 ovmf netpbm
+
+setup: ## Install what make iso and make boot-test need (xorriso, QEMU, OVMF), with apt
+	@command -v apt-get >/dev/null || { echo 'make setup needs apt (Debian, Ubuntu and their derivatives).' >&2; exit 1; }
+	@sudo apt-get install -y --no-install-recommends $(SETUP_PACKAGES)
+	@echo ' $(ok) setup: $(SETUP_PACKAGES)'
+	@[ -w /dev/kvm ] || echo ' /dev/kvm is not yours to use: make boot-test will emulate the processor, which is slow. Add yourself to the kvm group and log in again.'
 
 iso: check test-iso bundle ## Build the installer image for Debian testing, dist/linux-toolbox-debian-testing-amd64.iso
 	@installers/build-debian-iso.sh dist/install.sh dist/linux-toolbox-debian-testing-amd64.iso
