@@ -2886,12 +2886,14 @@ EOF
 		ln -s mock "$root/bin/$file"
 	done
 	# Each initrd has the folder of its kernel's modules, in /lib or in /usr/lib; the graphical one has the
-	# installer's gtkrc too, which names its theme and font.
-	mkdir -p "$root/etc/gtk-2.0" "$root/lib/modules/$kernel" "$root/usr/lib/modules/$kernel"
+	# installer's gtkrc too, which names its theme and font, and Debian's banner.
+	mkdir -p "$root/etc/gtk-2.0" "$root/lib/modules/$kernel" "$root/usr/lib/modules/$kernel" "$root/usr/share/graphics"
+	echo "Debian's banner" >"$root/usr/share/graphics/logo_debian.png"
 	echo init >"$root/init"
 	printf '%s\n' 'gtk-theme-name = "Clearlooks"' 'gtk-font-name="DejaVu Sans 9"' >"$root/etc/gtk-2.0/gtkrc"
 	(cd "$root" && printf '%s\n' init lib lib/modules "lib/modules/$kernel" | cpio --quiet -o -H newc | gzip >"$iso/install.amd/initrd.gz")
-	(cd "$root" && printf '%s\n' init etc etc/gtk-2.0 etc/gtk-2.0/gtkrc usr usr/lib usr/lib/modules "usr/lib/modules/$kernel" |
+	(cd "$root" && printf '%s\n' init etc etc/gtk-2.0 etc/gtk-2.0/gtkrc usr usr/lib usr/lib/modules "usr/lib/modules/$kernel" \
+		usr/share usr/share/graphics usr/share/graphics/logo_debian.png |
 		cpio --quiet -o -H newc | gzip >"$iso/install.amd/gtk/initrd.gz")
 	printf '%s\n' "menuentry --hotkey=g 'Graphical install' {" "menuentry --hotkey=i 'Install' {" >"$iso/boot/grub/grub.cfg"
 	for file in 1 dark-1; do
@@ -2901,6 +2903,10 @@ EOF
 	printf '%s\n' 'label install' '	menu label ^Install' >"$iso/isolinux/txt.cfg"
 	# The menu's title starts with the character that makes the BIOS beep.
 	printf 'menu title \aDebian GNU/Linux installer menu (BIOS mode)\n' >"$iso/isolinux/menu.cfg"
+	# The look of the menus: the background of both, the chosen entry's in GRUB, and its colours in the BIOS menu.
+	echo "Debian's background" >"$iso/isolinux/splash.png"
+	echo "Debian's highlight" >"$iso/boot/grub/theme/hl_c.png"
+	printf 'menu color sel\t\t* #ffffffff #76a1d0ff *\nmenu color hotsel\t1;7;37;40 #ffffffff #76a1d0ff *\n' >"$iso/isolinux/stdmenu.cfg"
 	echo 'Debian GNU/Linux 13.8.0 "Trixie" - Official amd64 NETINST with firmware 20261121-09:46' >"$iso/.disk/info"
 	# md5sum.txt lists files that change, ones that do not (the kernel's module packages among them) and the
 	# file that says the base system is on the image.
@@ -2996,12 +3002,23 @@ EOF
 	grep -Fq 'SIL OPEN FONT LICENSE Version 1.1' installers/AdwaitaSans-LICENSE
 	grep -Fqx "$(md5sum <"$root/out/boot/grub/grub.cfg" | cut -d' ' -f1)  ./boot/grub/grub.cfg" "$root/out/md5sum.txt"
 	grep -Fqx '0123456789abcdef0123456789abcdef  ./install.amd/xen/initrd.gz' "$root/out/md5sum.txt"
-	diff -u <(printf '%s\n' "menuentry --hotkey=g 'Install Linux Toolbox' {" \
-		"menuentry --hotkey=i 'Install Linux Toolbox in text mode' {") "$root/out/boot/grub/grub.cfg"
-	[[ $(<"$root/out/boot/grub/theme/dark-1") == 'title-text: "Linux Toolbox, based on Debian testing"' ]]
-	grep -Fqx '	menu label ^Install Linux Toolbox' "$root/out/isolinux/gtk.cfg"
-	grep -Fqx '	menu label Install Linux Toolbox in ^text mode' "$root/out/isolinux/txt.cfg"
-	[[ $(<"$root/out/isolinux/menu.cfg") == 'menu title Linux Toolbox installer, based on Debian' ]]
+	diff -u <(printf '%s\n' "menuentry --hotkey=g 'Install Tare' {" \
+		"menuentry --hotkey=i 'Install Tare in text mode' {") "$root/out/boot/grub/grub.cfg"
+	[[ $(<"$root/out/boot/grub/theme/dark-1") == 'title-text: "Tare, based on Debian testing"' ]]
+	grep -Fqx '	menu label ^Install Tare' "$root/out/isolinux/gtk.cfg"
+	grep -Fqx '	menu label Install Tare in ^text mode' "$root/out/isolinux/txt.cfg"
+	[[ $(<"$root/out/isolinux/menu.cfg") == 'menu title Tare installer, based on Debian' ]]
+	# Tare's look: its banner in the graphical installer alone, its background and brass in both menus. The
+	# pictures are 8-bit RGB PNGs of the sizes of Debian's, which is what the installer and the menus take.
+	cmp -s installers/tare-banner.png "$root/initrd/usr/share/graphics/logo_debian.png"
+	cmp -s installers/tare-banner.png "$root/initrd/usr/share/graphics/logo_debian_dark.png"
+	cmp -s installers/tare-splash.png "$root/out/isolinux/splash.png"
+	cmp -s installers/tare-highlight.png "$root/out/boot/grub/theme/hl_c.png"
+	diff -u <(printf 'menu color sel\t\t* #ff1e1e1e #ffe5a50a *\nmenu color hotsel\t1;7;37;40 #ff1e1e1e #ffe5a50a *\n') \
+		"$root/out/isolinux/stdmenu.cfg"
+	[[ $(od -An -tu1 -j16 -N10 installers/tare-banner.png | tr -s ' ') == ' 0 0 3 32 0 0 0 75 8 2' ]]
+	[[ $(od -An -tu1 -j16 -N10 installers/tare-splash.png | tr -s ' ') == ' 0 0 2 128 0 0 1 224 8 2' ]]
+	[[ $(od -An -tu1 -j16 -N10 installers/tare-highlight.png | tr -s ' ') == ' 0 0 0 20 0 0 0 20 8 2' ]]
 	# It stops at a tool's file that is not the one GitHub's list names.
 	echo other >"$root/cd/shfmt_v1_linux_amd64"
 	if output=$(MOCK_SIG=good "${build[@]}" 2>&1) || [[ $output != *"shfmt_v1_linux_amd64 does not match GitHub's SHA-256 digest."* ]]; then
