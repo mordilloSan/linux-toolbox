@@ -719,7 +719,11 @@ EOF
 	# writes nothing. With another accent it writes the colour beside your gtk.css for GTK 3, which gets one
 	# line in front of what it has; the rules are the dark ones in dark style. Back on blue, the colour goes
 	# and the line stays. A change of the accent or the style is taken, and one of another setting is not.
-	theme=("${run[@]}" sh "$root/home/.local/bin/gtk3-theme-auto")
+	# It also reads the rules an image's part left for every user, in /usr/local/share: here that is a folder of
+	# the test's, so that a machine set up from the image, which has those rules, gives the same result.
+	grep -Fq ' /usr/local/share; do' "$root/home/.local/bin/gtk3-theme-auto"
+	sed "s|/usr/local/share; do|$root/share; do|" "$root/home/.local/bin/gtk3-theme-auto" >"$root/gtk3-theme-auto"
+	theme=("${run[@]}" sh "$root/gtk3-theme-auto")
 	"${theme[@]}"
 	MOCK_ACCENT=blue "${theme[@]}"
 	[[ ! -e $root/home/.config/gtk-3.0 ]]
