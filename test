@@ -911,10 +911,10 @@ EOF
 	# its apt updates, is marked as installed by hand; Software Next goes in before the .debs are purged and pinned.
 	pin="$fs/etc/apt/preferences.d/linux-toolbox-no-gnome-software.pref"
 	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software-next) == $'software-next\tnot installed' ]]
-	# Inside an OS installer's chroot, where Flatpak cannot unpack it, GNOME Software stays for the first boot.
+	# Inside an OS installer's chroot, where Flatpak cannot unpack it, GNOME Software stays.
 	: >"$root/log"
 	output=$("${run[@]}" MOCK_CHROOT=1 LINUX_TOOLBOX_PART=system bash "$root/install-desktop.sh" software-next)
-	grep -Fq 'Software Next installs at the next start' <<<"$output"
+	grep -Fq 'Software Next is left for a run on the installed system' <<<"$output"
 	if grep -Eq '^flatpak install | purge ' "$root/log" || [[ -e $pin ]]; then
 		return 1
 	fi
@@ -2898,7 +2898,7 @@ EOF
 	)LC_MEASUREMENT=pt_PT.UTF-8 LC_NAME=pt_PT.UTF-8 LC_ADDRESS=pt_PT.UTF-8 LC_TELEPHONE=pt_PT.UTF-8" "$root/log"
 	# The toolbox's image part runs as root here, with the image's own list of items: the system's packages and
 	# files, and the desktop's settings as the defaults of every user, so nothing waits for a login.
-	items='packages shell prompt firefox libreoffice software-next software gnome extensions look boot'
+	items='packages shell prompt firefox libreoffice software gnome extensions look boot'
 	grep -Fqx "install.sh image desktop $items" "$root/log"
 	# With the image's downloads beside it (debian-hooks.sh puts them there), the toolbox is told where they are.
 	late_script
@@ -2992,30 +2992,11 @@ EOF
 	rm -rf "$root/fs/var/lib/linux-toolbox"
 	[[ ! -e $root/fs/tmp/linux-toolbox-install.sh && -s $root/fs/usr/local/share/linux-toolbox/install.sh ]]
 	[[ ! -e $root/fs/etc/xdg && ! -e $root/fs/usr/local/libexec/linux-toolbox/first-login ]]
-	# The first start runs the one item the installer cannot (Software Next), before the login screen, under one
-	# fixed line on the boot screen. A run that fails is tried again at the next start, three times in all; one that works turns
-	# the service off.
-	output=$(<"$root/fs/etc/systemd/system/linux-toolbox-first-boot.service")
-	[[ $output == *"ExecStart=$root/fs/usr/local/libexec/linux-toolbox/first-boot"* && $output == *'Before=display-manager.service'* ]]
-	[[ $output == *$'\nEnvironment=HOME=/root\n'* ]]
-	grep -Fqx 'systemctl enable linux-toolbox-first-boot.service' "$root/log"
-	shellcheck -s sh "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
-	: >"$root/log"
-	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_FAIL=image "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
-	diff -u <(printf '%s\n' 'plymouth display-message --text=Finishing the setup...' 'install.sh image desktop software-next') "$root/log"
-	[[ -e $root/fs/var/log/linux-toolbox/first-boot.failed && $(<"$root/fs/var/lib/linux-toolbox/first-boot-tries") == 1 ]]
-	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_FAIL=image "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
-	if grep -q '^systemctl disable' "$root/log"; then
+	# Nothing is left for the first start: no service, and no script of one.
+	[[ ! -e $root/fs/etc/systemd/system/linux-toolbox-first-boot.service && ! -e $root/fs/usr/local/libexec/linux-toolbox ]]
+	if grep -q '^systemctl enable' "$root/log"; then
 		return 1
 	fi
-	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_FAIL=image "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
-	grep -Fqx 'systemctl disable linux-toolbox-first-boot.service' "$root/log"
-	[[ $(<"$root/fs/var/lib/linux-toolbox/first-boot-tries") == 3 ]]
-	: >"$root/log"
-	echo 1 >"$root/fs/var/lib/linux-toolbox/first-boot-tries"
-	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
-	grep -Fqx 'systemctl disable linux-toolbox-first-boot.service' "$root/log"
-	[[ ! -e $root/fs/var/log/linux-toolbox/first-boot.failed && ! -e $root/fs/var/lib/linux-toolbox/first-boot-tries ]]
 	# It deletes itself from the new system.
 	[[ ! -e $root/late.sh ]]
 	# A country with several languages gives its main one, and one named by another language's code its own; a
@@ -3073,7 +3054,7 @@ EOF
 	[[ ! -e $themes/tare && ! -e $root/fs/tmp/linux-toolbox-boot.png ]]
 	rm -rf "$root/fs/sys"
 	unset -f late_script
-	pass 'Debian install: answers, installer hooks, GNOME apps left out and kept, formats, toolbox image part, first boot, boot screen'
+	pass 'Debian install: answers, installer hooks, GNOME apps left out and kept, formats, toolbox image part, boot screen'
 }
 
 # The installer image: Debian's netinst, checked against its signed checksums, with the answers and the three

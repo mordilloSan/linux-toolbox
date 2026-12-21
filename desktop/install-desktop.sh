@@ -1729,8 +1729,7 @@ step_software() {
 # first, so a failed download leaves GNOME Software as it was; then the .debs are purged and pinned out. On Debian
 # that takes the gnome-core metapackage too, and what gnome-core installed stays. Inside an OS installer, which
 # runs the system part in a chroot, Linux does not let Flatpak set up the sandbox that unpacks Software Next's
-# extra data: GNOME Software stays until the system part runs again at the first boot, as the automated Debian
-# install does.
+# extra data: GNOME Software stays, and the item waits for a run on the installed system.
 step_software_next() {
 	local changed=0 keep=() package
 	if system_part; then
@@ -1742,7 +1741,7 @@ step_software_next() {
 		((${#keep[@]} == 0)) || sudo apt-mark manual "${keep[@]}" >/dev/null
 		if ! flatpak_version "$software_next" --system >/dev/null; then
 			if in_chroot; then
-				notice "Software Next installs at the next start: Flatpak cannot set up its sandbox inside the installer"
+				notice "Software Next is left for a run on the installed system: Flatpak cannot set up its sandbox inside the installer"
 				return 0
 			fi
 			info "Installing Software Next from FlatPark..."
