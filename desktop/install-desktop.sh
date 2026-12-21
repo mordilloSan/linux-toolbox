@@ -28,16 +28,17 @@
 #   extensions      Bluetooth Battery Meter, Hide Top Bar, No overview at start-up and Vitals (left off) from
 #                   extensions.gnome.org, with the settings of every extension the toolbox installs and, on
 #                   Ubuntu, the Ubuntu logo on the dock's Show Apps button
-#   look           Adwaita in every app (following light/dark), minimize/maximize buttons, Super+D to show
-#                   the desktop, and Firefox, Claude and VS Code pinned to the dock; on Ubuntu also Yaru
-#                   icons, the orange accent and Ubuntu's wallpaper
+#   look           Adwaita in every app (following light/dark and the accent colour), minimize/maximize buttons,
+#                   Super+D to show the desktop, and Firefox, Claude and VS Code pinned to the dock; on Ubuntu
+#                   also Yaru icons, the orange accent and Ubuntu's wallpaper
 #   yaru            Not on Ubuntu, where the look step does it. Ubuntu's look on Debian and Fedora: Yaru from the
 #                   distribution's own packages, with its icons and the orange accent set; its GTK theme, Shell
 #                   theme and sounds are installed for you to choose. The one step that runs with dnf, and
 #                   the one that no install takes by itself: it runs when you ask for it
 #   boot            Debian only. The maker's logo from the firmware while the system starts (Plymouth's bgrt
 #                   theme, as on Ubuntu and Fedora) in place of the kernel's messages, and the GRUB menu hidden
-#                   (Esc during its one second brings it up)
+#                   (Esc during its one second brings it up). Installed from the Tare image, the theme is
+#                   Tare's, with its mark
 #   updaters        Ubuntu only. Remove Ubuntu's Software Updater, its notices and its release-upgrade
 #                   window, where GNOME Software shows the updates
 #   debloat         Ubuntu only. Remove telemetry, crash reporters, server and VM packages, the Help app,
@@ -50,8 +51,9 @@
 # Runs as your regular user, since GNOME settings belong to the user; it uses sudo for system changes. In an
 # image's part (LINUX_TOOLBOX_PART=image) it runs as root, and what a step would set up for you, it sets up as
 # the defaults of every user: extensions, launchers and icons in /usr/local/share, settings in a dconf database
-# of the system (/etc/dconf/db/linux_toolbox.d), the theme service for every user. What belongs to one account
-# alone is left out there: a Firefox profile, VS Code's extension, a Flathub remote of your own, gtk.css.
+# of the system (/etc/dconf/db/linux_toolbox.d), the theme service for every user, gtk.css in /etc/skel and in
+# the home of each account that has none. What belongs to one account alone is left out there: a Firefox
+# profile, VS Code's extension.
 set -euo pipefail
 
 # install.sh puts lib.sh in front of this script. On its own, the script reads the copy beside it (the two
@@ -146,8 +148,10 @@ unset linux_toolbox_option
 EOF
 )
 gnome_extensions=(dhruva@narkagni appindicatorsupport@rgcjonas.gmail.com)
-# Where extensions installed for every user are; your own are under your home (extension_dir).
+# Where extensions installed for every user are, the distribution's and then an image part's; your own are under
+# your home (extension_dir).
 system_extensions=/usr/share/gnome-shell/extensions
+local_extensions=/usr/local/share/gnome-shell/extensions
 # The Ubuntu installer's own setting, which the installed system keeps: it clears Super+Up and Super+Down
 # (maximize and restore), so that the installer's window stays as it is. No package owns the file.
 installer_override=/usr/share/glib-2.0/schemas/20_ubuntu-desktop-installer-wm.gschema.override
@@ -259,18 +263,27 @@ gnome_software_debs=(gnome-software gnome-software-common gnome-software-plugin-
 # /usr/share for extensions, launchers and icons.
 ! image_part || export XDG_DATA_HOME=$image_root/usr/local/share
 data_home=${XDG_DATA_HOME:-$HOME/.local/share}
-# The service that has GTK 3 apps follow the light/dark style, and its program as the service names it.
+# The service that has GTK 3 apps follow the light/dark style and the accent colour, and its program as the
+# service names it.
 theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
+# The same service for every user, as an image's part writes it.
+system_theme_service=$image_root/etc/systemd/user/gtk3-theme-auto.service
 theme_program=$HOME/.local/bin/gtk3-theme-auto
 theme_exec=%h/.local/bin/gtk3-theme-auto
 theme_condition=
 if image_part; then
-	theme_service=$image_root/etc/systemd/user/gtk3-theme-auto.service
+	theme_service=$system_theme_service
 	theme_exec=/usr/local/libexec/linux-toolbox/gtk3-theme-auto
 	theme_program=$image_root$theme_exec
 	# Not for the login screen, which is a desktop session of a system account.
 	theme_condition=$'\nConditionUser=!@system'
 fi
+# GTK 3's Adwaita has its blue written out in each rule, so GTK 3 apps do not follow GNOME's accent colour by
+# themselves. The look step writes those rules again here, light and dark, with a colour's name where the blue
+# was (gtk3_accent_rules), and the theme service gives that name the accent's colour. GTK 3's library, under
+# system_usr, holds the theme's style sheets.
+system_usr=/usr
+accent_rules=$data_home/linux-toolbox
 # An image's part collects the settings its steps write in a dconf database of its own, and publishes them as a
 # database of the system, which gives every user's settings their defaults.
 defaults_dir=$image_root/var/lib/linux-toolbox/defaults
@@ -605,8 +618,150 @@ gnome_set() {
 	fi
 }
 
+# From one of Adwaita's GTK 3 style sheets, read as input: every rule that carries the theme's blue, with only
+# the declarations that have it, and @linux_toolbox_accent where the blue was. A darker or lighter blue becomes
+# that colour mixed with black or white, as much as gives the theme's own shade when the colour is its blue.
+# The colour names the theme gives an app's own style sheet (theme_selected_bg_color) follow. Fails when the
+# sheet has no such rule. awk reads the fractions as the C locale does.
+gtk3_accent_rules() {
+	# shellcheck disable=SC2016 # awk's own $0
+	LC_ALL=C awk '
+		function hexval(text, i, value) {
+			value = 0
+			text = tolower(text)
+			for (i = 1; i <= length(text); i++) value = value * 16 + index("0123456789abcdef", substr(text, i, 1)) - 1
+			return value
+		}
+		# Whether a colour is one of the blues of the theme: its hue, and enough of it to tell from a grey.
+		function is_accent(r, g, b, max, min, hue) {
+			max = r > g ? r : g
+			if (b > max) max = b
+			min = r < g ? r : g
+			if (b < min) min = b
+			if (max == 0 || (max - min) / max < 0.35 || max != b) return 0
+			hue = 4 + (r - g) / (max - min)
+			return hue >= 3.3 && hue <= 4.02
+		}
+		function distance(r, g, b, r2, g2, b2, d, e) {
+			d = r > r2 ? r - r2 : r2 - r
+			e = g > g2 ? g - g2 : g2 - g
+			if (e > d) d = e
+			e = b > b2 ? b - b2 : b2 - b
+			return e > d ? e : d
+		}
+		# The name that stands for a blue: the accent itself, or the accent mixed with as much black or white as
+		# brings the blue of the theme closest to this one.
+		function name_of(r, g, b, key, p, d, best, found) {
+			key = r "," g "," b
+			if (key in names) return names[key]
+			best = distance(r, g, b, base_r, base_g, base_b)
+			found = "linux_toolbox_accent"
+			for (p = 1; p <= 99; p++) {
+				d = distance(r, g, b, base_r * (100 - p) / 100, base_g * (100 - p) / 100, base_b * (100 - p) / 100)
+				if (d < best) {
+					best = d
+					found = sprintf("linux_toolbox_accent_k%02d", p)
+				}
+				d = distance(r, g, b, base_r + (255 - base_r) * p / 100, base_g + (255 - base_g) * p / 100,
+					base_b + (255 - base_b) * p / 100)
+				if (d < best) {
+					best = d
+					found = sprintf("linux_toolbox_accent_w%02d", p)
+				}
+			}
+			if (found != "linux_toolbox_accent" && !(found in defined)) {
+				defined[found] = 1
+				defines = defines sprintf("@define-color %s mix(@linux_toolbox_accent, %s, 0.%s);\n", found,
+					found ~ /_k..$/ ? "black" : "white", substr(found, length(found) - 1))
+			}
+			return names[key] = found
+		}
+		# A declaration with the names of the accent where its blues were, or nothing when it has no blue.
+		function recoloured(text, out, hit, token, part, n, r, g, b) {
+			out = ""
+			hit = 0
+			while (match(text, /#[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]|rgba?\([^()]*\)/)) {
+				token = substr(text, RSTART, RLENGTH)
+				out = out substr(text, 1, RSTART - 1)
+				text = substr(text, RSTART + RLENGTH)
+				if (token ~ /^#/) {
+					r = hexval(substr(token, 2, 2))
+					g = hexval(substr(token, 4, 2))
+					b = hexval(substr(token, 6, 2))
+					n = 3
+				} else {
+					n = split(token, part, /[(), ]+/) - 2
+					r = part[2] + 0
+					g = part[3] + 0
+					b = part[4] + 0
+				}
+				if ((n != 3 && n != 4) || !is_accent(r, g, b)) {
+					out = out token
+					continue
+				}
+				hit = 1
+				out = out (n == 4 ? "alpha(@" name_of(r, g, b) ", " part[5] ")" : "@" name_of(r, g, b))
+			}
+			return hit ? out text : ""
+		}
+		{ sheet = sheet $0 "\n" }
+		END {
+			gsub(/\/\*[^*]*\*+([^\/*][^*]*\*+)*\//, "", sheet)
+			# The blue of the theme, which every other blue is told from.
+			if (!match(sheet, /@define-color theme_selected_bg_color #[0-9a-fA-F]+/)) exit 1
+			base = substr(sheet, RSTART + RLENGTH - 6, 6)
+			base_r = hexval(substr(base, 1, 2))
+			base_g = hexval(substr(base, 3, 2))
+			base_b = hexval(substr(base, 5, 2))
+			blocks = split(sheet, block, "}")
+			for (rule = 1; rule <= blocks; rule++) {
+				at = index(block[rule], "{")
+				if (!at) {
+					# The names the theme gives its colours for the style sheet of an app, the ones that are blue.
+					count = split(block[rule], declaration, ";")
+					for (i = 1; i <= count; i++)
+						if (match(declaration[i], /@define-color [a-z_]+ /)) {
+							name = substr(declaration[i], RSTART, RLENGTH)
+							text = recoloured(substr(declaration[i], RSTART + RLENGTH))
+							if (text != "") named = named name text ";\n"
+						}
+					continue
+				}
+				selector = substr(block[rule], 1, at - 1)
+				gsub(/[ \t\r\n]+/, " ", selector)
+				sub(/^ /, "", selector)
+				sub(/ $/, "", selector)
+				# Not the steps of an animation, nor what holds them.
+				if (selector == "" || selector ~ /^(@|from$|to$|[0-9.]+%$)/) continue
+				count = split(substr(block[rule], at + 1), declaration, ";")
+				body = ""
+				for (i = 1; i <= count; i++) {
+					gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", declaration[i])
+					text = recoloured(declaration[i])
+					if (text != "") body = body " " text ";"
+				}
+				if (body != "") out = out selector " {" body " }\n"
+			}
+			if (out == "") exit 1
+			printf "%s%s%s", defines, out, named
+		}'
+}
+
 extension_dir() {
 	echo "$data_home/gnome-shell/extensions/$1"
+}
+
+# Where an extension is installed: your own copy, which GNOME Shell loads first, or else the one for every user,
+# as an image's part or a package installs it. Fails when it is in none of them.
+installed_extension_dir() {
+	local dir
+	for dir in "$(extension_dir "$1")" "$local_extensions/$1" "$system_extensions/$1"; do
+		[[ ! -d $dir ]] || {
+			echo "$dir"
+			return 0
+		}
+	done
+	return 1
 }
 
 # The half of a step that sets up the desktop: yours, or in an image's part every user's, once the settings
@@ -797,11 +952,12 @@ index 4502ca7..4a1cdca 100644
          toggleShuffle() {
 DHRUVA_FIXES
 
-# Where one of the fixes stands in the installed Dhruva: in, fits (it can go in) or neither. A fix has to
-# match the lines it names exactly, since other lines of Dhruva look much like them.
+# Where one of the fixes stands in the installed Dhruva, your own copy or the one in the folder given: in, fits
+# (it can go in) or neither. A fix has to match the lines it names exactly, since other lines of Dhruva look much
+# like them.
 dhruva_fix_state() {
 	local dir
-	dir=$(extension_dir dhruva@narkagni)
+	dir=${2:-$(extension_dir dhruva@narkagni)}
 	if patch -d "$dir" -p1 -R -F0 -f -s --dry-run <<<"$1" >/dev/null 2>&1; then
 		echo in
 	elif patch -d "$dir" -p1 -N -F0 -f -s --dry-run <<<"$1" >/dev/null 2>&1; then
@@ -868,7 +1024,7 @@ extension_installed() {
 	local extension
 	for extension; do
 		[[ ! -d $(extension_dir "$extension") && ! -d $system_extensions/$extension &&
-			! -d /usr/local/share/gnome-shell/extensions/$extension ]] || return 0
+			! -d $local_extensions/$extension ]] || return 0
 	done
 	return 1
 }
@@ -896,7 +1052,7 @@ forget_missing_extensions() {
 forget_extension_settings() {
 	local root=/org/gnome/shell/extensions/ named dir cleared=()
 	named=$(grep -hos "path=[\"']${root}[^/\"']*/" "$data_home"/gnome-shell/extensions/*/schemas/*.xml \
-		"$system_extensions"/*/schemas/*.xml /usr/local/share/gnome-shell/extensions/*/schemas/*.xml \
+		"$system_extensions"/*/schemas/*.xml "$local_extensions"/*/schemas/*.xml \
 		"${installer_override%/*}"/*.xml || true)
 	[[ -n $named ]] || return 0
 	while IFS= read -r dir; do
@@ -1057,10 +1213,10 @@ old_unattended_left() {
 	return 1
 }
 
-# Succeeds when the Flatpak remote named (flathub) is a system-wide one, or with --user one of your account's. Not
-# a pipe: grep -q stops reading early, which pipefail would count.
+# Succeeds when the Flatpak remote named (flathub) is a system-wide one, which every user installs from. Not a
+# pipe: grep -q stops reading early, which pipefail would count.
 have_remote() {
-	grep -qx "$1" < <(flatpak remotes "${2:---system}" --columns=name 2>/dev/null)
+	grep -qx "$1" < <(flatpak remotes --system --columns=name 2>/dev/null)
 }
 
 # Print draws when GTK draws a JPEG XL file as an app icon, fails when it draws nothing, or nothing when it cannot
@@ -1089,8 +1245,6 @@ state_software() {
 		echo "$version, no Flathub"
 	elif ! have_remote flatpark; then
 		echo "$version, no FlatPark"
-	elif user_part && ! have_remote flathub --user; then
-		echo "$version, no Flathub for your account"
 	elif old_unattended_left; then
 		echo "$version, earlier update settings left"
 	else
@@ -1132,15 +1286,13 @@ state_software_next() {
 		echo 'not installed'
 	elif [[ ! -e $software_next_pin ]] || gnome_software_debs_left; then
 		echo "$version, GNOME Software .debs left"
-	elif user_part && ! have_remote flathub --user; then
-		echo "$version, no Flathub for your account"
 	else
 		echo "$version"
 	fi
 }
 
 state_gnome() {
-	local extension fixes=0
+	local extension dhruva fixes=0
 	have_gnome || {
 		echo 'GNOME not found'
 		return
@@ -1150,14 +1302,15 @@ state_gnome() {
 		return
 	fi
 	for extension in "${gnome_extensions[@]}"; do
-		[[ -d $(extension_dir "$extension") ]] || {
+		installed_extension_dir "$extension" >/dev/null || {
 			echo 'extensions missing'
 			return
 		}
 	done
 	if command -v patch >/dev/null; then
+		dhruva=$(installed_extension_dir dhruva@narkagni)
 		for extension in "${dhruva_fix_diffs[@]}"; do
-			[[ $(dhruva_fix_state "$extension") != fits ]] || fixes=$((fixes + 1))
+			[[ $(dhruva_fix_state "$extension" "$dhruva") != fits ]] || fixes=$((fixes + 1))
 		done
 	fi
 	case $fixes in
@@ -1174,7 +1327,7 @@ state_extensions() {
 		return
 	}
 	for extension in "${more_extensions[@]}"; do
-		[[ -d $(extension_dir "$extension") ]] || ((++absent))
+		installed_extension_dir "$extension" >/dev/null || ((++absent))
 	done
 	if ((absent)); then
 		echo "$absent to install"
@@ -1190,8 +1343,9 @@ state_look() {
 		echo 'GNOME not found'
 		return
 	}
-	# gtk3-tema-auto is the same service, as pos-instalacao.sh named it; the look step renames it.
-	if [[ -e $theme_service || -e ${theme_service%/*}/gtk3-tema-auto.service ]] &&
+	# gtk3-tema-auto is the same service, as pos-instalacao.sh named it; the look step renames it. An image's
+	# part has the service there for every user.
+	if [[ -e $theme_service || -e ${theme_service%/*}/gtk3-tema-auto.service || -e $system_theme_service ]] &&
 		[[ $(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null) == "'Adwaita"* ]]; then
 		echo applied
 	else
@@ -1246,6 +1400,17 @@ plymouth_theme() {
 	PATH=$PATH:/usr/sbin:/sbin plymouth-set-default-theme 2>/dev/null
 }
 
+# The boot screen's theme: Tare's, where its installer image made one (debian-late.sh), and else Plymouth's bgrt.
+# LINUX_TOOLBOX_PLYMOUTH_THEMES stands in for Plymouth's themes folder, for the tests.
+plymouth_themes=${LINUX_TOOLBOX_PLYMOUTH_THEMES:-/usr/share/plymouth/themes}
+boot_theme() {
+	if [[ -e $plymouth_themes/tare/tare.plymouth ]]; then
+		echo tare
+	else
+		echo bgrt
+	fi
+}
+
 # GRUB starts this system: its settings file is there. With systemd-boot or another loader it is not.
 uses_grub() { [[ -f $default_dir/grub ]]; }
 
@@ -1255,7 +1420,7 @@ state_boot() {
 		echo 'Debian only'
 		return
 	}
-	[[ $(plymouth_theme) == bgrt ]] || logo='no logo'
+	[[ $(plymouth_theme) == "$(boot_theme)" ]] || logo='no logo'
 	if ! uses_grub; then
 		menu='no GRUB'
 	elif [[ ! -f $grub_boot_file || $(<"$grub_boot_file") != "$grub_boot_settings" ]]; then
@@ -1449,10 +1614,12 @@ step_vscode() {
 sources_claude_desktop() {
 	local key=/usr/share/keyrings/claude-desktop-archive-keyring.asc
 	if ! kept_source claude-desktop.list 'downloads\.claude\.ai/claude-desktop/apt' 'Claude Desktop'; then
-		# No fingerprint to pin: the key is trusted as served over HTTPS from downloads.claude.ai.
+		# No fingerprint to pin: the key is trusted as served over HTTPS from downloads.claude.ai. Only this
+		# machine's architecture: with arm64 listed as well, apt reads that index too, and Software, given two
+		# packages of the one name, shows Claude Desktop as installed and to be updated.
 		install_key https://downloads.claude.ai/claude-desktop/key.asc "$key"
 		write_root_file /etc/apt/sources.list.d/claude-desktop.list \
-			"deb [arch=amd64,arm64 signed-by=$key] https://downloads.claude.ai/claude-desktop/apt/stable stable main"
+			"deb [arch=$(dpkg --print-architecture) signed-by=$key] https://downloads.claude.ai/claude-desktop/apt/stable stable main"
 	fi
 }
 
@@ -1492,10 +1659,13 @@ step_libreoffice() {
 }
 
 # Add a system-wide Flatpak remote, by its name, its title and the file that describes it, where it is missing.
+# The file comes through fetch_url, so an install from the installer image takes it from there, with no network.
 add_remote() {
+	local file=$tmp_dir/$1.flatpakrepo
 	have_remote "$1" && return 0
 	info "Adding $2..."
-	sudo flatpak remote-add --system --if-not-exists "$1" "$3"
+	fetch_url "$3" -o "$file"
+	sudo flatpak remote-add --system --if-not-exists "$1" "$file"
 	ok "$2 added"
 }
 
@@ -1505,16 +1675,6 @@ add_flatpak_remotes() {
 	command -v flatpak >/dev/null || apt_install flatpak
 	add_remote flathub Flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 	add_remote flatpark FlatPark https://dl.flatpark.org/flatpark.flatpakrepo
-}
-
-# FlatPark's setup guide adds Flathub for your account as well, beside the system-wide one, for its apps installed
-# for you alone. Each user adds it as themselves, with no sudo: root adding it would set it up for root.
-add_user_flathub() {
-	command -v flatpak >/dev/null || return 0
-	have_remote flathub --user && return 0
-	info "Adding Flathub for your account..."
-	flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-	ok "Flathub added for your account"
 }
 
 # See png_icons_content. Converts the icons there already, so they show without waiting for an apt update. Once
@@ -1539,7 +1699,8 @@ png_catalog_icons() {
 
 # GNOME Software from the distribution: on Ubuntu it takes the place of the App Center, a Snap that the Ubuntu
 # cleanup removes. Its Recommends bring the plugin that lists and updates apt packages; the Flatpak plugin adds
-# Flatpak apps, from Flathub and FlatPark, set up for every user, and Flathub for your account too.
+# Flatpak apps, from Flathub and FlatPark, set up for every user. Flathub for one account alone, beside the
+# system-wide one, is left to that account: an OS installer's image part cannot add it, and nothing here needs it.
 # unattended-upgrades goes back to the distribution's settings.
 step_software() {
 	local file
@@ -1560,7 +1721,6 @@ step_software() {
 			ok "GNOME Software $(deb_version gnome-software) with Flatpak, Flathub and FlatPark"
 		fi
 	fi
-	! user_part || add_user_flathub
 }
 
 # Software Next is GNOME Software built as a Flatpak, from FlatPark, installed for every user in place of the
@@ -1569,8 +1729,7 @@ step_software() {
 # first, so a failed download leaves GNOME Software as it was; then the .debs are purged and pinned out. On Debian
 # that takes the gnome-core metapackage too, and what gnome-core installed stays. Inside an OS installer, which
 # runs the system part in a chroot, Linux does not let Flatpak set up the sandbox that unpacks Software Next's
-# extra data: GNOME Software stays until the system part runs again at the first boot, as the automated Debian
-# install does.
+# extra data: GNOME Software stays, and the item waits for a run on the installed system.
 step_software_next() {
 	local changed=0 keep=() package
 	if system_part; then
@@ -1582,7 +1741,7 @@ step_software_next() {
 		((${#keep[@]} == 0)) || sudo apt-mark manual "${keep[@]}" >/dev/null
 		if ! flatpak_version "$software_next" --system >/dev/null; then
 			if in_chroot; then
-				notice "Software Next installs at the next start: Flatpak cannot set up its sandbox inside the installer"
+				notice "Software Next is left for a run on the installed system: Flatpak cannot set up its sandbox inside the installer"
 				return 0
 			fi
 			info "Installing Software Next from FlatPark..."
@@ -1591,7 +1750,6 @@ step_software_next() {
 		purge_and_block "${software_next_pin##*/}" "${gnome_software_debs[@]}"
 		ok "Software Next $(flatpak_version "$software_next" --system) from FlatPark in place of GNOME Software"
 	fi
-	! user_part || add_user_flathub
 }
 
 # Succeeds inside a chroot, such as an OS installer's: ischroot comes with Debian and Ubuntu.
@@ -1611,7 +1769,6 @@ step_budslink() {
 		fi
 		ok "BudsLink $(flatpak_version "$budslink")"
 	fi
-	! user_part || add_user_flathub
 }
 
 # Ubuntu's additions to GNOME Shell give way to GNOME's own: the Dhruva dock and AppIndicator from
@@ -1712,7 +1869,8 @@ step_extensions() {
 }
 
 step_look() {
-	local css=$HOME/.config/gtk-4.0/gtk.css css_text light dark
+	local css=$HOME/.config/gtk-4.0/gtk.css css_text light dark uid gid home dir file library='' accent=0 variant rules
+	local follows=''
 	have_gnome || {
 		notice "GNOME Shell not found; nothing to change"
 		return 0
@@ -1755,10 +1913,29 @@ windowcontrols {
 windowcontrols > button {
   margin: 0 1px;
 }'
-	# gtk.css is a file of your own, which no default stands in for: an image's part leaves the buttons as GTK
-	# spaces them.
-	if ! user_part; then
-		:
+	# gtk.css is a file of each account, which GTK 4 reads from no folder of the system. An image's part writes
+	# it where a new account's home is copied from, and into the home of each account that is there already
+	# and has none (an OS installer creates its user before it runs this): a gtk.css of their own is kept.
+	if image_part; then
+		css=$image_root/etc/skel/.config/gtk-4.0/gtk.css
+		mkdir -p "${css%/*}"
+		printf '%s\n' "$css_text" >"$css"
+		while IFS=: read -r _ _ uid gid _ home _; do
+			[[ $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ && $uid -ge 1000 && $uid -lt 60000 ]] || continue
+			[[ $home == /* && -d $image_root$home ]] || continue
+			css=$image_root$home/.config/gtk-4.0/gtk.css
+			[[ ! -e $css && ! -L $css ]] || continue
+			# The folders and the file are the account's own, as if it had made them.
+			for dir in "${css%/*/*}" "${css%/*}"; do
+				[[ -d $dir ]] || {
+					mkdir "$dir"
+					((EUID != 0)) || chown "$uid:$gid" "$dir"
+				}
+			done
+			printf '%s\n' "$css_text" >"$css"
+			((EUID != 0)) || chown "$uid:$gid" "$css"
+		done < <(cat "$image_root/etc/passwd" 2>/dev/null)
+		ok "Minimize, maximize and close buttons"
 	elif [[ ! -e $css || $(<"$css") == "$css_text" ]] || confirm "$css has other content. Replace it (backup in $css.bak)?"; then
 		[[ ! -e $css || $(<"$css") == "$css_text" ]] || backup_file "$css"
 		mkdir -p "${css%/*}"
@@ -1768,28 +1945,97 @@ windowcontrols > button {
 		notice "Kept $css"
 	fi
 
+	# GTK 3 apps do not follow GNOME's accent colour either. Their Adwaita is inside GTK 3's library: the rules
+	# that carry its blue go from there into two files, light and dark, which the service below has GTK 3 read
+	# with the accent's colour. They are those of the GTK 3 installed now; a run of this step writes them again.
+	for file in "$image_root$system_usr"/lib/*/libgtk-3.so.0 "$image_root$system_usr"/lib64/libgtk-3.so.0 \
+		"$image_root$system_usr"/lib/libgtk-3.so.0; do
+		[[ ! -f $file ]] || {
+			library=$file
+			break
+		}
+	done
+	if [[ -n $library ]] && command -v gresource >/dev/null; then
+		accent=1
+		mkdir -p "$accent_rules"
+		for variant in '' -dark; do
+			if rules=$(gresource extract "$library" "/org/gtk/libgtk/theme/Adwaita/gtk-contained$variant.css" 2>/dev/null |
+				gtk3_accent_rules); then
+				printf '%s\n' "$rules" >"$accent_rules/gtk3-accent$variant.css"
+			else
+				accent=0
+			fi
+		done
+	fi
+	((accent)) || notice "GTK 3's Adwaita could not be read; GTK 3 apps keep their blue whatever the accent colour"
+
 	# GTK 3 apps do not follow GNOME's light/dark style by themselves (Ubuntu's own settings switched Yaru
-	# and Yaru-dark). This user service switches Adwaita and Adwaita-dark whenever the style changes: yours, or in
-	# an image's part one that systemd starts for every user who logs in to a desktop.
+	# and Yaru-dark). This user service switches Adwaita and Adwaita-dark whenever the style changes, and gives
+	# them the accent colour whenever that changes: yours, or in an image's part one that systemd starts for
+	# every user who logs in to a desktop. The colour goes into a file of its own beside your gtk.css for GTK 3,
+	# which gets one line that asks for it, the first time the accent is another than blue. A GTK 3 app takes
+	# the colour when it starts; one in a Flatpak sandbox does not read these files.
 	mkdir -p "${theme_program%/*}" "${theme_service%/*}"
 	cat >"$theme_program" <<'EOF'
 #!/bin/sh
-# GTK 3 apps follow GNOME's light/dark style (written by linux-toolbox).
+# GTK 3 apps follow GNOME's light/dark style and its accent colour (written by linux-toolbox).
+css_dir=${XDG_CONFIG_HOME:-$HOME/.config}/gtk-3.0
+import='@import url("linux-toolbox-accent.css");'
 apply() {
 	case "$(gsettings get org.gnome.desktop.interface color-scheme)" in
-	"'prefer-dark'") theme=Adwaita-dark ;;
-	*) theme=Adwaita ;;
+	"'prefer-dark'") theme=Adwaita-dark rules=gtk3-accent-dark.css ;;
+	*) theme=Adwaita rules=gtk3-accent.css ;;
 	esac
 	[ "$(gsettings get org.gnome.desktop.interface gtk-theme)" = "'$theme'" ] ||
 		gsettings set org.gnome.desktop.interface gtk-theme "$theme"
+	# GNOME's accent colours, as its GTK 4 apps draw them. Blue is the theme's own, and so is the colour of a
+	# GNOME that has no such setting.
+	case "$(gsettings get org.gnome.desktop.interface accent-color 2>/dev/null)" in
+	"'teal'") colour='#2190a4' ;;
+	"'green'") colour='#3a944a' ;;
+	"'yellow'") colour='#c88800' ;;
+	"'orange'") colour='#ed5b00' ;;
+	"'red'") colour='#e62d42' ;;
+	"'pink'") colour='#d56199' ;;
+	"'purple'") colour='#9141ac' ;;
+	"'slate'") colour='#6f8396' ;;
+	*) colour= ;;
+	esac
+	# The theme's rules with a name for the colour, as linux-toolbox wrote them: yours, or every user's.
+	file=
+	for dir in "${XDG_DATA_HOME:-$HOME/.local/share}" /usr/local/share; do
+		[ -n "$file" ] || [ ! -f "$dir/linux-toolbox/$rules" ] || file=$dir/linux-toolbox/$rules
+	done
+	if [ -n "$colour" ] && [ -n "$file" ]; then
+		text="/* linux-toolbox: GTK 3 apps in GNOME's accent colour; written again when it or the style changes */
+@import url(\"$file\");
+@define-color linux_toolbox_accent $colour;"
+	elif [ -e "$css_dir/linux-toolbox-accent.css" ]; then
+		text='/* linux-toolbox: GTK 3 apps in their own blue; written again when the accent colour changes */'
+	else
+		return 0
+	fi
+	[ "$(cat "$css_dir/linux-toolbox-accent.css" 2>/dev/null)" = "$text" ] || {
+		mkdir -p "$css_dir"
+		printf '%s\n' "$text" >"$css_dir/linux-toolbox-accent.css"
+	}
+	# GTK 3 reads gtk.css: its first line asks for that file, and the rest of it stays as it is.
+	[ -z "$colour" ] || grep -qxF "$import" "$css_dir/gtk.css" 2>/dev/null || {
+		rest=$(cat "$css_dir/gtk.css" 2>/dev/null)
+		printf '%s\n' "$import" ${rest:+"$rest"} >"$css_dir/gtk.css"
+	}
 }
 apply
-gsettings monitor org.gnome.desktop.interface color-scheme | while read -r _; do apply; done
+gsettings monitor org.gnome.desktop.interface | while read -r key _; do
+	case $key in
+	color-scheme: | accent-color:) apply ;;
+	esac
+done
 EOF
 	chmod 755 "$theme_program"
 	cat >"$theme_service" <<EOF
 [Unit]
-Description=GTK 3 apps follow GNOME's light/dark style
+Description=GTK 3 apps follow GNOME's light/dark style and accent colour
 PartOf=graphical-session.target
 After=graphical-session.target$theme_condition
 
@@ -1820,11 +2066,11 @@ EOF
 	# The Ubuntu logo that this step linked onto Dash to Dock's Show Apps button before; Dhruva draws its own.
 	[[ ! -d $user_icons ]] || find "$user_icons" -type l -name 'view-app-grid-user-symbolic.*' -delete
 	! on_ubuntu || gnome_set org.gnome.desktop.interface accent-color orange
-	gnome_set org.gnome.desktop.sound theme-name freedesktop
+	((! accent)) || follows=' and the accent colour'
 	if on_ubuntu; then
-		ok "Adwaita following light/dark, Yaru icons, orange accent"
+		ok "Adwaita following light/dark$follows, Yaru icons, orange accent"
 	else
-		ok "Adwaita following light/dark"
+		ok "Adwaita following light/dark$follows"
 	fi
 
 	pin_to_dock firefox.desktop
@@ -1838,7 +2084,7 @@ EOF
 # the theme. A system that GRUB does not start keeps its own kernel options: splash goes there by hand.
 # Ubuntu's look where it is not the distribution's own: Yaru's icons and the orange accent, which the look step
 # keeps on Ubuntu. Debian and Fedora package Yaru themselves. Its GTK theme, Shell theme and sounds are installed
-# too and not set: the look step's Adwaita and sounds stay, as they do on Ubuntu. It is a matter of taste, so no
+# too and not set: the look step's Adwaita stays, as it does on Ubuntu. It is a matter of taste, so no
 # install takes it by itself (install.sh starts it unchecked in every scope).
 step_yaru() {
 	local packages package icons missing=()
@@ -1882,16 +2128,20 @@ step_yaru() {
 }
 
 step_boot() {
-	local changed=0
+	local changed=0 theme logo="the maker's logo"
 	on_debian || {
 		notice "The boot screen is for Debian; $distro_name has its own"
 		return 0
 	}
 	apt_install plymouth plymouth-themes
-	if [[ $(plymouth_theme) != bgrt ]]; then
-		info "Setting the maker's logo as the boot screen and rebuilding the initramfs..."
-		sudo plymouth-set-default-theme -R bgrt
-		ok "Boot screen set to the maker's logo"
+	theme=$(boot_theme)
+	if [[ $theme == tare ]]; then
+		logo="Tare's mark"
+	fi
+	if [[ $(plymouth_theme) != "$theme" ]]; then
+		info "Setting $logo as the boot screen and rebuilding the initramfs..."
+		sudo plymouth-set-default-theme -R "$theme"
+		ok "Boot screen set to $logo"
 	fi
 	if ! uses_grub; then
 		notice "GRUB does not start this system: add splash to the kernel options for the logo to show"
