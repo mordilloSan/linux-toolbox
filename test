@@ -1686,17 +1686,24 @@ EOF
 
 	# An interactive shell gets the history settings, with history -a added once however often the file is read,
 	# and Starship only once the prompt item has written its settings. The fake starship marks it started.
-	mkdir -p "$home/.local/bin"
+	# The settings for every user are read from the test's own folder, not this machine's /etc: first none, then
+	# those for every user, then your own.
+	mkdir -p "$home/.local/bin" "$home/etc"
 	printf '#!/bin/sh\necho starship_started=1\n' >"$home/.local/bin/starship"
 	chmod +x "$home/.local/bin/starship"
-	for expected in '50000|history -a||' "50000|history -a|$home/.config/linux-toolbox/starship.toml|1"; do
+	sed -i "s#/etc/linux-toolbox/starship.toml#$home/etc/starship.toml#" "$home/.config/linux-toolbox/bashrc"
+	for expected in '50000|history -a||' "50000|history -a|$home/etc/starship.toml|1" \
+		"50000|history -a|$home/.config/linux-toolbox/starship.toml|1"; do
 		# shellcheck disable=SC2016
 		output=$(env -i HOME="$home" PATH=/usr/bin:/bin bash --norc -ic '
 			. "$HOME/.config/linux-toolbox/bashrc"
 			. "$HOME/.config/linux-toolbox/bashrc"
 			printf "%s|%s|%s|%s\n" "$HISTSIZE" "$PROMPT_COMMAND" "${STARSHIP_CONFIG-}" "${starship_started-}"' 2>/dev/null)
 		[[ $output == "$expected" ]]
-		: >"$home/.config/linux-toolbox/starship.toml"
+		if [[ -e $home/etc/starship.toml ]]; then
+			: >"$home/.config/linux-toolbox/starship.toml"
+		fi
+		: >"$home/etc/starship.toml"
 	done
 	pass 'shell setup: one file for bash, nvm lines asked, nvm on first use, history, Starship'
 }
