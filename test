@@ -2649,7 +2649,7 @@ EOF
 # scripts in both initrds, the menus naming the toolbox, and md5sum.txt up to date. curl serves a fake
 # cdimage.debian.org, gpgv reports the signature MOCK_SIG asks for, and xorriso reads and writes a folder.
 test_debian_iso() {
-	local root="$test_dir/debian-iso" iso build output file
+	local root="$test_dir/debian-iso" iso build output file kernel=6.12.117+deb13-amd64 sum
 	iso="$root/netinst"
 	mkdir -p "$root/bin" "$root/cd" "$iso/install.amd/gtk" "$iso/boot/grub/theme" "$iso/isolinux" "$iso/.disk"
 	cat >"$root/bin/mock" <<'EOF'
@@ -2659,7 +2659,7 @@ curl) cp "$MOCK_CD/${!###*/}" "${@: -2:1}" ;;
 gpg) cat ;;
 gpgv)
 	[[ $MOCK_SIG != bad ]] || exit 1
-	fingerprint=F41D30342F3546695F65C66942468F4009EA8AC3
+	fingerprint=DF9B9C49EAA9298432589D76DA87E80D6294BE9B
 	[[ $MOCK_SIG != other ]] || fingerprint=0000000000000000000000000000000000000000
 	echo "[GNUPG:] VALIDSIG AEE99CA70C3EC4B31C7528430C5470136BD05CFB 2026-12-14 1 0 4 0 1 8 00 $fingerprint"
 	;;
@@ -2682,34 +2682,51 @@ EOF
 	for file in curl gpg gpgv xorriso; do
 		ln -s mock "$root/bin/$file"
 	done
-	# The graphical initrd has the installer's gtkrc, which names its theme and font.
-	mkdir -p "$root/etc/gtk-2.0"
+	# Each initrd has the folder of its kernel's modules, in /lib or in /usr/lib; the graphical one has the
+	# installer's gtkrc too, which names its theme and font.
+	mkdir -p "$root/etc/gtk-2.0" "$root/lib/modules/$kernel" "$root/usr/lib/modules/$kernel"
 	echo init >"$root/init"
 	printf '%s\n' 'gtk-theme-name = "Clearlooks"' 'gtk-font-name="DejaVu Sans 9"' >"$root/etc/gtk-2.0/gtkrc"
-	(cd "$root" && echo init | cpio --quiet -o -H newc | gzip >"$iso/install.amd/initrd.gz")
-	(cd "$root" && printf '%s\n' init etc etc/gtk-2.0 etc/gtk-2.0/gtkrc | cpio --quiet -o -H newc | gzip >"$iso/install.amd/gtk/initrd.gz")
+	(cd "$root" && printf '%s\n' init lib lib/modules "lib/modules/$kernel" | cpio --quiet -o -H newc | gzip >"$iso/install.amd/initrd.gz")
+	(cd "$root" && printf '%s\n' init etc etc/gtk-2.0 etc/gtk-2.0/gtkrc usr usr/lib usr/lib/modules "usr/lib/modules/$kernel" |
+		cpio --quiet -o -H newc | gzip >"$iso/install.amd/gtk/initrd.gz")
 	printf '%s\n' "menuentry --hotkey=g 'Graphical install' {" "menuentry --hotkey=i 'Install' {" >"$iso/boot/grub/grub.cfg"
 	for file in 1 dark-1; do
-		echo 'title-text: "Debian GNU/Linux testing"' >"$iso/boot/grub/theme/$file"
+		echo 'title-text: "Debian GNU/Linux 13.8.0"' >"$iso/boot/grub/theme/$file"
 	done
 	printf '%s\n' 'label installgui' '	menu label ^Graphical install' >"$iso/isolinux/gtk.cfg"
 	printf '%s\n' 'label install' '	menu label ^Install' >"$iso/isolinux/txt.cfg"
-	echo 'menu title _Debian GNU/Linux installer menu (BIOS mode)' >"$iso/isolinux/menu.cfg"
-	echo 'Debian GNU/Linux testing "Forky" - Official Snapshot amd64 NETINST 20261214-07:10' >"$iso/.disk/info"
-	# md5sum.txt lists files that change and one that does not.
-	printf '%s  ./%s\n' 0123456789abcdef0123456789abcdef install.amd/initrd.gz 0123456789abcdef0123456789abcdef \
+	# The menu's title starts with the character that makes the BIOS beep.
+	printf 'menu title \aDebian GNU/Linux installer menu (BIOS mode)\n' >"$iso/isolinux/menu.cfg"
+	echo 'Debian GNU/Linux 13.8.0 "Trixie" - Official amd64 NETINST with firmware 20261121-09:46' >"$iso/.disk/info"
+	# md5sum.txt lists files that change, ones that do not (the kernel's module packages among them) and the
+	# file that says the base system is on the image.
+	printf '%s  ./%s\n' d41d8cd98f00b204e9800998ecf8427e .disk/base_installable \
+		0123456789abcdef0123456789abcdef install.amd/initrd.gz 0123456789abcdef0123456789abcdef \
 		install.amd/gtk/initrd.gz 0123456789abcdef0123456789abcdef install.amd/xen/initrd.gz \
-		0123456789abcdef0123456789abcdef boot/grub/grub.cfg >"$iso/md5sum.txt"
+		0123456789abcdef0123456789abcdef boot/grub/grub.cfg \
+		0123456789abcdef0123456789abcdef "pool/main/l/linux-signed-amd64/kernel-image-$kernel-di_6.12.117-1_amd64.udeb" \
+		0123456789abcdef0123456789abcdef "pool/main/l/linux-signed-amd64/nic-modules-$kernel-di_6.12.117-1_amd64.udeb" \
+		0123456789abcdef0123456789abcdef "pool/main/l/linux-signed-amd64/scsi-core-modules-$kernel-di_6.12.117-1_amd64.udeb" \
+		>"$iso/md5sum.txt"
+	cp "$iso/md5sum.txt" "$root/md5sum.txt"
 	echo netinst >"$root/netinst.iso"
 	echo sig >"$root/cd/SHA256SUMS.sign"
-	printf '%s  debian-testing-amd64-netinst.iso\n' "$(sha256sum <"$root/netinst.iso" | cut -d' ' -f1)" >"$root/cd/SHA256SUMS"
+	# The checksums list the image by its version, among Debian Edu's and the Mac's.
+	sum=$(sha256sum <"$root/netinst.iso" | cut -d' ' -f1)
+	printf '%s  %s\n' "$sum" debian-13.8.0-amd64-netinst.iso "${sum//[0-9]/a}" debian-edu-13.8.0-amd64-netinst.iso \
+		"${sum//[0-9]/b}" debian-mac-13.8.0-amd64-netinst.iso >"$root/cd/SHA256SUMS"
 	echo 'echo toolbox' >"$root/install.sh"
 	build=(env PATH="$root/bin:$PATH" MOCK_CD="$root/cd" MOCK_ISO="$iso" MOCK_OUT="$root/out" MOCK_LOG="$root/log"
 		LINUX_TOOLBOX_NETINST="$root/netinst.iso" bash installers/build-debian-iso.sh "$root/install.sh" "$root/out.iso")
 	output=$(MOCK_SIG=good "${build[@]}")
-	[[ $output == "build-debian-iso: $root/out.iso, from Debian GNU/Linux testing \"Forky\" - Official Snapshot amd64 NETINST 20261214-07:10" ]]
+	[[ $output == "build-debian-iso: $root/out.iso, from Debian GNU/Linux 13.8.0 \"Trixie\" - Official amd64 NETINST with firmware 20261121-09:46" ]]
 	[[ $(<"$root/out.iso") == "image from $root/netinst.iso" ]]
-	grep -q -- "-outdev $root/out.iso .* -boot_image any replay$" "$root/log"
+	# The image is written without the file that says the base system is on it, and md5sum.txt no longer lists it.
+	grep -q -- "-outdev $root/out.iso .* -rm /.disk/base_installable -- -boot_image any replay$" "$root/log"
+	[[ $(grep -c . "$root/out/md5sum.txt") == 7 && $(<"$root/out/md5sum.txt") != *base_installable* ]]
+	# So the base system comes from the mirror, in the suite the answers name.
+	grep -Fqx 'd-i mirror/suite string testing' installers/debian-preseed.cfg
 	# Each initrd keeps what it had, with the answers and the three scripts added; md5sum.txt has its new sum.
 	for file in install.amd/initrd.gz install.amd/gtk/initrd.gz; do
 		rm -rf "$root/initrd"
@@ -2746,12 +2763,13 @@ EOF
 	grep -Fqx '	menu label ^Install Linux Toolbox' "$root/out/isolinux/gtk.cfg"
 	grep -Fqx '	menu label Install Linux Toolbox in ^text mode' "$root/out/isolinux/txt.cfg"
 	[[ $(<"$root/out/isolinux/menu.cfg") == 'menu title Linux Toolbox installer, based on Debian' ]]
-	# It stops at a bad signature, another key, an image the checksums do not list, and a menu that changed.
+	# It stops at a bad signature, another key, an image that is not the one the checksums list, checksums with no
+	# such image, kernel modules of another version than the installer's kernel, and a menu that changed.
 	rm "$root/out.iso"
 	if output=$(MOCK_SIG=bad "${build[@]}" 2>&1) || [[ $output != *'do not have a good signature'* ]]; then
 		return 1
 	fi
-	if output=$(MOCK_SIG=other "${build[@]}" 2>&1) || [[ $output != *'are not signed by the key F41D3034'* ]]; then
+	if output=$(MOCK_SIG=other "${build[@]}" 2>&1) || [[ $output != *'are not signed by the key DF9B9C49'* ]]; then
 		return 1
 	fi
 	echo changed >"$root/netinst.iso"
@@ -2759,6 +2777,19 @@ EOF
 		return 1
 	fi
 	echo netinst >"$root/netinst.iso"
+	cp "$root/cd/SHA256SUMS" "$root/SHA256SUMS"
+	sed -i '/  debian-13/d' "$root/cd/SHA256SUMS"
+	if output=$(MOCK_SIG=good "${build[@]}" 2>&1) ||
+		[[ $output != *"Debian's checksums do not list one debian-VERSION-amd64-netinst.iso."* ]]; then
+		return 1
+	fi
+	cp "$root/SHA256SUMS" "$root/cd/SHA256SUMS"
+	sed -i "s#nic-modules-$kernel-di#nic-modules-6.12.118+deb13-amd64-di#" "$iso/md5sum.txt"
+	if output=$(MOCK_SIG=good "${build[@]}" 2>&1) || [[ $output != *"debian-13.8.0-amd64-netinst.iso does not fit together: the installer in /install.amd/initrd.gz has the kernel $kernel, and the image's kernel modules are for 6.12.117+deb13-amd64, 6.12.118+deb13-amd64."* ]]; then
+		return 1
+	fi
+	[[ ! -e $root/out.iso ]]
+	cp "$root/md5sum.txt" "$iso/md5sum.txt"
 	echo "menuentry 'Graphical install' {" >"$iso/boot/grub/grub.cfg"
 	if output=$(MOCK_SIG=good "${build[@]}" 2>&1) ||
 		[[ $output != *"/boot/grub/grub.cfg no longer has: menuentry --hotkey=g 'Graphical install'"* ]]; then
@@ -2766,13 +2797,20 @@ EOF
 	fi
 	[[ ! -e $root/out.iso ]]
 	printf '%s\n' "menuentry --hotkey=g 'Graphical install' {" "menuentry --hotkey=i 'Install' {" >"$iso/boot/grub/grub.cfg"
-	(cd "$root" && echo init | cpio --quiet -o -H newc | gzip >"$iso/install.amd/gtk/initrd.gz")
+	echo 'title-text: "Debian"' >"$iso/boot/grub/theme/1"
+	if output=$(MOCK_SIG=good "${build[@]}" 2>&1) ||
+		[[ $output != *'/boot/grub/theme/1 no longer has a line like: title-text: "Debian GNU/Linux '* ]]; then
+		return 1
+	fi
+	echo 'title-text: "Debian GNU/Linux 13.8.0"' >"$iso/boot/grub/theme/1"
+	(cd "$root" && printf '%s\n' init usr usr/lib usr/lib/modules "usr/lib/modules/$kernel" |
+		cpio --quiet -o -H newc | gzip >"$iso/install.amd/gtk/initrd.gz")
 	if output=$(MOCK_SIG=good "${build[@]}" 2>&1) ||
 		[[ $output != *'/install.amd/gtk/initrd.gz no longer has /etc/gtk-2.0/gtkrc with its theme and font.'* ]]; then
 		return 1
 	fi
 	[[ ! -e $root/out.iso ]]
-	pass 'Debian installer image: signed netinst, answers in both initrds, font and dark colours, menus, checksums, refusals'
+	pass 'Debian installer image: signed stable netinst, kernel and its modules, answers in both initrds, look, menus, no base system, refusals'
 }
 
 tests=(test_installer_orchestration test_bundle test_menu test_download_helper test_lib_loading test_desktop_status test_desktop_ubuntu_leftovers test_dhruva_fixes_check test_desktop_firefox test_node_installer

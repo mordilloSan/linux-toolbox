@@ -56,7 +56,7 @@ jobs:
           cp installers/debian-preseed.cfg installers/debian-hooks.sh installers/debian-late.sh dist/
           sh -n dist/debian-hooks.sh
           sh -n dist/debian-late.sh
-      # The installer image for Debian testing: Debian's weekly netinst, checked against its signed checksums, with
+      # The installer image for Debian testing: Debian's stable netinst, checked against its signed checksums, with
       # the answers, debian-hooks.sh, debian-late.sh and install.sh inside. Nothing from it runs here: xorriso reads
       # it and writes the image. It is built before the release is published, because a published release is
       # immutable; an image that does not build leaves the release without one, rather than stopping it.
