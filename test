@@ -418,7 +418,7 @@ test_lib_loading() {
 }
 
 test_desktop_firefox() {
-	local root="$test_dir/firefox" fs run output step image
+	local root="$test_dir/firefox" fs run output step image theme
 	fs="$root/fs"
 	mkdir -p "$root/bin" "$root/home" "$fs/etc/apt/sources.list.d"
 	# While MOCK_MOZILLA is set, apt has Firefox 150.0 and the language packs in MOCK_PACKS from Mozilla. Without
@@ -462,6 +462,14 @@ apt-cache)
 # The dock as Ubuntu leaves it, cut to two launchers.
 gsettings)
 	[[ $* != 'get org.gnome.shell favorite-apps' ]] || echo "${MOCK_FAVORITES:-['firefox.desktop', 'libreoffice-writer.desktop']}"
+	# For the theme service: the style, the theme GTK 3 has, and the accent of a GNOME that has one.
+	[[ $* != 'get org.gnome.desktop.interface color-scheme' ]] || echo "'${MOCK_STYLE:-default}'"
+	[[ $* != 'get org.gnome.desktop.interface gtk-theme' ]] || echo "'Adwaita'"
+	[[ $* != 'get org.gnome.desktop.interface accent-color' ]] || {
+		[[ -n ${MOCK_ACCENT:-} ]] || exit 1
+		echo "'$MOCK_ACCENT'"
+	}
+	[[ $* != 'monitor org.gnome.desktop.interface' ]] || printf '%s\n' "gtk-theme: 'Adwaita'" ${MOCK_CHANGES:+"$MOCK_CHANGES"}
 	;;
 # An image's part starts a settings bus of its own: here a process that only waits to be stopped, at an address
 # nothing answers on. dconf then lists the settings the steps wrote.
@@ -471,6 +479,25 @@ dbus-daemon)
 	printf '%s\n' unix:path=/nonexistent/linux-toolbox-test "$!" | tee "$MOCK_STATE.bus"
 	;;
 dconf) [[ $1 != dump ]] || printf '%s\n' '[org/gnome/shell]' "favorite-apps=['firefox.desktop']" ;;
+# Adwaita's style sheets as GTK 3's library holds them, cut to a few rules: its blue and two shades of it, a
+# rule and a colour name with none, a comment and an animation. The dark one has a blue of its own.
+gresource)
+	[[ -z ${MOCK_NO_ADWAITA:-} ]] || exit 1
+	case $* in
+	extract\ */libgtk-3.so.0\ /org/gtk/libgtk/theme/Adwaita/gtk-contained.css)
+		printf '%s\n' '/* Buttons } */' 'button { color: #2e3436; border-color: #3584e4; }' 'check:checked,' \
+			'radio:checked { background-image: linear-gradient(#185fb4, rgba(53, 132, 228, 0.5)); color: #ffffff; }' \
+			'@keyframes pulse { from { color: #3584e4; } to { color: #000000; } }' 'label { color: #2e3436; }' \
+			'entry:focus { box-shadow: inset 0 0 0 1px #9ac2f2, 0 1px rgba(0, 0, 0, 0.07); }' \
+			'@define-color theme_fg_color #2e3436;' '@define-color theme_selected_bg_color #3584e4;'
+		;;
+	extract\ */libgtk-3.so.0\ /org/gtk/libgtk/theme/Adwaita/gtk-contained-dark.css)
+		printf '%s\n' 'row:selected { background-color: #15539e; border-color: #030c17; }' \
+			'@define-color theme_selected_bg_color #15539e;'
+		;;
+	*) exit 1 ;;
+	esac
+	;;
 apt-get)
 	# MOCK_LOCKED names a file: until it is there, another apt holds the lists lock and the update fails.
 	if [[ " $* " == *' update '* && -n ${MOCK_LOCKED:-} && ! -e $MOCK_LOCKED ]]; then
@@ -508,12 +535,13 @@ flatpak)
 esac
 EOF
 	chmod +x "$root/bin/mock"
-	for command in sudo curl gpg dpkg dpkg-query apt-cache apt-get apt-mark gnome-shell gsettings flatpak python3 code systemctl ischroot \
+	for command in sudo curl gpg dpkg dpkg-query apt-cache apt-get apt-mark gnome-shell gsettings gresource flatpak python3 code systemctl ischroot \
 		dbus-daemon dconf; do
 		ln -s mock "$root/bin/$command"
 	done
 	# Run with the system's settings folder moved into the test folder; the fake sudo runs each command as it is.
 	sed -e "s#/etc/#$fs/etc/#g" -e "s#/proc/#$fs/proc/#g" -e "s#^system_apps=#&$fs#" -e "s#^local_extensions=#&$fs#" \
+		-e "s#^system_usr=#&$fs#" \
 		-e "s#/var/lib/swcatalog/#$fs/var/lib/swcatalog/#g" -e "s#/usr/local/libexec/#$fs/usr/local/libexec/#g" \
 		desktop/install-desktop.sh >"$root/install-desktop.sh"
 	cp common/lib.sh "$root/"
@@ -650,8 +678,62 @@ EOF
 	fi
 	: >"$root/log"
 	# It may read what is installed, as the look step does for Yaru's icons, but runs nothing as root.
+	mkdir -p "$fs/usr/lib/x86_64-linux-gnu"
+	: >"$fs/usr/lib/x86_64-linux-gnu/libgtk-3.so.0"
 	output=$("${run[@]}" LINUX_TOOLBOX_PART=user bash "$root/install-desktop.sh" vscode libreoffice look)
 	[[ $output != *'LibreOffice 26.8.2.2'* && -e $root/home/.local/share/applications/libreoffice-startcenter.desktop ]]
+	# GTK 3 apps get GNOME's accent colour: the rules of GTK 3's Adwaita that carry its blue, each with only what
+	# has it and a name where the blue was, a shade as that name mixed with black or white, and the colour name
+	# the theme gives apps. The comment, the animation and the rule with no blue are left out.
+	grep -Fq 'Adwaita following light/dark and the accent colour' <<<"$output"
+	diff -u - "$root/home/.local/share/linux-toolbox/gtk3-accent.css" <<-'CSS'
+		@define-color linux_toolbox_accent_k27 mix(@linux_toolbox_accent, black, 0.27);
+		@define-color linux_toolbox_accent_w50 mix(@linux_toolbox_accent, white, 0.50);
+		button { border-color: @linux_toolbox_accent; }
+		check:checked, radio:checked { background-image: linear-gradient(@linux_toolbox_accent_k27, alpha(@linux_toolbox_accent, 0.5)); }
+		entry:focus { box-shadow: inset 0 0 0 1px @linux_toolbox_accent_w50, 0 1px rgba(0, 0, 0, 0.07); }
+		@define-color theme_selected_bg_color @linux_toolbox_accent;
+	CSS
+	diff -u - "$root/home/.local/share/linux-toolbox/gtk3-accent-dark.css" <<-'CSS'
+		@define-color linux_toolbox_accent_k85 mix(@linux_toolbox_accent, black, 0.85);
+		row:selected { background-color: @linux_toolbox_accent; border-color: @linux_toolbox_accent_k85; }
+		@define-color theme_selected_bg_color @linux_toolbox_accent;
+	CSS
+	cp "$root/home/.local/share/linux-toolbox/gtk3-accent.css" "$root/accent.css"
+	# The theme service, as a login starts it. With GNOME's own blue, or on a GNOME with no accent setting, it
+	# writes nothing. With another accent it writes the colour beside your gtk.css for GTK 3, which gets one
+	# line in front of what it has; the rules are the dark ones in dark style. Back on blue, the colour goes
+	# and the line stays. A change of the accent or the style is taken, and one of another setting is not.
+	theme=("${run[@]}" sh "$root/home/.local/bin/gtk3-theme-auto")
+	"${theme[@]}"
+	MOCK_ACCENT=blue "${theme[@]}"
+	[[ ! -e $root/home/.config/gtk-3.0 ]]
+	mkdir -p "$root/home/.config/gtk-3.0"
+	echo '/* mine */' >"$root/home/.config/gtk-3.0/gtk.css"
+	MOCK_ACCENT=orange "${theme[@]}"
+	MOCK_ACCENT=orange "${theme[@]}"
+	diff -u <(printf '%s\n' '@import url("linux-toolbox-accent.css");' '/* mine */') "$root/home/.config/gtk-3.0/gtk.css"
+	[[ $(tail -n +2 "$root/home/.config/gtk-3.0/linux-toolbox-accent.css") == "@import url(\"$root/home/.local/share/linux-toolbox/gtk3-accent.css\");"$'\n''@define-color linux_toolbox_accent #ed5b00;' ]]
+	: >"$root/log"
+	MOCK_ACCENT=purple MOCK_STYLE=prefer-dark "${theme[@]}"
+	[[ $(tail -n +2 "$root/home/.config/gtk-3.0/linux-toolbox-accent.css") == "@import url(\"$root/home/.local/share/linux-toolbox/gtk3-accent-dark.css\");"$'\n''@define-color linux_toolbox_accent #9141ac;' ]]
+	grep -Fqx 'gsettings set org.gnome.desktop.interface gtk-theme Adwaita-dark' "$root/log"
+	[[ $(grep -c '^gsettings get org.gnome.desktop.interface accent-color$' "$root/log") == 1 ]]
+	: >"$root/log"
+	MOCK_ACCENT=blue MOCK_CHANGES="accent-color: 'blue'" "${theme[@]}"
+	[[ $(grep -c '^gsettings get org.gnome.desktop.interface accent-color$' "$root/log") == 2 ]]
+	[[ $(wc -l <"$root/home/.config/gtk-3.0/linux-toolbox-accent.css") == 1 ]]
+	diff -u <(printf '%s\n' '@import url("linux-toolbox-accent.css");' '/* mine */') "$root/home/.config/gtk-3.0/gtk.css"
+	# Where GTK 3's Adwaita cannot be read, the step says so and writes no rules; the service then leaves GTK 3
+	# apps their blue.
+	rm -r "$root/home/.local/share/linux-toolbox" "$root/home/.config/gtk-3.0"
+	output=$("${run[@]}" MOCK_NO_ADWAITA=1 LINUX_TOOLBOX_PART=user bash "$root/install-desktop.sh" look)
+	grep -Fq "GTK 3's Adwaita could not be read" <<<"$output"
+	[[ $output != *'and the accent colour'* && ! -e $root/home/.local/share/linux-toolbox/gtk3-accent.css ]]
+	MOCK_ACCENT=orange "${theme[@]}"
+	[[ ! -e $root/home/.config/gtk-3.0 ]]
+	: >"$root/log"
+	output=$("${run[@]}" LINUX_TOOLBOX_PART=user bash "$root/install-desktop.sh" vscode libreoffice look)
 	grep -Fq 'Claude Code extension installed' <<<"$output"
 	grep -Fq 'Super+D shows the desktop' <<<"$output"
 	if grep -Eq '^(apt-get|sudo) ' "$root/log"; then
@@ -668,6 +750,8 @@ EOF
 	: >"$root/log"
 	image=$root/image
 	mkdir -p "$image$fs/etc" "$image/home/ana" "$image/home/rui/.config/gtk-4.0" "$image/var/lib/daemon"
+	mkdir -p "$image$fs/usr/lib/x86_64-linux-gnu"
+	: >"$image$fs/usr/lib/x86_64-linux-gnu/libgtk-3.so.0"
 	printf '%s\n' 'root:x:0:0:root:/root:/bin/bash' 'daemon:x:110:110::/var/lib/daemon:/usr/sbin/nologin' \
 		'ana:x:1000:1000:Ana:/home/ana:/bin/bash' 'rui:x:1001:1001:Rui:/home/rui:/bin/bash' \
 		'gone:x:1002:1002::/home/gone:/bin/bash' >"$image$fs/etc/passwd"
@@ -690,6 +774,12 @@ EOF
 	[[ $output == *$'\nConditionUser=!@system\n'* && $output == *$'\nExecStart='*'/usr/local/libexec/linux-toolbox/gtk3-theme-auto'$'\n'* ]]
 	[[ $output != *%h* ]]
 	grep -Fqx "systemctl --root=$image --global enable gtk3-theme-auto.service" "$root/log"
+	# The accent's rules are there for every user, from the GTK 3 of the new system, and no home gets a file
+	# for GTK 3: each user's service writes theirs.
+	cmp -s "$root/accent.css" "$image/usr/local/share/linux-toolbox/gtk3-accent.css"
+	[[ -s $image/usr/local/share/linux-toolbox/gtk3-accent-dark.css ]]
+	grep -Fqx "gresource extract $image$fs/usr/lib/x86_64-linux-gnu/libgtk-3.so.0 /org/gtk/libgtk/theme/Adwaita/gtk-contained.css" "$root/log"
+	[[ ! -e $image/home/ana/.config/gtk-3.0 && ! -e $image$fs/etc/skel/.config/gtk-3.0 ]]
 	if grep -q '^systemctl --user ' "$root/log"; then
 		return 1
 	fi

@@ -28,9 +28,9 @@
 #   extensions      Bluetooth Battery Meter, Hide Top Bar, No overview at start-up and Vitals (left off) from
 #                   extensions.gnome.org, with the settings of every extension the toolbox installs and, on
 #                   Ubuntu, the Ubuntu logo on the dock's Show Apps button
-#   look           Adwaita in every app (following light/dark), minimize/maximize buttons, Super+D to show
-#                   the desktop, and Firefox, Claude and VS Code pinned to the dock; on Ubuntu also Yaru
-#                   icons, the orange accent and Ubuntu's wallpaper
+#   look           Adwaita in every app (following light/dark and the accent colour), minimize/maximize buttons,
+#                   Super+D to show the desktop, and Firefox, Claude and VS Code pinned to the dock; on Ubuntu
+#                   also Yaru icons, the orange accent and Ubuntu's wallpaper
 #   yaru            Not on Ubuntu, where the look step does it. Ubuntu's look on Debian and Fedora: Yaru from the
 #                   distribution's own packages, with its icons and the orange accent set; its GTK theme, Shell
 #                   theme and sounds are installed for you to choose. The one step that runs with dnf, and
@@ -262,7 +262,8 @@ gnome_software_debs=(gnome-software gnome-software-common gnome-software-plugin-
 # /usr/share for extensions, launchers and icons.
 ! image_part || export XDG_DATA_HOME=$image_root/usr/local/share
 data_home=${XDG_DATA_HOME:-$HOME/.local/share}
-# The service that has GTK 3 apps follow the light/dark style, and its program as the service names it.
+# The service that has GTK 3 apps follow the light/dark style and the accent colour, and its program as the
+# service names it.
 theme_service=$HOME/.config/systemd/user/gtk3-theme-auto.service
 # The same service for every user, as an image's part writes it.
 system_theme_service=$image_root/etc/systemd/user/gtk3-theme-auto.service
@@ -1853,6 +1854,7 @@ step_extensions() {
 
 step_look() {
 	local css=$HOME/.config/gtk-4.0/gtk.css css_text light dark uid gid home dir file library='' accent=0 variant rules
+	local follows=''
 	have_gnome || {
 		notice "GNOME Shell not found; nothing to change"
 		return 0
@@ -2048,12 +2050,11 @@ EOF
 	# The Ubuntu logo that this step linked onto Dash to Dock's Show Apps button before; Dhruva draws its own.
 	[[ ! -d $user_icons ]] || find "$user_icons" -type l -name 'view-app-grid-user-symbolic.*' -delete
 	! on_ubuntu || gnome_set org.gnome.desktop.interface accent-color orange
+	((! accent)) || follows=' and the accent colour'
 	if on_ubuntu; then
-		ok "Adwaita following light/dark, Yaru icons, orange accent"
-	elif ((accent)); then
-		ok "Adwaita following light/dark and the accent colour"
+		ok "Adwaita following light/dark$follows, Yaru icons, orange accent"
 	else
-		ok "Adwaita following light/dark"
+		ok "Adwaita following light/dark$follows"
 	fi
 
 	pin_to_dock firefox.desktop
