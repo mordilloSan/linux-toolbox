@@ -726,9 +726,8 @@ EOF
 	grep -Fq 'GNOME Software 50.3 with Flatpak, Flathub and FlatPark' <<<"$output"
 	grep -Fqx 'flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo' "$root/log"
 	grep -Fqx 'flatpak remote-add --system --if-not-exists flatpark https://dl.flatpark.org/flatpark.flatpakrepo' "$root/log"
-	# And Flathub for your account, as FlatPark's setup guide asks, added as you: sudo would add it for root.
-	grep -Fqx 'flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo' "$root/log"
-	if grep -q '^sudo flatpak remote-add --user ' "$root/log"; then
+	# For every user is enough: no Flathub for one account beside it.
+	if grep -q 'flatpak remote-add --user ' "$root/log"; then
 		return 1
 	fi
 	grep -q '^apt-get .* install -y gnome-software gnome-software-plugin-flatpak$' "$root/log"
@@ -769,47 +768,35 @@ EOF
 	[[ $output != *'icon conversion'* ]]
 	# Without the hook, while GTK still fails, the status asks for the step again.
 	[[ $("${run[@]}" WAYLAND_DISPLAY=wayland-0 MOCK_GTK_JXL=fails bash "$root/install-desktop.sh" --status software) == $'software\t50.3, JPEG XL icons not converted' ]]
-	# Without FlatPark, or Flathub for your account, the status asks for the step again.
-	rm "$root/state.system-flatpark" "$root/state.user-flathub"
+	# Without FlatPark the status asks for the step again.
+	rm "$root/state.system-flatpark"
 	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\t50.3, no FlatPark' ]]
-	# The system part adds FlatPark back and leaves your account alone, which its status does not ask about.
+	# The system part adds FlatPark back. The remotes for every user are all the status asks for: Flathub for
+	# your account alone is not one of them, and the user part adds nothing.
 	: >"$root/log"
 	"${run[@]}" LINUX_TOOLBOX_PART=system bash "$root/install-desktop.sh" software >/dev/null
 	[[ -e $root/state.system-flatpark && ! -e $root/state.user-flathub ]]
-	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\t50.3, no Flathub for your account' ]]
-	[[ $("${run[@]}" LINUX_TOOLBOX_PART=system bash "$root/install-desktop.sh" --status software) == $'software\t50.3' ]]
-	# The user part, as at a first login, adds Flathub for your account alone: no apt, no sudo.
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\t50.3' ]]
 	: >"$root/log"
-	"${run[@]}" LINUX_TOOLBOX_PART=user bash "$root/install-desktop.sh" software >/dev/null
-	[[ -e $root/state.user-flathub ]]
-	if grep -Eq '^(apt-get|sudo) |--system' "$root/log"; then
+	"${run[@]}" LINUX_TOOLBOX_PART=user bash "$root/install-desktop.sh" software software-next budslink >/dev/null
+	if grep -Eq '^(apt-get|sudo|flatpak remote-add|flatpak install) ' "$root/log"; then
 		return 1
 	fi
-	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software) == $'software\t50.3' ]]
-	# BudsLink from Flathub for every user. Alone, it adds Flathub and FlatPark itself, and Flathub for your
-	# account; a second run installs nothing.
-	rm "$root/state.system-flathub" "$root/state.system-flatpark" "$root/state.user-flathub"
+	# BudsLink from Flathub for every user. Alone, it adds Flathub and FlatPark itself; a second run installs
+	# nothing.
+	rm "$root/state.system-flathub" "$root/state.system-flatpark"
 	: >"$root/log"
 	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status budslink) == $'budslink\tnot installed' ]]
 	output=$("${run[@]}" bash "$root/install-desktop.sh" budslink)
 	grep -Fq 'BudsLink 0.2.2' <<<"$output"
 	grep -q '^flatpak remote-add --system --if-not-exists flathub ' "$root/log"
 	grep -q '^flatpak remote-add --system --if-not-exists flatpark ' "$root/log"
-	grep -q '^flatpak remote-add --user --if-not-exists flathub ' "$root/log"
 	grep -Fqx 'flatpak install --system --noninteractive flathub io.github.maniacx.BudsLink' "$root/log"
 	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status budslink) == $'budslink\t0.2.2' ]]
 	: >"$root/log"
 	output=$("${run[@]}" bash "$root/install-desktop.sh" budslink)
 	grep -Fq 'BudsLink 0.2.2' <<<"$output"
 	if grep -Eq '^flatpak (remote-add|install) ' "$root/log"; then
-		return 1
-	fi
-	# Its user part adds Flathub for your account and nothing for the system.
-	rm "$root/state.user-flathub"
-	: >"$root/log"
-	"${run[@]}" LINUX_TOOLBOX_PART=user bash "$root/install-desktop.sh" budslink >/dev/null
-	[[ -e $root/state.user-flathub ]]
-	if grep -Eq '^sudo |--system|^flatpak install ' "$root/log"; then
 		return 1
 	fi
 	# Software Next from FlatPark for every user, in place of the GNOME Software .debs. PackageKit, which installs
@@ -850,15 +837,6 @@ EOF
 	output=$("${run[@]}" bash "$root/install-desktop.sh" software)
 	grep -Fq 'Flathub and FlatPark for Software Next' <<<"$output"
 	if grep -q 'install -y gnome-software' "$root/log"; then
-		return 1
-	fi
-	# Its user part, as at a first login, adds Flathub for your account alone.
-	rm "$root/state.user-flathub"
-	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software-next) == $'software-next\t0.2.2, no Flathub for your account' ]]
-	: >"$root/log"
-	"${run[@]}" LINUX_TOOLBOX_PART=user bash "$root/install-desktop.sh" software-next >/dev/null
-	[[ -e $root/state.user-flathub ]]
-	if grep -Eq '^(sudo|apt-get|apt-mark) |--system' "$root/log"; then
 		return 1
 	fi
 	pass 'Firefox: unreachable repository refused, language pack, sources alone, Snap profile, existing Mozilla source kept; LibreOffice; GNOME Software; BudsLink; Software Next'

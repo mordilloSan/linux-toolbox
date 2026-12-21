@@ -52,7 +52,7 @@
 # the defaults of every user: extensions, launchers and icons in /usr/local/share, settings in a dconf database
 # of the system (/etc/dconf/db/linux_toolbox.d), the theme service for every user, gtk.css in /etc/skel and in
 # the home of each account that has none. What belongs to one account alone is left out there: a Firefox
-# profile, VS Code's extension, a Flathub remote of your own.
+# profile, VS Code's extension.
 set -euo pipefail
 
 # install.sh puts lib.sh in front of this script. On its own, the script reads the copy beside it (the two
@@ -1076,10 +1076,10 @@ old_unattended_left() {
 	return 1
 }
 
-# Succeeds when the Flatpak remote named (flathub) is a system-wide one, or with --user one of your account's. Not
-# a pipe: grep -q stops reading early, which pipefail would count.
+# Succeeds when the Flatpak remote named (flathub) is a system-wide one, which every user installs from. Not a
+# pipe: grep -q stops reading early, which pipefail would count.
 have_remote() {
-	grep -qx "$1" < <(flatpak remotes "${2:---system}" --columns=name 2>/dev/null)
+	grep -qx "$1" < <(flatpak remotes --system --columns=name 2>/dev/null)
 }
 
 # Print draws when GTK draws a JPEG XL file as an app icon, fails when it draws nothing, or nothing when it cannot
@@ -1108,8 +1108,6 @@ state_software() {
 		echo "$version, no Flathub"
 	elif ! have_remote flatpark; then
 		echo "$version, no FlatPark"
-	elif user_part && ! have_remote flathub --user; then
-		echo "$version, no Flathub for your account"
 	elif old_unattended_left; then
 		echo "$version, earlier update settings left"
 	else
@@ -1151,8 +1149,6 @@ state_software_next() {
 		echo 'not installed'
 	elif [[ ! -e $software_next_pin ]] || gnome_software_debs_left; then
 		echo "$version, GNOME Software .debs left"
-	elif user_part && ! have_remote flathub --user; then
-		echo "$version, no Flathub for your account"
 	else
 		echo "$version"
 	fi
@@ -1528,16 +1524,6 @@ add_flatpak_remotes() {
 	add_remote flatpark FlatPark https://dl.flatpark.org/flatpark.flatpakrepo
 }
 
-# FlatPark's setup guide adds Flathub for your account as well, beside the system-wide one, for its apps installed
-# for you alone. Each user adds it as themselves, with no sudo: root adding it would set it up for root.
-add_user_flathub() {
-	command -v flatpak >/dev/null || return 0
-	have_remote flathub --user && return 0
-	info "Adding Flathub for your account..."
-	flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-	ok "Flathub added for your account"
-}
-
 # See png_icons_content. Converts the icons there already, so they show without waiting for an apt update. Once
 # GTK draws JPEG XL icons, removes the hook and its script; the icons it converted stay PNG until the next
 # catalogue update unpacks them again.
@@ -1560,7 +1546,8 @@ png_catalog_icons() {
 
 # GNOME Software from the distribution: on Ubuntu it takes the place of the App Center, a Snap that the Ubuntu
 # cleanup removes. Its Recommends bring the plugin that lists and updates apt packages; the Flatpak plugin adds
-# Flatpak apps, from Flathub and FlatPark, set up for every user, and Flathub for your account too.
+# Flatpak apps, from Flathub and FlatPark, set up for every user. Flathub for one account alone, beside the
+# system-wide one, is left to that account: an OS installer's image part cannot add it, and nothing here needs it.
 # unattended-upgrades goes back to the distribution's settings.
 step_software() {
 	local file
@@ -1581,7 +1568,6 @@ step_software() {
 			ok "GNOME Software $(deb_version gnome-software) with Flatpak, Flathub and FlatPark"
 		fi
 	fi
-	! user_part || add_user_flathub
 }
 
 # Software Next is GNOME Software built as a Flatpak, from FlatPark, installed for every user in place of the
@@ -1612,7 +1598,6 @@ step_software_next() {
 		purge_and_block "${software_next_pin##*/}" "${gnome_software_debs[@]}"
 		ok "Software Next $(flatpak_version "$software_next" --system) from FlatPark in place of GNOME Software"
 	fi
-	! user_part || add_user_flathub
 }
 
 # Succeeds inside a chroot, such as an OS installer's: ischroot comes with Debian and Ubuntu.
@@ -1632,7 +1617,6 @@ step_budslink() {
 		fi
 		ok "BudsLink $(flatpak_version "$budslink")"
 	fi
-	! user_part || add_user_flathub
 }
 
 # Ubuntu's additions to GNOME Shell give way to GNOME's own: the Dhruva dock and AppIndicator from
