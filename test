@@ -2803,8 +2803,8 @@ EOF
 	rm -rf "$root/fs/var/lib/linux-toolbox"
 	[[ ! -e $root/fs/tmp/linux-toolbox-install.sh && -s $root/fs/usr/local/share/linux-toolbox/install.sh ]]
 	[[ ! -e $root/fs/etc/xdg && ! -e $root/fs/usr/local/libexec/linux-toolbox/first-login ]]
-	# The first start runs the image part once more, before the login screen, for what the installer cannot do
-	# (Software Next). A run that fails is tried again at the next start, three times in all; one that works turns
+	# The first start runs the one item the installer cannot (Software Next), before the login screen, under one
+	# fixed line on the boot screen. A run that fails is tried again at the next start, three times in all; one that works turns
 	# the service off.
 	output=$(<"$root/fs/etc/systemd/system/linux-toolbox-first-boot.service")
 	[[ $output == *"ExecStart=$root/fs/usr/local/libexec/linux-toolbox/first-boot"* && $output == *'Before=display-manager.service'* ]]
@@ -2813,7 +2813,7 @@ EOF
 	shellcheck -s sh "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
 	: >"$root/log"
 	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_FAIL=image "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
-	diff -u <(printf '%s\n' 'plymouth display-message --text=Finishing the setup...' "install.sh image desktop $items") "$root/log"
+	diff -u <(printf '%s\n' 'plymouth display-message --text=Finishing the setup...' 'install.sh image desktop software-next') "$root/log"
 	[[ -e $root/fs/var/log/linux-toolbox/first-boot.failed && $(<"$root/fs/var/lib/linux-toolbox/first-boot-tries") == 1 ]]
 	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_FAIL=image "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
 	if grep -q '^systemctl disable' "$root/log"; then
@@ -2827,11 +2827,6 @@ EOF
 	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
 	grep -Fqx 'systemctl disable linux-toolbox-first-boot.service' "$root/log"
 	[[ ! -e $root/fs/var/log/linux-toolbox/first-boot.failed && ! -e $root/fs/var/lib/linux-toolbox/first-boot-tries ]]
-	# While it runs, the boot screen names the step install.sh has reached.
-	printf '%s\n' 'echo "[INFO] 3/12 Starship prompt"' 'sleep 3' >"$root/fs/usr/local/share/linux-toolbox/install.sh"
-	: >"$root/log"
-	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
-	grep -Fqx 'plymouth display-message --text=Finishing the setup: Starship prompt (3 of 12)' "$root/log"
 	# It deletes itself from the new system.
 	[[ ! -e $root/late.sh ]]
 	# A country with several languages gives its main one, and one named by another language's code its own; a
