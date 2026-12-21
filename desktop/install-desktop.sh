@@ -439,6 +439,16 @@ Pin: release *
 Pin-Priority: -10"
 }
 
+# Take away a pin that purge_and_block wrote. Before 3.2.0 the gnome and look steps blocked Ubuntu's session and
+# Yaru on every distribution. Elsewhere nothing installs them, so the pin kept nothing away but your own choice
+# (Debian packages Yaru too).
+unblock() {
+	local pin=/etc/apt/preferences.d/$1
+	[[ -e $pin ]] || return 0
+	sudo rm -f -- "$pin"
+	ok "$1 removed: it blocked packages that only Ubuntu installs by itself"
+}
+
 # Write a system file when its content differs, and set the caller's changed=1 when it did.
 write_root_file() {
 	local file=$1 content=$2
@@ -1491,8 +1501,14 @@ step_gnome() {
 	fi
 	! user_part || gnome_user_setup
 	if system_part; then
-		# apt takes the ubuntu-desktop metapackages with them; purge_and_block keeps what those installed.
-		purge_and_block linux-toolbox-no-ubuntu-shell.pref gnome-shell-ubuntu-extensions ubuntu-session
+		# The Ubuntu session and Ubuntu's extensions are there on Ubuntu alone: elsewhere there is nothing to
+		# remove or to block.
+		if on_ubuntu; then
+			# apt takes the ubuntu-desktop metapackages with them; purge_and_block keeps what those installed.
+			purge_and_block linux-toolbox-no-ubuntu-shell.pref gnome-shell-ubuntu-extensions ubuntu-session
+		else
+			unblock linux-toolbox-no-ubuntu-shell.pref
+		fi
 		# What the Ubuntu session leaves behind. Tiling Assistant handled Super+Up and Super+Down there, so
 		# nobody missed the two shortcuts the installer's setting clears.
 		if [[ -e $installer_override ]]; then
@@ -1569,17 +1585,21 @@ step_look() {
 		apt_install gnome-themes-extra
 		# Ubuntu's wallpaper, for light and dark style and the lock screen.
 		! pkg_available ubuntu-wallpapers || apt_install ubuntu-wallpapers
-		# On Ubuntu, Yaru icons and the orange accent stay; another distribution keeps its own icons and
-		# accent. Yaru's GTK theme and sounds go.
-		if on_ubuntu && pkg_available yaru-theme-icon; then
-			apt_install yaru-theme-icon
-			sudo apt-mark manual yaru-theme-icon >/dev/null
-		fi
-		# Yaru's shell theme styles the Ubuntu session: it goes only once that session is gone.
-		if pkg_installed ubuntu-session; then
-			purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}"
+		# Yaru is Ubuntu's theme. On Ubuntu its icons and the orange accent stay, and its GTK theme and sounds
+		# go. Another distribution keeps its own icons and accent, and Yaru is neither removed nor blocked there.
+		if on_ubuntu; then
+			if pkg_available yaru-theme-icon; then
+				apt_install yaru-theme-icon
+				sudo apt-mark manual yaru-theme-icon >/dev/null
+			fi
+			# Yaru's shell theme styles the Ubuntu session: it goes only once that session is gone.
+			if pkg_installed ubuntu-session; then
+				purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}"
+			else
+				purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}" yaru-theme-gnome-shell
+			fi
 		else
-			purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}" yaru-theme-gnome-shell
+			unblock linux-toolbox-no-yaru.pref
 		fi
 	fi
 	user_part || return 0
