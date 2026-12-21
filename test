@@ -1142,6 +1142,16 @@ install -d -m 755 $root/etc-default/grub.d
 tee $root/etc-default/grub.d/linux-toolbox-boot.cfg
 update-grub
 EOF
+	# Installed from the Tare image, which made a theme of its own, that is the one set, and the one that counts.
+	mkdir -p "$root/plymouth-themes/tare"
+	touch "$root/plymouth-themes/tare/tare.plymouth"
+	: >"$root/sudo-log"
+	[[ $("${run[@]}" LINUX_TOOLBOX_PLYMOUTH_THEMES="$root/plymouth-themes" MOCK_THEME=bgrt bash "$script" --status boot) == $'boot\tno logo, '* ]]
+	[[ $("${run[@]}" LINUX_TOOLBOX_PLYMOUTH_THEMES="$root/plymouth-themes" MOCK_THEME=tare bash "$script" --status boot) == $'boot\tlogo, '* ]]
+	output=$("${run[@]}" LINUX_TOOLBOX_PLYMOUTH_THEMES="$root/plymouth-themes" MOCK_INSTALLED='curl plymouth plymouth-themes' \
+		MOCK_THEME=bgrt bash "$script" boot)
+	grep -Fq "Boot screen set to Tare's mark" <<<"$output"
+	[[ $(head -n 1 "$root/sudo-log") == 'plymouth-set-default-theme -R tare' ]]
 	# Without GRUB only the logo is set.
 	rm "$root/etc-default/grub"
 	: >"$root/sudo-log"
@@ -2527,6 +2537,7 @@ chroot)
 		[[ -n ${MOCK_LIST:-} ]] && echo "$MOCK_LIST"
 	else
 		[[ ! -e $1/tmp/linux-toolbox-downloads/index.txt ]] || echo 'chroot: has the downloads' >>"$MOCK_LOG"
+		[[ ! -e $1/tmp/linux-toolbox-boot.png ]] || echo 'chroot: has the boot mark' >>"$MOCK_LOG"
 		[[ ! -e $1/etc/apt/apt.conf.d/00linux-toolbox-disc ]] || echo "chroot: $(<"$1/etc/apt/apt.conf.d/00linux-toolbox-disc")" >>"$MOCK_LOG"
 		[[ ! -e $1/etc/apt/sources.list ]] || sed 's/^/chroot sources: /' "$1/etc/apt/sources.list" >>"$MOCK_LOG"
 		# No way to answer the installer: no input, and descriptor 3 closed.
@@ -2534,6 +2545,12 @@ chroot)
 		if { : >&3; } 2>/dev/null; then
 			echo 'chroot: descriptor 3 is open' >>"$MOCK_LOG"
 		fi
+		# The toolbox's log, as install.sh writes it: two steps, with its colours.
+		printf ' \033[90m[\033[1m INFO \033[90m]\033[0m %s\n' 'Package repositories' '5/16 Starship prompt' \
+			'Installing 1/2 of it...' >"$1/var/log/linux-toolbox/system.log"
+		"$MOCK_SLEEP" 0.3
+		printf ' \033[90m[\033[1m INFO \033[90m]\033[0m %s\n' '6/16 Firefox' >>"$1/var/log/linux-toolbox/system.log"
+		"$MOCK_SLEEP" 0.3
 		exit "${MOCK_CODE:-0}"
 	fi
 	;;
@@ -2546,28 +2563,28 @@ debconf-get)
 	esac
 	;;
 wget) exit "${MOCK_WGET_CODE:-0}" ;;
-debconf-loadtemplate)
-	cat "$2" >>"$MOCK_LOG"
-	exit "${MOCK_LOAD_CODE:-0}"
-	;;
 log-output) shift 2 && exec "$@" ;;
+sleep) "$MOCK_SLEEP" 0.05 ;;
 esac
 EOF
 	chmod +x "$root/bin/mock"
-	for command in chroot debconf-get debconf-loadtemplate debconf-set log-output logger wget mount umount; do
+	for command in chroot debconf-get debconf-set log-output logger wget mount umount sleep; do
 		ln -s mock "$root/bin/$command"
 	done
+	# The installer's own library: an installer that does not take our texts (MOCK_LOAD_CODE) has no text of ours
+	# to fill in either.
 	# shellcheck disable=SC2016 # the stand-ins expand their own arguments
-	printf '%s\n' 'db_subst() { echo "db_subst $*" >>"$MOCK_LOG"; }' \
+	printf '%s\n' 'db_x_loadtemplatefile() { echo "db_x_loadtemplatefile $*" >>"$MOCK_LOG"; return "${MOCK_LOAD_CODE:-0}"; }' \
+		'db_subst() { echo "db_subst $*" >>"$MOCK_LOG"; case $1 in linux-toolbox/*) return "${MOCK_LOAD_CODE:-0}" ;; esac; }' \
 		'db_progress() { echo "db_progress $*" >>"$MOCK_LOG"; return "${MOCK_PROGRESS_CODE:-0}"; }' >"$root/confmodule"
 	# shellcheck disable=SC2016
 	printf '%s\n' 'chroot_setup() { echo chroot_setup >>"$MOCK_LOG"; }' \
 		'chroot_cleanup() { echo chroot_cleanup >>"$MOCK_LOG"; }' >"$root/chroot-setup.sh"
-	# A BusyBox built to run its own tools first (busybox-static, as on GitHub's runners) takes chroot and logger
-	# from itself and not from the PATH, whatever is on it. A function comes before both, in any shell.
+	# A BusyBox built to run its own tools first (busybox-static, as on GitHub's runners) takes chroot, logger and
+	# sleep from itself and not from the PATH, whatever is on it. A function comes before both, in any shell.
 	{
 		echo '#!/bin/sh'
-		for command in chroot logger wget mount umount; do
+		for command in chroot logger wget mount umount sleep; do
 			printf '%s() { "%s/bin/%s" "$@"; }\n' "$command" "$root" "$command"
 		done
 		sed -e "s#/usr/share/debconf/confmodule#$root/confmodule#; s#/usr/lib/chroot-setup.sh#$root/chroot-setup.sh#" \
@@ -2577,12 +2594,38 @@ EOF
 	} >"$root/image/debian-hooks.sh"
 	echo late >"$root/image/debian-late.sh"
 	echo toolbox >"$root/image/install.sh"
-	run=(env PATH="$root/bin:$PATH" MOCK_LOG="$root/log")
-	# Early: the installer gets a hook that asks for the packages before it installs the software.
+	# The stand-in for sleep is first on the PATH, so it gets the real one by its path. The scripts run inside the
+	# installer, which they can talk to.
+	run=(env PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_SLEEP="$(command -v sleep)" DEBIAN_HAS_FRONTEND=1
+		DEBCONF_REDIR=1)
+	# Early: the installer gets a hook that asks for the packages before it installs the software, under a name
+	# that reads well after its "Running", and our texts for its progress bars: one under the hook's name, which
+	# is where it looks for that hook's text, and one for the end, with a part to fill in.
+	: >"$root/log"
 	# shellcheck disable=SC2086 # the shell and its argument
 	"${run[@]}" $1 "$root/image/debian-hooks.sh" early
-	[[ -x $root/pre-pkgsel.d/10linux-toolbox ]]
-	[[ $(<"$root/pre-pkgsel.d/10linux-toolbox") == $'#!/bin/sh\n'"exec sh $root/image/debian-hooks.sh packages" ]]
+	[[ $(ls "$root/pre-pkgsel.d") == 10desktop-packages && -x $root/pre-pkgsel.d/10desktop-packages ]]
+	[[ $(<"$root/pre-pkgsel.d/10desktop-packages") == $'#!/bin/sh\n'"exec sh $root/image/debian-hooks.sh packages" ]]
+	[[ $(<"$root/log") == "db_x_loadtemplatefile $root/linux-toolbox.templates linux-toolbox" ]]
+	# shellcheck disable=SC2016 # the installer fills TEXT in
+	diff -u <(printf '%s\n' 'Template: pkgsel/progress/desktop-packages' 'Type: text' \
+		"Description: Choosing the desktop's packages..." '' 'Template: linux-toolbox/progress/setup' 'Type: text' \
+		'Description: ${TEXT}...') "$root/linux-toolbox.templates"
+	# An installer that does not take them, or none to talk to, leaves the hook in place, and says so in its log.
+	: >"$root/log"
+	# shellcheck disable=SC2086
+	"${run[@]}" MOCK_LOAD_CODE=1 $1 "$root/image/debian-hooks.sh" early
+	grep -q '^logger -t linux-toolbox The installer did not take the texts' "$root/log"
+	: >"$root/log"
+	# shellcheck disable=SC2086
+	"${run[@]}" DEBIAN_HAS_FRONTEND= $1 "$root/image/debian-hooks.sh" early
+	# shellcheck disable=SC2086
+	"${run[@]}" DEBCONF_REDIR= $1 "$root/image/debian-hooks.sh" early
+	if grep -q '^db_' "$root/log"; then
+		return 1
+	fi
+	[[ -x $root/pre-pkgsel.d/10desktop-packages ]]
+	: >"$root/log"
 	# Packages: the list debian-late.sh gives in the new system goes to the installer; without one, nothing does.
 	# shellcheck disable=SC2086
 	"${run[@]}" MOCK_LIST='nautilus gnome-shell' $1 "$root/image/debian-hooks.sh" packages
@@ -2603,7 +2646,8 @@ EOF
 	: >"$root/log"
 	# shellcheck disable=SC2086
 	"${run[@]}" MOCK_WGET_CODE=1 $1 "$root/image/debian-hooks.sh" network
-	[[ ! -s $root/log ]]
+	# But for the texts, which the installer is given again.
+	[[ $(<"$root/log") == "db_x_loadtemplatefile $root/linux-toolbox.templates linux-toolbox" ]]
 	mkdir -p "$root/cdrom/.disk" "$root/cdrom/linux-toolbox"
 	touch "$root/cdrom/.disk/base_installable" "$root/cdrom/linux-toolbox/pool"
 	# shellcheck disable=SC2086
@@ -2623,7 +2667,8 @@ EOF
 		"$root/target/etc/apt/preferences.d/linux-toolbox-disc.pref"
 	rm -r "$root/cdrom" "$root/target/etc"
 	# Late: debian-late.sh runs in the new system with the country chosen and no way to answer the installer, under
-	# one text of our own below the progress bar, which the installer is given first. Its exit code is the hook's.
+	# a text of our own below the progress bar, which the installer is given first, and which then names each step
+	# of the toolbox's log, once. Its exit code is the hook's.
 	: >"$root/log"
 	rm "$root/target/tmp/debian-late.sh"
 	code=0
@@ -2631,30 +2676,46 @@ EOF
 	"${run[@]}" MOCK_CODE=3 $1 "$root/image/debian-hooks.sh" late || code=$?
 	((code == 3))
 	[[ $(<"$root/target/tmp/debian-late.sh") == late && $(<"$root/target/tmp/linux-toolbox-install.sh") == toolbox ]]
-	diff -u <(printf '%s\n' 'debconf-get debian-installer/country' chroot_setup \
-		"debconf-loadtemplate linux-toolbox $root/linux-toolbox.templates" \
-		'Template: linux-toolbox/progress/setup' 'Type: text' 'Description: Setting up the desktop...' \
-		'db_progress INFO linux-toolbox/progress/setup' \
-		"log-output -t linux-toolbox chroot $root/target env DEBIAN_FRONTEND=noninteractive LINUX_TOOLBOX_COUNTRY=PT sh /tmp/debian-late.sh" \
-		"chroot $root/target env DEBIAN_FRONTEND=noninteractive LINUX_TOOLBOX_COUNTRY=PT sh /tmp/debian-late.sh" \
-		chroot_cleanup) "$root/log"
+	diff -u <(printf '%s\n' 'debconf-get debian-installer/country' chroot_setup) <(head -n 2 "$root/log")
+	grep -Fqx "chroot $root/target env DEBIAN_FRONTEND=noninteractive LINUX_TOOLBOX_COUNTRY=PT sh /tmp/debian-late.sh" "$root/log"
+	if grep -q '^chroot: ' "$root/log"; then
+		return 1
+	fi
+	diff -u <(
+		echo "db_x_loadtemplatefile $root/linux-toolbox.templates linux-toolbox"
+		for text in '' ': Starship prompt (5 of 16)' ': Firefox (6 of 16)'; do
+			printf '%s\n' "db_subst linux-toolbox/progress/setup TEXT Setting up the desktop$text" \
+				'db_progress INFO linux-toolbox/progress/setup'
+		done
+	) <(grep '^db_' "$root/log")
+	[[ $(tail -n 1 "$root/log") == chroot_cleanup ]]
 	# An installer that does not take our text shows its own, with the part it leaves to fill in.
 	: >"$root/log"
+	rm "$root/target/var/log/linux-toolbox/system.log"
 	# shellcheck disable=SC2086
 	"${run[@]}" MOCK_LOAD_CODE=1 $1 "$root/image/debian-hooks.sh" late
-	diff -u <(printf '%s\n' 'db_subst finish-install/progress/fallback SCRIPT the desktop setup' \
-		'db_progress INFO finish-install/progress/fallback') <(grep '^db_' "$root/log")
+	diff -u <(
+		echo "db_x_loadtemplatefile $root/linux-toolbox.templates linux-toolbox"
+		for text in '' ': Starship prompt (5 of 16)' ': Firefox (6 of 16)'; do
+			printf '%s\n' "db_subst linux-toolbox/progress/setup TEXT Setting up the desktop$text" \
+				"db_subst finish-install/progress/fallback SCRIPT the desktop setup$text" \
+				'db_progress INFO finish-install/progress/fallback'
+		done
+	) <(grep '^db_' "$root/log")
 	grep -q '^chroot .* sh /tmp/debian-late.sh$' "$root/log"
 	# A text that cannot be shown at all does not stop the install: the script still runs, and its code counts.
 	: >"$root/log"
+	rm "$root/target/var/log/linux-toolbox/system.log"
 	code=0
 	# shellcheck disable=SC2086
 	"${run[@]}" MOCK_PROGRESS_CODE=1 MOCK_CODE=4 $1 "$root/image/debian-hooks.sh" late || code=$?
 	((code == 4))
-	diff -u <(printf '%s\n' 'db_progress INFO linux-toolbox/progress/setup' \
+	diff -u <(printf '%s\n' 'db_subst linux-toolbox/progress/setup TEXT Setting up the desktop' \
+		'db_progress INFO linux-toolbox/progress/setup' \
 		'db_subst finish-install/progress/fallback SCRIPT the desktop setup' \
-		'db_progress INFO finish-install/progress/fallback') <(grep '^db_' "$root/log")
-	[[ $(tail -n 2 "$root/log" | head -n 1) == chroot\ * && $(tail -n 1 "$root/log") == chroot_cleanup ]]
+		'db_progress INFO finish-install/progress/fallback') <(grep '^db_' "$root/log" | sed -n 2,5p)
+	grep -q '^chroot .* sh /tmp/debian-late.sh$' "$root/log"
+	[[ $(tail -n 1 "$root/log") == chroot_cleanup ]]
 	# The installer image has the toolbox's downloads on the disc: the new system has them while the script
 	# runs, and not after.
 	if grep -q downloads "$root/log"; then
@@ -2662,6 +2723,11 @@ EOF
 	fi
 	mkdir -p "$root/cdrom/linux-toolbox/downloads"
 	echo index >"$root/cdrom/linux-toolbox/downloads/index.txt"
+	# And Tare's mark for the boot screen, which is beside the scripts in the image alone.
+	if grep -q 'boot mark' "$root/log"; then
+		return 1
+	fi
+	echo mark >"$root/image/tare-boot.png"
 	# So are Mozilla's and GitHub's lists and packages, put where apt keeps its own.
 	mkdir -p "$root/cdrom/linux-toolbox/apt/lists" "$root/cdrom/linux-toolbox/apt/archives" \
 		"$root/target/var/lib/apt/lists" "$root/target/var/cache/apt/archives"
@@ -2672,6 +2738,8 @@ EOF
 	"${run[@]}" $1 "$root/image/debian-hooks.sh" late
 	grep -Fqx 'chroot: has the downloads' "$root/log"
 	[[ ! -e $root/target/tmp/linux-toolbox-downloads && -e $root/cdrom/linux-toolbox/downloads/index.txt ]]
+	grep -Fqx 'chroot: has the boot mark' "$root/log"
+	[[ ! -e $root/target/tmp/linux-toolbox-boot.png ]]
 	[[ $(<"$root/target/var/lib/apt/lists/packages.mozilla.org_apt_dists_mozilla_InRelease") == list ]]
 	[[ $(<"$root/target/var/cache/apt/archives/firefox_1_amd64.deb") == deb ]]
 	# With the image's package pool, the disc is where apt in the new system reads it while the toolbox runs, and
@@ -2689,7 +2757,7 @@ EOF
 	# shellcheck disable=SC2086
 	"${run[@]}" $1 "$root/image/debian-hooks.sh" late
 	diff -u <(printf '%s\n' "mount -o bind $root/cdrom $root/target/media/cdrom" 'chroot: APT::CDROM::NoMount "true";' \
-		"umount $root/target/media/cdrom") <(grep -E '^(mount|umount|chroot:)' "$root/log" | grep -v downloads)
+		"umount $root/target/media/cdrom") <(grep -E '^(mount|umount|chroot:)' "$root/log" | grep -Ev 'downloads|boot mark')
 	[[ ! -e $root/target/etc/apt/apt.conf.d/00linux-toolbox-disc ]]
 	[[ $(<"$root/target/var/lib/apt/lists/${cdrom}_Release") == 'Label: linux-toolbox-disc' ]]
 	grep -Fqx 'chroot sources: deb [trusted=yes] cdrom:[Debian GNU/Linux 13 - NETINST]/ forky main' "$root/log"
@@ -2699,7 +2767,7 @@ EOF
 
 # The answers for the Debian installer, and the scripts they run in it and at its end.
 test_debian_install() {
-	local root="$test_dir/debian-install" output boot_line early file country items code
+	local root="$test_dir/debian-install" output boot_line early file country items code themes
 	mkdir -p "$root/bin"
 	# This machine's debconf checks the answers, but for the one that marks a question of the installer as seen:
 	# it does not have that question.
@@ -2792,7 +2860,7 @@ EOF
 	printf '%s\n' '# Debian has these' 'ca_ES.UTF-8 UTF-8' 'ca_ES@valencia UTF-8' 'en_US.UTF-8 UTF-8' 'es_ES.UTF-8 UTF-8' \
 		'fr_BE.UTF-8 UTF-8' 'hi_IN UTF-8' 'nl_BE.UTF-8 UTF-8' 'pt_PT ISO-8859-1' 'pt_PT.UTF-8 UTF-8' >"$root/fs/usr/share/i18n/SUPPORTED"
 	late_script() {
-		sed -E "s#(/usr/local/|/usr/share/i18n/|/usr/share/keyrings/|/usr/lib/apt/|/etc/systemd/|/etc/apt/|/etc/dconf/|/usr/share/gdm/|/etc/default/|/etc/locale.gen|/etc/os-release|/var/log/|/var/lib/|/tmp/)#$root/fs\\1#g" \
+		sed -E "s#(/usr/local/|/usr/share/i18n/|/usr/share/keyrings/|/usr/lib/apt/|/etc/systemd/|/etc/apt/|/etc/dconf/|/usr/share/gdm/|/etc/default/|/etc/locale.gen|/etc/os-release|/var/log/|/var/lib/|/tmp/|/usr/share/plymouth/|/sys/firmware/)#$root/fs\\1#g" \
 			installers/debian-late.sh >"$root/late.sh"
 		cp "$root/toolbox-stand-in" "$root/fs/tmp/linux-toolbox-install.sh"
 		: >"$root/log"
@@ -2956,8 +3024,47 @@ EOF
 			return 1
 		fi
 	done
+	# From the installer image, whose mark debian-hooks.sh left in /tmp: a boot screen of Tare's own, Plymouth's
+	# spinner with its pictures and the mark as its watermark, in the middle of the screen where the firmware has
+	# no logo. The toolbox's boot step sets it. No mark, as from Debian's own image, makes no theme.
+	themes="$root/fs/usr/share/plymouth/themes"
+	[[ ! -e $themes ]]
+	mkdir -p "$themes/spinner"
+	echo throbber >"$themes/spinner/throbber-0001.png"
+	echo lock >"$themes/spinner/lock.png"
+	echo "Plymouth's own" >"$themes/spinner/spinner.plymouth"
+	late_script
+	echo mark >"$root/fs/tmp/linux-toolbox-boot.png"
+	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_INSTALLED='' sh "$root/late.sh" 2>/dev/null
+	[[ $(echo "$themes"/tare/*) == "$themes/tare/lock.png $themes/tare/tare.plymouth $themes/tare/throbber-0001.png $themes/tare/watermark.png" ]]
+	[[ $(<"$themes/tare/watermark.png") == mark && $(<"$themes/tare/throbber-0001.png") == throbber ]]
+	[[ ! -e $root/fs/tmp/linux-toolbox-boot.png ]]
+	grep -Fqx 'ModuleName=two-step' "$themes/tare/tare.plymouth"
+	grep -Fqx "ImageDir=$themes/tare" "$themes/tare/tare.plymouth"
+	grep -Fqx 'WatermarkVerticalAlignment=.45' "$themes/tare/tare.plymouth"
+	[[ $(grep -c '^UseFirmwareBackground=false$' "$themes/tare/tare.plymouth") == 3 ]]
+	# plymouth-set-default-theme reads a theme's module from a line that starts with ModuleName=, and Debian's
+	# initramfs hook its pictures' folder from the one line with ImageDir.
+	[[ $(grep -c 'ImageDir' "$themes/tare/tare.plymouth") == 1 ]]
+	# With the maker's logo in the firmware, that is in the middle and the mark at the foot of the screen.
+	mkdir -p "$root/fs/sys/firmware/acpi/bgrt"
+	touch "$root/fs/sys/firmware/acpi/bgrt/image"
+	late_script
+	echo mark >"$root/fs/tmp/linux-toolbox-boot.png"
+	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_INSTALLED='' sh "$root/late.sh" 2>/dev/null
+	grep -Fqx 'WatermarkVerticalAlignment=.96' "$themes/tare/tare.plymouth"
+	[[ $(grep -c '^UseFirmwareBackground=true$' "$themes/tare/tare.plymouth") == 3 ]]
+	# Without Plymouth's spinner there is nothing to make it of: the install goes on, with the toolbox's own theme.
+	rm -r "$themes"
+	late_script
+	echo mark >"$root/fs/tmp/linux-toolbox-boot.png"
+	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_INSTALLED='' sh "$root/late.sh" 2>/dev/null
+	grep -q '^apt-get install -y -q plymouth plymouth-themes$' "$root/log"
+	grep -Fqx "install.sh image desktop $items" "$root/log"
+	[[ ! -e $themes/tare && ! -e $root/fs/tmp/linux-toolbox-boot.png ]]
+	rm -rf "$root/fs/sys"
 	unset -f late_script
-	pass 'Debian install: answers, installer hooks, GNOME apps left out and kept, formats, toolbox image part, first boot'
+	pass 'Debian install: answers, installer hooks, GNOME apps left out and kept, formats, toolbox image part, first boot, boot screen'
 }
 
 # The installer image: Debian's netinst, checked against its signed checksums, with the answers and the three
@@ -3074,12 +3181,16 @@ EOF
 	(cd "$root" && printf '%s\n' init etc etc/gtk-2.0 etc/gtk-2.0/gtkrc usr usr/lib usr/lib/modules "usr/lib/modules/$kernel" \
 		usr/share usr/share/graphics usr/share/graphics/logo_debian.png |
 		cpio --quiet -o -H newc | gzip >"$iso/install.amd/gtk/initrd.gz")
-	printf '%s\n' "menuentry --hotkey=g 'Graphical install' {" "menuentry --hotkey=i 'Install' {" >"$iso/boot/grub/grub.cfg"
-	for file in 1 dark-1; do
-		echo 'title-text: "Debian GNU/Linux 13.8.0"' >"$iso/boot/grub/theme/$file"
-	done
-	printf '%s\n' 'label installgui' '	menu label ^Graphical install' >"$iso/isolinux/gtk.cfg"
-	printf '%s\n' 'label install' '	menu label ^Install' >"$iso/isolinux/txt.cfg"
+	# The menus, with Debian's resolution: 800 by 600 in GRUB, which the installer keeps, and in the kernel's
+	# options with a BIOS. Its high-contrast menu has no picture.
+	printf '%s\n' '  set gfxmode=800x600' '  set gfxpayload=keep' "menuentry --hotkey=g 'Graphical install' {" \
+		"menuentry --hotkey=i 'Install' {" >"$iso/boot/grub/grub.cfg"
+	printf '%s\n' 'title-text: "Debian GNU/Linux 13.8.0"' 'desktop-image: "/isolinux/splash.png"' >"$iso/boot/grub/theme/1"
+	echo 'title-text: "Debian GNU/Linux 13.8.0"' >"$iso/boot/grub/theme/dark-1"
+	printf '%s\n' 'label installgui' '	menu label ^Graphical install' \
+		'	append vga=788 initrd=/install.amd/gtk/initrd.gz --- quiet ' >"$iso/isolinux/gtk.cfg"
+	printf '%s\n' 'label install' '	menu label ^Install' \
+		'	append vga=788 initrd=/install.amd/initrd.gz --- quiet ' >"$iso/isolinux/txt.cfg"
 	# The menu's title starts with the character that makes the BIOS beep.
 	printf 'menu title \aDebian GNU/Linux installer menu (BIOS mode)\n' >"$iso/isolinux/menu.cfg"
 	# The look of the menus: the background of both, the chosen entry's in GRUB, and its colours in the BIOS menu.
@@ -3220,6 +3331,7 @@ EOF
 		cmp -s installers/debian-hooks.sh "$root/initrd/linux-toolbox/debian-hooks.sh"
 		cmp -s installers/debian-late.sh "$root/initrd/linux-toolbox/debian-late.sh"
 		cmp -s "$root/install.sh" "$root/initrd/linux-toolbox/install.sh"
+		cmp -s installers/tare-boot.png "$root/initrd/linux-toolbox/tare-boot.png"
 		grep -Fqx "$(md5sum <"$root/out/$file" | cut -d' ' -f1)  ./$file" "$root/out/md5sum.txt"
 		# The graphical one alone has the look: Adwaita Sans, the rule that puts it in front of the installer's own
 		# font, and the dark colours after the lines its gtkrc had.
@@ -3239,11 +3351,21 @@ EOF
 	grep -Fq 'SIL OPEN FONT LICENSE Version 1.1' installers/AdwaitaSans-LICENSE
 	grep -Fqx "$(md5sum <"$root/out/boot/grub/grub.cfg" | cut -d' ' -f1)  ./boot/grub/grub.cfg" "$root/out/md5sum.txt"
 	grep -Fqx '0123456789abcdef0123456789abcdef  ./install.amd/xen/initrd.gz' "$root/out/md5sum.txt"
-	diff -u <(printf '%s\n' "menuentry --hotkey=g 'Install Tare' {" \
+	# The menu and the installer after it take full HD where the screen has it, and else the screen's own
+	# resolution; with a BIOS, the kernel gets 1024 by 768. GRUB's background is a full-HD one, cut to the screen
+	# from the corner with the mark and not stretched; the high-contrast menu keeps its plain ground.
+	diff -u <(printf '%s\n' '  set gfxmode=1920x1080,auto' '  set gfxpayload=keep' "menuentry --hotkey=g 'Install Tare' {" \
 		"menuentry --hotkey=i 'Install Tare in text mode' {") "$root/out/boot/grub/grub.cfg"
+	diff -u <(printf '%s\n' 'title-text: "Tare, based on Debian testing"' 'desktop-image: "/linux-toolbox/tare-menu.png"' \
+		'desktop-image-scale-method: "crop"' 'desktop-image-h-align: "right"' 'desktop-image-v-align: "bottom"') \
+		"$root/out/boot/grub/theme/1"
+	cmp -s installers/tare-menu.png "$root/out/linux-toolbox/tare-menu.png"
+	grep -Fqx "$(md5sum <installers/tare-menu.png | cut -d' ' -f1)  ./linux-toolbox/tare-menu.png" "$root/out/md5sum.txt"
 	[[ $(<"$root/out/boot/grub/theme/dark-1") == 'title-text: "Tare, based on Debian testing"' ]]
 	grep -Fqx '	menu label ^Install Tare' "$root/out/isolinux/gtk.cfg"
 	grep -Fqx '	menu label Install Tare in ^text mode' "$root/out/isolinux/txt.cfg"
+	grep -Fqx '	append vga=791 initrd=/install.amd/gtk/initrd.gz --- quiet ' "$root/out/isolinux/gtk.cfg"
+	grep -Fqx '	append vga=791 initrd=/install.amd/initrd.gz --- quiet ' "$root/out/isolinux/txt.cfg"
 	[[ $(<"$root/out/isolinux/menu.cfg") == 'menu title Tare installer, based on Debian' ]]
 	# Tare's look: its banner in the graphical installer alone, its background and brass in both menus. The
 	# pictures are 8-bit RGB PNGs of the sizes of Debian's, which is what the installer and the menus take.
@@ -3311,6 +3433,12 @@ EOF
 		return 1
 	fi
 	echo 'title-text: "Debian GNU/Linux 13.8.0"' >"$iso/boot/grub/theme/1"
+	# So does a menu whose resolution is no longer set where it was.
+	if output=$(MOCK_SIG=good "${build[@]}" 2>&1) ||
+		[[ $output != *'/boot/grub/grub.cfg no longer has: set gfxmode=800x600'* ]]; then
+		return 1
+	fi
+	[[ ! -e $root/out.iso ]]
 	(cd "$root" && printf '%s\n' init usr usr/lib usr/lib/modules "usr/lib/modules/$kernel" |
 		cpio --quiet -o -H newc | gzip >"$iso/install.amd/gtk/initrd.gz")
 	if output=$(MOCK_SIG=good "${build[@]}" 2>&1) ||

@@ -37,7 +37,8 @@
 #                   the one that no install takes by itself: it runs when you ask for it
 #   boot            Debian only. The maker's logo from the firmware while the system starts (Plymouth's bgrt
 #                   theme, as on Ubuntu and Fedora) in place of the kernel's messages, and the GRUB menu hidden
-#                   (Esc during its one second brings it up)
+#                   (Esc during its one second brings it up). Installed from the Tare image, the theme is
+#                   Tare's, with its mark
 #   updaters        Ubuntu only. Remove Ubuntu's Software Updater, its notices and its release-upgrade
 #                   window, where GNOME Software shows the updates
 #   debloat         Ubuntu only. Remove telemetry, crash reporters, server and VM packages, the Help app,
@@ -1399,6 +1400,17 @@ plymouth_theme() {
 	PATH=$PATH:/usr/sbin:/sbin plymouth-set-default-theme 2>/dev/null
 }
 
+# The boot screen's theme: Tare's, where its installer image made one (debian-late.sh), and else Plymouth's bgrt.
+# LINUX_TOOLBOX_PLYMOUTH_THEMES stands in for Plymouth's themes folder, for the tests.
+plymouth_themes=${LINUX_TOOLBOX_PLYMOUTH_THEMES:-/usr/share/plymouth/themes}
+boot_theme() {
+	if [[ -e $plymouth_themes/tare/tare.plymouth ]]; then
+		echo tare
+	else
+		echo bgrt
+	fi
+}
+
 # GRUB starts this system: its settings file is there. With systemd-boot or another loader it is not.
 uses_grub() { [[ -f $default_dir/grub ]]; }
 
@@ -1408,7 +1420,7 @@ state_boot() {
 		echo 'Debian only'
 		return
 	}
-	[[ $(plymouth_theme) == bgrt ]] || logo='no logo'
+	[[ $(plymouth_theme) == "$(boot_theme)" ]] || logo='no logo'
 	if ! uses_grub; then
 		menu='no GRUB'
 	elif [[ ! -f $grub_boot_file || $(<"$grub_boot_file") != "$grub_boot_settings" ]]; then
@@ -2115,16 +2127,20 @@ step_yaru() {
 }
 
 step_boot() {
-	local changed=0
+	local changed=0 theme logo="the maker's logo"
 	on_debian || {
 		notice "The boot screen is for Debian; $distro_name has its own"
 		return 0
 	}
 	apt_install plymouth plymouth-themes
-	if [[ $(plymouth_theme) != bgrt ]]; then
-		info "Setting the maker's logo as the boot screen and rebuilding the initramfs..."
-		sudo plymouth-set-default-theme -R bgrt
-		ok "Boot screen set to the maker's logo"
+	theme=$(boot_theme)
+	if [[ $theme == tare ]]; then
+		logo="Tare's mark"
+	fi
+	if [[ $(plymouth_theme) != "$theme" ]]; then
+		info "Setting $logo as the boot screen and rebuilding the initramfs..."
+		sudo plymouth-set-default-theme -R "$theme"
+		ok "Boot screen set to $logo"
 	fi
 	if ! uses_grub; then
 		notice "GRUB does not start this system: add splash to the kernel options for the logo to show"
