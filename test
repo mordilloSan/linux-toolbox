@@ -446,6 +446,8 @@ apt-get)
 # for you, and an app once install has.
 # The GTK check of the GNOME Software step: draws, fails, or nothing when it cannot tell.
 python3) echo "${MOCK_GTK_JXL:-}" ;;
+# Inside a chroot (an OS installer's) while MOCK_CHROOT is set.
+ischroot) [[ -n ${MOCK_CHROOT:-} ]] ;;
 flatpak)
 	scope=system
 	[[ " $* " != *' --user '* ]] || scope=user
@@ -459,7 +461,7 @@ flatpak)
 esac
 EOF
 	chmod +x "$root/bin/mock"
-	for command in sudo curl gpg dpkg dpkg-query apt-cache apt-get apt-mark gnome-shell gsettings flatpak python3 code systemctl; do
+	for command in sudo curl gpg dpkg dpkg-query apt-cache apt-get apt-mark gnome-shell gsettings flatpak python3 code systemctl ischroot; do
 		ln -s mock "$root/bin/$command"
 	done
 	# Run with the system's settings folder moved into the test folder; the fake sudo runs each command as it is.
@@ -707,6 +709,15 @@ EOF
 	# its apt updates, is marked as installed by hand; Software Next goes in before the .debs are purged and pinned.
 	pin="$fs/etc/apt/preferences.d/linux-toolbox-no-gnome-software.pref"
 	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software-next) == $'software-next\tnot installed' ]]
+	# Inside an OS installer's chroot, where Flatpak cannot unpack it, GNOME Software stays for the first boot.
+	: >"$root/log"
+	output=$("${run[@]}" MOCK_CHROOT=1 LINUX_TOOLBOX_PART=system bash "$root/install-desktop.sh" software-next)
+	grep -Fq 'Software Next installs at the next start' <<<"$output"
+	if grep -Eq '^flatpak install | purge ' "$root/log" || [[ -e $pin ]]; then
+		return 1
+	fi
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status software-next) == $'software-next\tnot installed' ]]
+	sed -i '/^packagekit /d' "$root/state"
 	: >"$root/log"
 	output=$("${run[@]}" bash "$root/install-desktop.sh" software-next)
 	grep -Fq 'Software Next 0.2.2 from FlatPark in place of GNOME Software' <<<"$output"
@@ -2195,15 +2206,15 @@ dpkg-query) [[ " $MOCK_INSTALLED " != *" ${!#} "* ]] || echo 'ii ' ;;
 esac
 EOF
 	chmod +x "$root/bin/mock"
-	for command in apt-cache dpkg-query apt-mark apt-get update-locale; do
+	for command in apt-cache dpkg-query apt-mark apt-get update-locale systemctl plymouth; do
 		ln -s mock "$root/bin/$command"
 	done
 	# Its system paths move into the test folder. install.sh is a stand-in that records the part it was given.
-	mkdir -p "$root/fs/tmp" "$root/fs/etc/xdg/autostart"
+	mkdir -p "$root/fs/tmp" "$root/fs/etc/xdg/autostart" "$root/fs/etc/systemd/system"
 	# shellcheck disable=SC2016
 	printf '%s\n' 'echo "install.sh $LINUX_TOOLBOX_PART $LINUX_TOOLBOX_ENVIRONMENT $LINUX_TOOLBOX_SCOPE $(id -un)" >>"$MOCK_LOG"' \
 		'[ "${MOCK_FAIL:-}" != "$LINUX_TOOLBOX_PART" ]' >"$root/fs/tmp/linux-toolbox-install.sh"
-	sed -E "s#(/usr/local/|/etc/xdg/|/var/log/|/tmp/)#$root/fs\\1#g" installers/debian-late.sh >"$root/late.sh"
+	sed -E "s#(/usr/local/|/etc/xdg/|/etc/systemd/|/var/log/|/tmp/)#$root/fs\\1#g" installers/debian-late.sh >"$root/late.sh"
 	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_INSTALLED='gnome-shell orca gnome-connections firefox-esr fonts-noto-color-emoji' \
 		sh "$root/late.sh"
 	grep -Fqx 'apt-mark manual fonts-noto-color-emoji gnome-shell gnome-connections firefox-esr' "$root/log"
@@ -2213,6 +2224,18 @@ EOF
 	# The toolbox's system part runs as root here (as the tests' user), for a full desktop install.
 	grep -Fqx "install.sh system desktop full $(id -un)" "$root/log"
 	[[ ! -e $root/fs/tmp/linux-toolbox-install.sh && -s $root/fs/usr/local/share/linux-toolbox/install.sh ]]
+	# The first start runs the system part once more, before the login screen, for what the installer cannot do
+	# (Software Next), and turns itself off; a failure is left for the first login to report.
+	output=$(<"$root/fs/etc/systemd/system/linux-toolbox-first-boot.service")
+	[[ $output == *"ExecStart=$root/fs/usr/local/libexec/linux-toolbox/first-boot"* && $output == *'Before=display-manager.service'* ]]
+	[[ $output == *$'\nEnvironment=HOME=/root\n'* ]]
+	grep -Fqx 'systemctl enable linux-toolbox-first-boot.service' "$root/log"
+	shellcheck -s sh "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
+	: >"$root/log"
+	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_FAIL=system "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
+	diff -u <(printf '%s\n' 'systemctl disable linux-toolbox-first-boot.service' \
+		'plymouth display-message --text=Finishing the setup...' "install.sh system desktop full $(id -un)") "$root/log"
+	[[ -e $root/fs/var/log/linux-toolbox/first-boot.failed ]]
 	# Every user's first login runs the user part once, with the same install.sh, and says how it went.
 	output=$(<"$root/fs/etc/xdg/autostart/linux-toolbox-first-login.desktop")
 	[[ $output == *"Exec=$root/fs/usr/local/libexec/linux-toolbox/first-login"* && $output == *'OnlyShowIn=GNOME;'* ]]
@@ -2226,7 +2249,10 @@ EOF
 	PATH="$root/bin:$PATH" HOME="$root/home" MOCK_LOG="$root/log" MOCK_FAIL=user \
 		"$root/fs/usr/local/libexec/linux-toolbox/first-login"
 	grep -Fqx 'notify Setup did not finish' "$root/log"
+	grep -Fqx 'notify System setup did not finish' "$root/log"
 	[[ ! -e $root/home/.local/state/linux-toolbox/first-login-done ]]
+	PATH="$root/bin:$PATH" MOCK_LOG="$root/log" "$root/fs/usr/local/libexec/linux-toolbox/first-boot"
+	[[ ! -e $root/fs/var/log/linux-toolbox/first-boot.failed ]]
 	PATH="$root/bin:$PATH" HOME="$root/home" MOCK_LOG="$root/log" "$root/fs/usr/local/libexec/linux-toolbox/first-login"
 	grep -Fqx "install.sh user desktop full $(id -un)" "$root/log"
 	grep -Fqx 'notify Setup finished' "$root/log"
@@ -2236,7 +2262,7 @@ EOF
 	[[ ! -s $root/log ]]
 	# It deletes itself from the new system.
 	[[ ! -e $root/late.sh ]]
-	pass 'Debian install: answers, GNOME apps left out and kept, formats, toolbox system part and first login'
+	pass 'Debian install: answers, GNOME apps left out and kept, formats, toolbox system part, first boot and first login'
 }
 
 # The installer image: Debian's netinst, checked against its signed checksums, with the answers and the two
