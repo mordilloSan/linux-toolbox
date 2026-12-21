@@ -1,4 +1,4 @@
-.PHONY: help check test bundle dhruva dhruva-fixes
+.PHONY: help check test bundle iso dhruva dhruva-fixes
 .DEFAULT_GOAL := help
 
 # Read here, before any include, so it names this file even when MAKEFILES loads others.
@@ -31,6 +31,11 @@ bundle: ## Build a release's single-file installer, dist/install.sh
 	@mkdir -p dist
 	@bash bundle >dist/install.sh
 	@echo ' $(ok) dist/install.sh: $(words $(wildcard common/*.sh desktop/*.sh server/*.sh)) files inside'
+
+iso: bundle ## Build the installer image for Debian testing, dist/linux-toolbox-debian-testing-amd64.iso
+	@installers/build-debian-iso.sh dist/install.sh dist/linux-toolbox-debian-testing-amd64.iso
+	@cd dist && sha256sum linux-toolbox-debian-testing-amd64.iso >linux-toolbox-debian-testing-amd64.iso.sha256
+	@echo ' $(ok) dist/linux-toolbox-debian-testing-amd64.iso: with its SHA-256 in .sha256 beside it'
 
 dhruva: ## Write Dhruva's exported settings, desktop/dhruva_config.json, into the desktop script
 	@bash desktop/dhruva-settings
