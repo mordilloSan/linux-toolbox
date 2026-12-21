@@ -1564,6 +1564,9 @@ step_look() {
 		return 0
 	}
 	if system_part; then
+		# Adwaita-dark for GTK 3 apps, which gtk3-theme-auto (below) switches to in dark style. Without it they
+		# stay light: GTK 3 has no Adwaita-dark of its own, and on Debian nothing else installs it.
+		apt_install gnome-themes-extra
 		# Ubuntu's wallpaper, for light and dark style and the lock screen.
 		! pkg_available ubuntu-wallpapers || apt_install ubuntu-wallpapers
 		# On Ubuntu, Yaru icons and the orange accent stay; another distribution keeps its own icons and
