@@ -258,8 +258,10 @@ apt_update() {
 	local output tries=0 cdrom_files cdrom='^[[:space:]]*(deb(-src)?[[:space:]]+(\[[^]]*\][[:space:]]+)?cdrom:)'
 	local apt_dir=${LINUX_TOOLBOX_APT_DIR:-/etc/apt}
 	# The installation disc left as a source fails every update when it is not inserted. The installer switches it
-	# off, but a repository editor (GNOME Software's Software Repositories) can switch it back on.
-	mapfile -t cdrom_files < <(grep -lsE "$cdrom" "$apt_dir/sources.list" "$apt_dir"/sources.list.d/*.list || true)
+	# off, but a repository editor (GNOME Software's Software Repositories) can switch it back on. An image's part
+	# leaves it: inside the installer, the toolbox's own image installs from the disc, and the installer switches
+	# the disc off when it is done.
+	mapfile -t cdrom_files < <(image_part || grep -lsE "$cdrom" "$apt_dir/sources.list" "$apt_dir"/sources.list.d/*.list || true)
 	if ((${#cdrom_files[@]})); then
 		"$@" sed -i -E "s/$cdrom/# \\1/" -- "${cdrom_files[@]}"
 		notice "Switched off the installation disc as a package source: apt cannot update from it"

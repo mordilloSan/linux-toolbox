@@ -69,7 +69,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends xorriso cpio jq
+          sudo apt-get install -y -q --no-install-recommends xorriso cpio jq apt-utils debian-archive-keyring
           installers/build-debian-iso.sh dist/install.sh dist/linux-toolbox-debian-testing-amd64.iso
           (cd dist && sha256sum linux-toolbox-debian-testing-amd64.iso >linux-toolbox-debian-testing-amd64.iso.sha256)
       - name: Publish release

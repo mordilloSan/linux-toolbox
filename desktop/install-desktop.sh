@@ -1645,10 +1645,13 @@ step_libreoffice() {
 }
 
 # Add a system-wide Flatpak remote, by its name, its title and the file that describes it, where it is missing.
+# The file comes through fetch_url, so an install from the installer image takes it from there, with no network.
 add_remote() {
+	local file=$tmp_dir/$1.flatpakrepo
 	have_remote "$1" && return 0
 	info "Adding $2..."
-	sudo flatpak remote-add --system --if-not-exists "$1" "$3"
+	fetch_url "$3" -o "$file"
+	sudo flatpak remote-add --system --if-not-exists "$1" "$file"
 	ok "$2 added"
 }
 
