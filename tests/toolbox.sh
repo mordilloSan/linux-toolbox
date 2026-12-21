@@ -1091,7 +1091,7 @@ EOF
 	chmod +x "$root/bin/plymouth-set-default-theme"
 	mkdir -p "$root/etc-default/grub.d"
 	run=(env LINUX_TOOLBOX_OS_RELEASE="$root/os-release" LINUX_TOOLBOX_DEFAULT_DIR="$root/etc-default"
-		PATH="$root/bin:$PATH" HOME="$root/home")
+		LINUX_TOOLBOX_PLYMOUTH_THEMES="$root/no-themes" PATH="$root/bin:$PATH" HOME="$root/home")
 	[[ $("${run[@]}" bash "$script" --status boot) == $'boot\tno logo, no GRUB' ]]
 	echo 'GRUB_TIMEOUT=5' >"$root/etc-default/grub"
 	[[ $("${run[@]}" bash "$script" --status boot) == $'boot\tno logo, menu shown' ]]
