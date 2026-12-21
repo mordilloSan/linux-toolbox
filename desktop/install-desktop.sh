@@ -276,6 +276,12 @@ if image_part; then
 	# Not for the login screen, which is a desktop session of a system account.
 	theme_condition=$'\nConditionUser=!@system'
 fi
+# GTK 3's Adwaita has its blue written out in each rule, so GTK 3 apps do not follow GNOME's accent colour by
+# themselves. The look step writes those rules again here, light and dark, with a colour's name where the blue
+# was (gtk3_accent_rules), and the theme service gives that name the accent's colour. GTK 3's library, under
+# system_usr, holds the theme's style sheets.
+system_usr=/usr
+accent_rules=$data_home/linux-toolbox
 # An image's part collects the settings its steps write in a dconf database of its own, and publishes them as a
 # database of the system, which gives every user's settings their defaults.
 defaults_dir=$image_root/var/lib/linux-toolbox/defaults
@@ -608,6 +614,135 @@ gnome_set() {
 	else
 		notice "This GNOME has no $1 $2 setting; left as it is"
 	fi
+}
+
+# From one of Adwaita's GTK 3 style sheets, read as input: every rule that carries the theme's blue, with only
+# the declarations that have it, and @linux_toolbox_accent where the blue was. A darker or lighter blue becomes
+# that colour mixed with black or white, as much as gives the theme's own shade when the colour is its blue.
+# The colour names the theme gives an app's own style sheet (theme_selected_bg_color) follow. Fails when the
+# sheet has no such rule. awk reads the fractions as the C locale does.
+gtk3_accent_rules() {
+	# shellcheck disable=SC2016 # awk's own $0
+	LC_ALL=C awk '
+		function hexval(text, i, value) {
+			value = 0
+			text = tolower(text)
+			for (i = 1; i <= length(text); i++) value = value * 16 + index("0123456789abcdef", substr(text, i, 1)) - 1
+			return value
+		}
+		# Whether a colour is one of the blues of the theme: its hue, and enough of it to tell from a grey.
+		function is_accent(r, g, b, max, min, hue) {
+			max = r > g ? r : g
+			if (b > max) max = b
+			min = r < g ? r : g
+			if (b < min) min = b
+			if (max == 0 || (max - min) / max < 0.35 || max != b) return 0
+			hue = 4 + (r - g) / (max - min)
+			return hue >= 3.3 && hue <= 4.02
+		}
+		function distance(r, g, b, r2, g2, b2, d, e) {
+			d = r > r2 ? r - r2 : r2 - r
+			e = g > g2 ? g - g2 : g2 - g
+			if (e > d) d = e
+			e = b > b2 ? b - b2 : b2 - b
+			return e > d ? e : d
+		}
+		# The name that stands for a blue: the accent itself, or the accent mixed with as much black or white as
+		# brings the blue of the theme closest to this one.
+		function name_of(r, g, b, key, p, d, best, found) {
+			key = r "," g "," b
+			if (key in names) return names[key]
+			best = distance(r, g, b, base_r, base_g, base_b)
+			found = "linux_toolbox_accent"
+			for (p = 1; p <= 99; p++) {
+				d = distance(r, g, b, base_r * (100 - p) / 100, base_g * (100 - p) / 100, base_b * (100 - p) / 100)
+				if (d < best) {
+					best = d
+					found = sprintf("linux_toolbox_accent_k%02d", p)
+				}
+				d = distance(r, g, b, base_r + (255 - base_r) * p / 100, base_g + (255 - base_g) * p / 100,
+					base_b + (255 - base_b) * p / 100)
+				if (d < best) {
+					best = d
+					found = sprintf("linux_toolbox_accent_w%02d", p)
+				}
+			}
+			if (found != "linux_toolbox_accent" && !(found in defined)) {
+				defined[found] = 1
+				defines = defines sprintf("@define-color %s mix(@linux_toolbox_accent, %s, 0.%s);\n", found,
+					found ~ /_k..$/ ? "black" : "white", substr(found, length(found) - 1))
+			}
+			return names[key] = found
+		}
+		# A declaration with the names of the accent where its blues were, or nothing when it has no blue.
+		function recoloured(text, out, hit, token, part, n, r, g, b) {
+			out = ""
+			hit = 0
+			while (match(text, /#[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]|rgba?\([^()]*\)/)) {
+				token = substr(text, RSTART, RLENGTH)
+				out = out substr(text, 1, RSTART - 1)
+				text = substr(text, RSTART + RLENGTH)
+				if (token ~ /^#/) {
+					r = hexval(substr(token, 2, 2))
+					g = hexval(substr(token, 4, 2))
+					b = hexval(substr(token, 6, 2))
+					n = 3
+				} else {
+					n = split(token, part, /[(), ]+/) - 2
+					r = part[2] + 0
+					g = part[3] + 0
+					b = part[4] + 0
+				}
+				if ((n != 3 && n != 4) || !is_accent(r, g, b)) {
+					out = out token
+					continue
+				}
+				hit = 1
+				out = out (n == 4 ? "alpha(@" name_of(r, g, b) ", " part[5] ")" : "@" name_of(r, g, b))
+			}
+			return hit ? out text : ""
+		}
+		{ sheet = sheet $0 "\n" }
+		END {
+			gsub(/\/\*[^*]*\*+([^\/*][^*]*\*+)*\//, "", sheet)
+			# The blue of the theme, which every other blue is told from.
+			if (!match(sheet, /@define-color theme_selected_bg_color #[0-9a-fA-F]+/)) exit 1
+			base = substr(sheet, RSTART + RLENGTH - 6, 6)
+			base_r = hexval(substr(base, 1, 2))
+			base_g = hexval(substr(base, 3, 2))
+			base_b = hexval(substr(base, 5, 2))
+			blocks = split(sheet, block, "}")
+			for (rule = 1; rule <= blocks; rule++) {
+				at = index(block[rule], "{")
+				if (!at) {
+					# The names the theme gives its colours for the style sheet of an app, the ones that are blue.
+					count = split(block[rule], declaration, ";")
+					for (i = 1; i <= count; i++)
+						if (match(declaration[i], /@define-color [a-z_]+ /)) {
+							name = substr(declaration[i], RSTART, RLENGTH)
+							text = recoloured(substr(declaration[i], RSTART + RLENGTH))
+							if (text != "") named = named name text ";\n"
+						}
+					continue
+				}
+				selector = substr(block[rule], 1, at - 1)
+				gsub(/[ \t\r\n]+/, " ", selector)
+				sub(/^ /, "", selector)
+				sub(/ $/, "", selector)
+				# Not the steps of an animation, nor what holds them.
+				if (selector == "" || selector ~ /^(@|from$|to$|[0-9.]+%$)/) continue
+				count = split(substr(block[rule], at + 1), declaration, ";")
+				body = ""
+				for (i = 1; i <= count; i++) {
+					gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", declaration[i])
+					text = recoloured(declaration[i])
+					if (text != "") body = body " " text ";"
+				}
+				if (body != "") out = out selector " {" body " }\n"
+			}
+			if (out == "") exit 1
+			printf "%s%s%s", defines, out, named
+		}'
 }
 
 extension_dir() {
@@ -1717,7 +1852,7 @@ step_extensions() {
 }
 
 step_look() {
-	local css=$HOME/.config/gtk-4.0/gtk.css css_text light dark uid gid home dir
+	local css=$HOME/.config/gtk-4.0/gtk.css css_text light dark uid gid home dir file library='' accent=0 variant rules
 	have_gnome || {
 		notice "GNOME Shell not found; nothing to change"
 		return 0
@@ -1792,28 +1927,97 @@ windowcontrols > button {
 		notice "Kept $css"
 	fi
 
+	# GTK 3 apps do not follow GNOME's accent colour either. Their Adwaita is inside GTK 3's library: the rules
+	# that carry its blue go from there into two files, light and dark, which the service below has GTK 3 read
+	# with the accent's colour. They are those of the GTK 3 installed now; a run of this step writes them again.
+	for file in "$image_root$system_usr"/lib/*/libgtk-3.so.0 "$image_root$system_usr"/lib64/libgtk-3.so.0 \
+		"$image_root$system_usr"/lib/libgtk-3.so.0; do
+		[[ ! -f $file ]] || {
+			library=$file
+			break
+		}
+	done
+	if [[ -n $library ]] && command -v gresource >/dev/null; then
+		accent=1
+		mkdir -p "$accent_rules"
+		for variant in '' -dark; do
+			if rules=$(gresource extract "$library" "/org/gtk/libgtk/theme/Adwaita/gtk-contained$variant.css" 2>/dev/null |
+				gtk3_accent_rules); then
+				printf '%s\n' "$rules" >"$accent_rules/gtk3-accent$variant.css"
+			else
+				accent=0
+			fi
+		done
+	fi
+	((accent)) || notice "GTK 3's Adwaita could not be read; GTK 3 apps keep their blue whatever the accent colour"
+
 	# GTK 3 apps do not follow GNOME's light/dark style by themselves (Ubuntu's own settings switched Yaru
-	# and Yaru-dark). This user service switches Adwaita and Adwaita-dark whenever the style changes: yours, or in
-	# an image's part one that systemd starts for every user who logs in to a desktop.
+	# and Yaru-dark). This user service switches Adwaita and Adwaita-dark whenever the style changes, and gives
+	# them the accent colour whenever that changes: yours, or in an image's part one that systemd starts for
+	# every user who logs in to a desktop. The colour goes into a file of its own beside your gtk.css for GTK 3,
+	# which gets one line that asks for it, the first time the accent is another than blue. A GTK 3 app takes
+	# the colour when it starts; one in a Flatpak sandbox does not read these files.
 	mkdir -p "${theme_program%/*}" "${theme_service%/*}"
 	cat >"$theme_program" <<'EOF'
 #!/bin/sh
-# GTK 3 apps follow GNOME's light/dark style (written by linux-toolbox).
+# GTK 3 apps follow GNOME's light/dark style and its accent colour (written by linux-toolbox).
+css_dir=${XDG_CONFIG_HOME:-$HOME/.config}/gtk-3.0
+import='@import url("linux-toolbox-accent.css");'
 apply() {
 	case "$(gsettings get org.gnome.desktop.interface color-scheme)" in
-	"'prefer-dark'") theme=Adwaita-dark ;;
-	*) theme=Adwaita ;;
+	"'prefer-dark'") theme=Adwaita-dark rules=gtk3-accent-dark.css ;;
+	*) theme=Adwaita rules=gtk3-accent.css ;;
 	esac
 	[ "$(gsettings get org.gnome.desktop.interface gtk-theme)" = "'$theme'" ] ||
 		gsettings set org.gnome.desktop.interface gtk-theme "$theme"
+	# GNOME's accent colours, as its GTK 4 apps draw them. Blue is the theme's own, and so is the colour of a
+	# GNOME that has no such setting.
+	case "$(gsettings get org.gnome.desktop.interface accent-color 2>/dev/null)" in
+	"'teal'") colour='#2190a4' ;;
+	"'green'") colour='#3a944a' ;;
+	"'yellow'") colour='#c88800' ;;
+	"'orange'") colour='#ed5b00' ;;
+	"'red'") colour='#e62d42' ;;
+	"'pink'") colour='#d56199' ;;
+	"'purple'") colour='#9141ac' ;;
+	"'slate'") colour='#6f8396' ;;
+	*) colour= ;;
+	esac
+	# The theme's rules with a name for the colour, as linux-toolbox wrote them: yours, or every user's.
+	file=
+	for dir in "${XDG_DATA_HOME:-$HOME/.local/share}" /usr/local/share; do
+		[ -n "$file" ] || [ ! -f "$dir/linux-toolbox/$rules" ] || file=$dir/linux-toolbox/$rules
+	done
+	if [ -n "$colour" ] && [ -n "$file" ]; then
+		text="/* linux-toolbox: GTK 3 apps in GNOME's accent colour; written again when it or the style changes */
+@import url(\"$file\");
+@define-color linux_toolbox_accent $colour;"
+	elif [ -e "$css_dir/linux-toolbox-accent.css" ]; then
+		text='/* linux-toolbox: GTK 3 apps in their own blue; written again when the accent colour changes */'
+	else
+		return 0
+	fi
+	[ "$(cat "$css_dir/linux-toolbox-accent.css" 2>/dev/null)" = "$text" ] || {
+		mkdir -p "$css_dir"
+		printf '%s\n' "$text" >"$css_dir/linux-toolbox-accent.css"
+	}
+	# GTK 3 reads gtk.css: its first line asks for that file, and the rest of it stays as it is.
+	[ -z "$colour" ] || grep -qxF "$import" "$css_dir/gtk.css" 2>/dev/null || {
+		rest=$(cat "$css_dir/gtk.css" 2>/dev/null)
+		printf '%s\n' "$import" ${rest:+"$rest"} >"$css_dir/gtk.css"
+	}
 }
 apply
-gsettings monitor org.gnome.desktop.interface color-scheme | while read -r _; do apply; done
+gsettings monitor org.gnome.desktop.interface | while read -r key _; do
+	case $key in
+	color-scheme: | accent-color:) apply ;;
+	esac
+done
 EOF
 	chmod 755 "$theme_program"
 	cat >"$theme_service" <<EOF
 [Unit]
-Description=GTK 3 apps follow GNOME's light/dark style
+Description=GTK 3 apps follow GNOME's light/dark style and accent colour
 PartOf=graphical-session.target
 After=graphical-session.target$theme_condition
 
@@ -1846,6 +2050,8 @@ EOF
 	! on_ubuntu || gnome_set org.gnome.desktop.interface accent-color orange
 	if on_ubuntu; then
 		ok "Adwaita following light/dark, Yaru icons, orange accent"
+	elif ((accent)); then
+		ok "Adwaita following light/dark and the accent colour"
 	else
 		ok "Adwaita following light/dark"
 	fi
