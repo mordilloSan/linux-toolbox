@@ -31,6 +31,9 @@ The installer takes no options. These environment variables answer its questions
                                             sudo, as at the first login. Git setup waits for a later run.
                                             image, as root, is the system part with the desktop's settings
                                             as the defaults of every user, so no login has anything to do
+  LINUX_TOOLBOX_DOWNLOADS=/a/folder         downloads made beforehand, for an OS installer's image: a file
+                                            named by the SHA-256 of its address is taken from there, with
+                                            no network; any other address is downloaded as ever
   LINUX_TOOLBOX_ITEMS='packages firefox'    the items to take, by key and with no menu, in place of the
                                             suggested ones: packages go node shell prompt release claude
                                             codex aisetup git cleanup, and on a desktop upgrade firefox vscode

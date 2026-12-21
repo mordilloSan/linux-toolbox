@@ -226,7 +226,7 @@ wanted() {
 # without data. A download saved to a file (-o) is tried again when the transfer fails. One that is printed is
 # not: curl would print the part it already had a second time.
 # LINUX_TOOLBOX_DOWNLOADS names a folder of downloads made beforehand, each in a file named by the SHA-256 of
-# its address: the installer image has one (build-debian-iso.sh). An address that is there is taken from it,
+# its address: an OS installer's image (Tare) has one. An address that is there is taken from it,
 # with no network; any other is downloaded as ever. The checks a script makes on a download stay the same.
 fetch_url() {
 	local retries=0 argument previous='' url='' output='' saved

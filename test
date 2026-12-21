@@ -34,34 +34,23 @@ pass() {
 	echo "$1" >>"$test_dir/passed"
 }
 
-# The tests themselves, in two files: the toolbox's own, and those of the Debian installer image.
+# The tests themselves.
 # shellcheck source=tests/toolbox.sh
 source tests/toolbox.sh
-# shellcheck source=tests/iso.sh
-source tests/iso.sh
 
-# Their two groups.
-toolbox_tests=(test_installer_orchestration test_bundle test_menu test_download_helper test_lib_loading
+all_tests=(test_installer_orchestration test_bundle test_menu test_download_helper test_lib_loading
 	test_desktop_status test_desktop_ubuntu_leftovers test_dhruva_fixes_check test_desktop_firefox test_node_installer
 	test_shell_env test_dependency_output test_go_installer test_shell_tools test_ubuntu_cleanup test_release_flow
 	test_prompt_setup test_ai_tools test_git_setup_modes)
-iso_tests=(test_debian_install test_debian_iso test_debian_boot test_debian_trial)
-# With no argument every test runs; with toolbox or iso, that group; with the names of tests, those.
-(($#)) || set -- toolbox iso
+# With no argument every test runs; with the names of tests, those.
+(($#)) || set -- "${all_tests[@]}"
 tests=()
 for run; do
-	case $run in
-	toolbox) tests+=("${toolbox_tests[@]}") ;;
-	iso) tests+=("${iso_tests[@]}") ;;
-	*)
-		if [[ " ${toolbox_tests[*]} ${iso_tests[*]} " != *" $run "* ]]; then
-			printf 'test: no test or group named %s (groups: toolbox iso; tests: %s)\n' "$run" \
-				"${toolbox_tests[*]} ${iso_tests[*]}" >&2
-			exit 2
-		fi
-		tests+=("$run")
-		;;
-	esac
+	if [[ " ${all_tests[*]} " != *" $run "* ]]; then
+		printf 'test: no test named %s (tests: %s)\n' "$run" "${all_tests[*]}" >&2
+		exit 2
+	fi
+	tests+=("$run")
 done
 # Each test runs in a shell of its own: a failed check stops that test, says its line, and the others still run.
 failed=()

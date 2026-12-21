@@ -1400,7 +1400,7 @@ plymouth_theme() {
 	PATH=$PATH:/usr/sbin:/sbin plymouth-set-default-theme 2>/dev/null
 }
 
-# The boot screen's theme: Tare's, where its installer image made one (debian-late.sh), and else Plymouth's bgrt.
+# The boot screen's theme: Tare's, where an OS installer's image (Tare) made one, and else Plymouth's bgrt.
 # LINUX_TOOLBOX_PLYMOUTH_THEMES stands in for Plymouth's themes folder, for the tests.
 plymouth_themes=${LINUX_TOOLBOX_PLYMOUTH_THEMES:-/usr/share/plymouth/themes}
 boot_theme() {

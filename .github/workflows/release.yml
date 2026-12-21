@@ -24,7 +24,7 @@ jobs:
       group: ${{ github.workflow }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 10
     steps:
       - name: Require passing checks
         env:
@@ -46,76 +46,21 @@ jobs:
         run: |
           [[ "$RELEASE_BRANCH" =~ ^dev/v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
           printf 'RELEASE_TAG=%s\n' "${RELEASE_BRANCH#dev/}" >> "$GITHUB_ENV"
-      # install.sh with every script it runs inside it, so it downloads no part of the toolbox. Beside it, the
-      # answers for the Debian installer and the script they run at its end, which fetches it from beside them.
+      # install.sh with every script it runs inside it, so it downloads no part of the toolbox.
       - name: Build installer
         run: |
           mkdir dist
           bash bundle >dist/install.sh
           bash -n dist/install.sh
-          cp installers/debian-preseed.cfg installers/debian-hooks.sh installers/debian-late.sh dist/
-          sh -n dist/debian-hooks.sh
-          sh -n dist/debian-late.sh
-      # The installer image for Debian testing: Debian's stable netinst, checked against its signed checksums, with
-      # the answers, debian-hooks.sh, debian-late.sh and install.sh inside. Nothing from it runs here: xorriso reads
-      # it and writes the image. It is built before the release is published, because a published release is
-      # immutable; an image that does not build leaves the release without one, rather than stopping it. The image
-      # also gets the toolbox's own small downloads (shell tools, prompt, GNOME's extensions); the token is for
-      # GitHub's list of each tool's latest release, which a runner's shared address is often refused without one.
-      - name: Build Debian installer image
-        id: image
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends xorriso cpio jq apt-utils debian-archive-keyring
-          installers/build-debian-iso.sh dist/install.sh dist/linux-toolbox-debian-testing-amd64.iso
-          (cd dist && sha256sum linux-toolbox-debian-testing-amd64.iso >linux-toolbox-debian-testing-amd64.iso.sha256)
-      # The image, started in a virtual machine with UEFI and with a BIOS: its menu and the installer's first screen
-      # are looked at, and kept as pictures with the report of what takes the image's room. An image that does not
-      # show them is published all the same, with a warning: the pictures say what it showed. The runner has
-      # /dev/kvm, for root alone: the rule lets the job's user start a virtual machine with it.
-      - name: Start the image
-        id: boot
-        if: steps.image.outcome == 'success'
-        continue-on-error: true
-        run: |
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf netpbm
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
-            sudo tee /etc/udev/rules.d/99-kvm-for-all.rules >/dev/null
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          installers/boot-test.sh dist/linux-toolbox-debian-testing-amd64.iso dist/boot-test
-      - name: Keep the pictures and the size report
-        if: steps.image.outcome == 'success'
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: boot-test
-          path: |
-            dist/boot-test/*.png
-            dist/linux-toolbox-debian-testing-amd64.sizes.txt
-          if-no-files-found: warn
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
           PR_BODY: ${{ github.event.pull_request.body }}
-          IMAGE_OUTCOME: ${{ steps.image.outcome }}
-          BOOT_OUTCOME: ${{ steps.boot.outcome }}
         run: |
-          files=(dist/install.sh dist/debian-preseed.cfg dist/debian-hooks.sh dist/debian-late.sh)
-          if [[ $IMAGE_OUTCOME == success ]]; then
-            files+=(dist/linux-toolbox-debian-testing-amd64.iso dist/linux-toolbox-debian-testing-amd64.iso.sha256)
-            [[ $BOOT_OUTCOME == success ]] ||
-              echo '::warning::The Debian installer image did not show its menu and installer when started: see the boot-test pictures.'
-          else
-            echo '::warning::The Debian installer image did not build, so this release has none.'
-          fi
           release_args=()
           [[ "$RELEASE_TAG" == *-* ]] && release_args+=(--prerelease)
           # The release PR body holds the grouped changelog written by gh-release-flow open-pr.
           if [[ -n $PR_BODY ]]; then release_args+=(--notes "$PR_BODY"); else release_args+=(--generate-notes); fi
           # Without --title, a release with --notes has no name; name it after its tag.
-          gh release create "$RELEASE_TAG" "${files[@]}" --title "$RELEASE_TAG" --target "$MERGE_SHA" "${release_args[@]}"
+          gh release create "$RELEASE_TAG" dist/install.sh --title "$RELEASE_TAG" --target "$MERGE_SHA" "${release_args[@]}"
