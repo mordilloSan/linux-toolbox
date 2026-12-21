@@ -1,4 +1,4 @@
-.PHONY: help check test test-toolbox test-iso bundle iso dhruva dhruva-fixes
+.PHONY: help check test test-toolbox test-iso bundle iso boot-test dhruva dhruva-fixes
 .DEFAULT_GOAL := help
 
 # Read here, before any include, so it names this file even when MAKEFILES loads others.
@@ -42,6 +42,10 @@ iso: check test-iso bundle ## Build the installer image for Debian testing, dist
 	@installers/build-debian-iso.sh dist/install.sh dist/linux-toolbox-debian-testing-amd64.iso
 	@cd dist && sha256sum linux-toolbox-debian-testing-amd64.iso >linux-toolbox-debian-testing-amd64.iso.sha256
 	@echo ' $(ok) dist/linux-toolbox-debian-testing-amd64.iso: with its SHA-256 in .sha256 beside it'
+
+boot-test: ## Start the built image in QEMU, with UEFI and a BIOS; its pictures go to dist/boot-test
+	@installers/boot-test.sh dist/linux-toolbox-debian-testing-amd64.iso dist/boot-test
+	@echo ' $(ok) dist/boot-test: the menu and the installer, as the image shows them'
 
 dhruva: ## Write Dhruva's exported settings, desktop/dhruva_config.json, into the desktop script
 	@bash desktop/dhruva-settings
