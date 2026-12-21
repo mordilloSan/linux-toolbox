@@ -106,7 +106,6 @@ chinese_input=(
 # Ubuntu's Software Updater, its notices and its release-upgrade window: GNOME Software shows the updates instead.
 # The command-line do-release-upgrade stays, in ubuntu-release-upgrader-core.
 ubuntu_updaters=(update-manager update-notifier ubuntu-release-upgrader-gtk)
-yaru_packages=(yaru-theme-gtk yaru-theme-sound)
 # The boot step's GRUB settings, in a file of their own that grub-mkconfig reads after /etc/default/grub.
 # LINUX_TOOLBOX_DEFAULT_DIR stands in for /etc/default, for the tests.
 default_dir=${LINUX_TOOLBOX_DEFAULT_DIR:-/etc/default}
@@ -439,14 +438,13 @@ Pin: release *
 Pin-Priority: -10"
 }
 
-# Take away a pin that purge_and_block wrote. Before 3.2.0 the gnome and look steps blocked Ubuntu's session and
-# Yaru on every distribution. Elsewhere nothing installs them, so the pin kept nothing away but your own choice
-# (Debian packages Yaru too).
+# Take away a pin that purge_and_block wrote before 3.2.0, and that no step writes any more: the block on
+# Ubuntu's session where there is no Ubuntu session, and the one on Yaru, which is a theme and nothing else.
 unblock() {
 	local pin=/etc/apt/preferences.d/$1
 	[[ -e $pin ]] || return 0
 	sudo rm -f -- "$pin"
-	ok "$1 removed: it blocked packages that only Ubuntu installs by itself"
+	ok "$1 removed: apt may install those packages again"
 }
 
 # Write a system file when its content differs, and set the caller's changed=1 when it did.
@@ -1585,22 +1583,16 @@ step_look() {
 		apt_install gnome-themes-extra
 		# Ubuntu's wallpaper, for light and dark style and the lock screen.
 		! pkg_available ubuntu-wallpapers || apt_install ubuntu-wallpapers
-		# Yaru is Ubuntu's theme. On Ubuntu its icons and the orange accent stay, and its GTK theme and sounds
-		# go. Another distribution keeps its own icons and accent, and Yaru is neither removed nor blocked there.
-		if on_ubuntu; then
-			if pkg_available yaru-theme-icon; then
-				apt_install yaru-theme-icon
-				sudo apt-mark manual yaru-theme-icon >/dev/null
-			fi
-			# Yaru's shell theme styles the Ubuntu session: it goes only once that session is gone.
-			if pkg_installed ubuntu-session; then
-				purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}"
-			else
-				purge_and_block linux-toolbox-no-yaru.pref "${yaru_packages[@]}" yaru-theme-gnome-shell
-			fi
-		else
-			unblock linux-toolbox-no-yaru.pref
+		# On Ubuntu, Yaru icons and the orange accent stay; another distribution keeps its own icons and
+		# accent.
+		if on_ubuntu && pkg_available yaru-theme-icon; then
+			apt_install yaru-theme-icon
+			sudo apt-mark manual yaru-theme-icon >/dev/null
 		fi
+		# Yaru's GTK theme, Shell theme and sounds are data files that nothing here uses once the settings below
+		# name Adwaita. They stay installed and installable, on Ubuntu and on Debian, which packages them too:
+		# earlier versions purged and blocked them.
+		unblock linux-toolbox-no-yaru.pref
 	fi
 	user_part || return 0
 	light=/usr/share/backgrounds/warty-final-ubuntu.png dark=/usr/share/backgrounds/ubuntu-wallpaper-d.png

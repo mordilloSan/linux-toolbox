@@ -1173,13 +1173,20 @@ EOF
 	if grep -q 'ubuntu-drivers-common' "$pin" || grep -q '^apt-get .* purge ' "$root/log"; then
 		return 1
 	fi
-	# The blocks on the Ubuntu session and on Yaru are Ubuntu's: there the steps write them.
+	# The block on the Ubuntu session is Ubuntu's: there the gnome step writes it. Yaru is a theme and nothing
+	# else: the look step leaves its packages installed, and takes away the block an earlier version wrote.
 	pin="$fs/etc/apt/preferences.d"
-	"${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli gnome-themes-extra' LINUX_TOOLBOX_PART=system \
-		bash "$root/install-desktop.sh" gnome look >/dev/null
+	echo 'Package: yaru-theme-gtk yaru-theme-sound yaru-theme-gnome-shell' >"$pin/linux-toolbox-no-yaru.pref"
+	: >"$root/log"
+	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli gnome-themes-extra yaru-theme-gtk yaru-theme-sound' \
+		LINUX_TOOLBOX_PART=system bash "$root/install-desktop.sh" gnome look)
 	grep -Fqx 'Package: gnome-shell-ubuntu-extensions ubuntu-session' "$pin/linux-toolbox-no-ubuntu-shell.pref"
-	grep -Fqx 'Package: yaru-theme-gtk yaru-theme-sound yaru-theme-gnome-shell' "$pin/linux-toolbox-no-yaru.pref"
+	grep -Fq 'linux-toolbox-no-yaru.pref removed' <<<"$output"
+	if [[ -e $pin/linux-toolbox-no-yaru.pref ]] || grep -q ' purge ' "$root/log"; then
+		return 1
+	fi
 	# On Debian, which packages Yaru too, they write neither, and take away the two an earlier version wrote.
+	echo 'Package: yaru-theme-gtk yaru-theme-sound yaru-theme-gnome-shell' >"$pin/linux-toolbox-no-yaru.pref"
 	printf '%s\n' 'ID=debian' 'PRETTY_NAME="Debian GNU/Linux forky/sid"' >"$root/os-release"
 	debian=("${run[@]}" LINUX_TOOLBOX_OS_RELEASE="$root/os-release" LINUX_TOOLBOX_PART=system
 		MOCK_INSTALLED='gnome-session dconf-cli gnome-themes-extra' bash "$root/install-desktop.sh" gnome look)
