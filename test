@@ -2538,7 +2538,7 @@ apt-cache)
 	'showpkg gnome-www-browser') printf '%s\n' 'Reverse Provides: ' 'epiphany-browser 1 (= )' 'chromium 1 (= )' && exit ;;
 	esac
 	[[ $* != 'depends gnome gnome-core' ]] || printf '%s\n' gnome '  Depends: gnome-core' '  Depends: evolution' \
-		'  Depends: file-roller' '  Depends: nautilus' '  Recommends: wsdd'
+		'  Depends: file-roller' '  Depends: gnome-tweaks' '  Depends: nautilus' '  Recommends: wsdd'
 	printf '%s\n' gnome-core '  Depends: gnome-shell' '  Depends: orca' '  Depends: gnome-weather' \
 		'  Depends: gnome-connections' '  Depends: nautilus' '  Suggests: gnome-boxes' ' |Recommends: firefox-esr' \
 		' |Recommends: firefox' '  Recommends: <gnome-www-browser>' '    firefox-esr'
@@ -2587,7 +2587,7 @@ EOF
 	[[ $output == 'file-roller nautilus wsdd gnome-shell gnome-connections fonts-noto-color-emoji geoclue-2.0' ]]
 	grep -Fqx "apt-get -s -q -y install task-desktop task-gnome-desktop $output" "$root/log"
 	output=$(<"$root/fs/etc/apt/preferences.d/linux-toolbox-installer.pref")
-	[[ $output == 'Package: gnome gnome-core evolution evolution-plugins gnome-contacts '*$' gnome-tour firefox-esr epiphany-browser alacritty xterm chromium konqueror\nPin: release *\nPin-Priority: -1' ]]
+	[[ $output == 'Package: gnome gnome-core evolution evolution-plugins gnome-contacts '*$' gnome-tour gnome-tweaks firefox-esr epiphany-browser alacritty xterm chromium konqueror\nPin: release *\nPin-Priority: -1' ]]
 	# A list that apt cannot install is no list, and leaves no pin: the installer then installs all of GNOME.
 	if output=$(PATH="$root/bin:$PATH" MOCK_LOG="$root/log" MOCK_APT_FAIL=1 sh "$root/late.sh" packages); then
 		return 1
