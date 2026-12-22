@@ -209,8 +209,8 @@ EOF
 		LINUX_TOOLBOX_OS_RELEASE="$root/os-release-debian" LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh")
 	grep -Eq '\[x\] 19\) GNOME look' <<<"$output"
 	[[ $output != *'Updater cleanup'* && $output != *'Desktop cleanup'* && $output != *'Ubuntu cleanup'* ]]
-	# There the Yaru look is an item, unchecked in every scope: a full install with nobody to ask, as the Debian
-	# installer image runs, leaves it out.
+	# There the Yaru look is an item, unchecked in every scope: a full install with nobody to
+	# ask leaves it out.
 	grep -Eq '\[ \] 20\) Yaru look' <<<"$output"
 	output=$("${run[@]}" MOCK_LOG="$root/desktop-debian" LINUX_TOOLBOX_ENVIRONMENT=desktop LINUX_TOOLBOX_SCOPE=full \
 		LINUX_TOOLBOX_OS_RELEASE="$root/os-release-debian" LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh")
@@ -928,7 +928,7 @@ EOF
 }
 
 test_desktop_status() {
-	local root="$test_dir/desktop" output extension state run script
+	local root="$test_dir/desktop" output extension state run script theme
 	mkdir -p "$root/bin" "$root/home"
 	# The states read apt's pins and settings (the Software Next pin, for one), which this machine has once the
 	# toolbox has run on it: the script runs from a copy that looks for them in the test folder.
@@ -1119,16 +1119,27 @@ install -d -m 755 $root/etc-default/grub.d
 tee $root/etc-default/grub.d/linux-toolbox-boot.cfg
 update-grub
 EOF
-	# Installed from the Tare image, which made a theme of its own, that is the one set, and the one that counts.
-	mkdir -p "$root/plymouth-themes/tare"
-	touch "$root/plymouth-themes/tare/tare.plymouth"
+	# A theme of your own, which is in no package, stays set and counts as done. One from a package gives way to
+	# bgrt, and so does a link to one, as Debian's debian-theme is, and a theme whose files are gone.
+	mkdir -p "$root/plymouth-themes/mine" "$root/plymouth-themes/packaged"
+	touch "$root/plymouth-themes/mine/mine.plymouth" "$root/plymouth-themes/packaged/packaged.plymouth"
+	touch "$root/plymouth-themes/packaged/linked.plymouth"
+	ln -s packaged "$root/plymouth-themes/linked"
+	# shellcheck disable=SC2016 # the stub's own $1 and $2
+	printf '#!/usr/bin/env bash\n[[ $1 != -S || $2 == */packaged/* ]]\n' >"$root/bin/dpkg"
+	run+=(LINUX_TOOLBOX_PLYMOUTH_THEMES="$root/plymouth-themes" MOCK_INSTALLED='curl plymouth plymouth-themes')
 	: >"$root/sudo-log"
-	[[ $("${run[@]}" LINUX_TOOLBOX_PLYMOUTH_THEMES="$root/plymouth-themes" MOCK_THEME=bgrt bash "$script" --status boot) == $'boot\tno logo, '* ]]
-	[[ $("${run[@]}" LINUX_TOOLBOX_PLYMOUTH_THEMES="$root/plymouth-themes" MOCK_THEME=tare bash "$script" --status boot) == $'boot\tlogo, '* ]]
-	output=$("${run[@]}" LINUX_TOOLBOX_PLYMOUTH_THEMES="$root/plymouth-themes" MOCK_INSTALLED='curl plymouth plymouth-themes' \
-		MOCK_THEME=bgrt bash "$script" boot)
-	grep -Fq "Boot screen set to Tare's mark" <<<"$output"
-	[[ $(head -n 1 "$root/sudo-log") == 'plymouth-set-default-theme -R tare' ]]
+	[[ $("${run[@]}" MOCK_THEME=mine bash "$script" --status boot) == $'boot\tlogo, '* ]]
+	output=$("${run[@]}" MOCK_THEME=mine bash "$script" boot)
+	if grep -q '^plymouth-set-default-theme' "$root/sudo-log"; then return 1; fi
+	for theme in packaged linked gone; do
+		: >"$root/sudo-log"
+		[[ $("${run[@]}" MOCK_THEME="$theme" bash "$script" --status boot) == $'boot\tno logo, '* ]]
+		output=$("${run[@]}" MOCK_THEME="$theme" bash "$script" boot)
+		grep -Fq "Boot screen set to the maker's logo" <<<"$output"
+		[[ $(head -n 1 "$root/sudo-log") == 'plymouth-set-default-theme -R bgrt' ]]
+	done
+	printf '#!/usr/bin/env bash\n' >"$root/bin/dpkg"
 	# Without GRUB only the logo is set.
 	rm "$root/etc-default/grub"
 	: >"$root/sudo-log"
