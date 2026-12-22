@@ -50,7 +50,7 @@ jobs:
       - name: Build installer
         run: |
           mkdir dist
-          bash bundle >dist/install.sh
+          bash common/bundle >dist/install.sh
           bash -n dist/install.sh
       - name: Publish release
         env:

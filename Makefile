@@ -3,7 +3,7 @@
 
 # Read here, before any include, so it names this file even when MAKEFILES loads others.
 THIS_MAKEFILE := $(lastword $(MAKEFILE_LIST))
-SHELL_FILES := $(wildcard *.sh common/*.sh desktop/*.sh server/*.sh tests/*.sh) bundle desktop/dhruva-fixes desktop/dhruva-settings test
+SHELL_FILES := $(wildcard *.sh common/*.sh desktop/*.sh server/*.sh tests/*.sh) common/bundle desktop/dhruva-fixes desktop/dhruva-settings tests/run
 
 # The installer's status tag, coloured only on a terminal and never with NO_COLOR set.
 ifeq ($(NO_COLOR)$(if $(MAKE_TERMOUT),,plain),)
@@ -25,11 +25,11 @@ check: ## Lint the shell scripts and workflows (shellcheck, shfmt, actionlint)
 	@echo ' $(ok) actionlint: $(words $(wildcard .github/workflows/*.yml)) workflows'
 
 test: ## Run every test
-	@bash test
+	@bash tests/run
 
 bundle: ## Build a release's single-file installer, dist/install.sh
 	@mkdir -p dist
-	@bash bundle >dist/install.sh
+	@bash common/bundle >dist/install.sh
 	@echo ' $(ok) dist/install.sh: $(words $(wildcard common/*.sh desktop/*.sh server/*.sh)) files inside'
 
 dhruva: ## Write Dhruva's exported settings, desktop/dhruva_config.json, into the desktop script

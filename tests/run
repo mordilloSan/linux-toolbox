@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 # The installer's status tags, coloured only on a terminal and never with NO_COLOR set.
 if [[ -t 1 && -z ${NO_COLOR-} ]]; then
 	ok_tag=$'\033[90m[\033[38;5;154m  OK  \033[90m]\033[0m'
@@ -47,7 +47,7 @@ all_tests=(test_installer_orchestration test_bundle test_menu test_download_help
 tests=()
 for run; do
 	if [[ " ${all_tests[*]} " != *" $run "* ]]; then
-		printf 'test: no test named %s (tests: %s)\n' "$run" "${all_tests[*]}" >&2
+		printf 'tests/run: no test named %s (tests: %s)\n' "$run" "${all_tests[*]}" >&2
 		exit 2
 	fi
 	tests+=("$run")

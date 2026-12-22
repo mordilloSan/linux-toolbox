@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# Linux Toolbox: the toolbox's tests. The test file at the top of the repository reads this file and runs its
-# tests; test_dir, pass and the tags are its own.
-: "${test_dir:?run these with: bash test}"
+# Linux Toolbox: the toolbox's tests. tests/run reads this file and runs its tests; test_dir, pass and the tags
+# are its own.
+: "${test_dir:?run these with: bash tests/run}"
 
 test_installer_orchestration() {
 	local root="$test_dir/orchestration" output script run
@@ -26,8 +26,8 @@ EOF
 
 	# A checkout with the real install.sh and lib.sh, which the installer reads itself, and a stub for every
 	# other file. Each stub logs its name and the prompt mode it got.
-	cp install.sh bundle "$root/checkout/"
-	cp common/lib.sh "$root/checkout/common/"
+	cp install.sh "$root/checkout/"
+	cp common/lib.sh common/bundle "$root/checkout/common/"
 	for script in common/*.sh desktop/*.sh server/*.sh; do
 		[[ $script != common/lib.sh ]] || continue
 		# shellcheck disable=SC2016
@@ -35,7 +35,7 @@ EOF
 			>"$root/checkout/$script"
 	done
 	# A release's install.sh, made from that checkout: the same stubs, inside it.
-	bash "$root/checkout/bundle" >"$root/install.sh"
+	bash "$root/checkout/common/bundle" >"$root/install.sh"
 	# The scripts in the order they run. The AI script runs first for the menu's state. Then the two scripts with
 	# an apt repository run for it alone, before the one update of apt's lists. Then each step, the AI script for
 	# the agents and for their setup. The shell setup runs last; shell-env.sh is the text it writes, not a script
@@ -274,7 +274,7 @@ EOF
 test_bundle() {
 	local root="$test_dir/bundle" file output
 	mkdir -p "$root/empty" "$root/bad/common"
-	bash bundle >"$root/install.sh"
+	bash common/bundle >"$root/install.sh"
 	bash -n "$root/install.sh"
 	# The bundle holds every script, and every file install.sh asks for by name, byte for byte. Without its last
 	# line, which calls main, the bundle only defines its functions.
@@ -293,14 +293,15 @@ test_bundle() {
 	fi
 	grep -Fq 'Unsupported distribution: Arch Linux.' <<<"$output"
 	# A file that would end early inside the bundle, or run into the line that ends it, is refused.
-	cp bundle install.sh "$root/bad/"
+	cp install.sh "$root/bad/"
+	cp common/bundle "$root/bad/common/"
 	printf '%s\n' 'echo one' LINUX_TOOLBOX_END_OF_FILE 'echo two' >"$root/bad/common/lib.sh"
-	if output=$(bash "$root/bad/bundle" 2>&1 >/dev/null); then
+	if output=$(bash "$root/bad/common/bundle" 2>&1 >/dev/null); then
 		return 1
 	fi
 	[[ $output == 'bundle: common/lib.sh has the line LINUX_TOOLBOX_END_OF_FILE, which ends a file in the bundle.' ]]
 	printf 'echo one' >"$root/bad/common/lib.sh"
-	if output=$(bash "$root/bad/bundle" 2>&1 >/dev/null); then
+	if output=$(bash "$root/bad/common/bundle" 2>&1 >/dev/null); then
 		return 1
 	fi
 	[[ $output == 'bundle: common/lib.sh does not end with a newline.' ]]
