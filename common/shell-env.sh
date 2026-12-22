@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Written by linux-toolbox to ~/.config/linux-toolbox/bashrc, and replaced on every run: by an installer's image
+# Written by linux-toolbox to ~/.config/linux-toolbox/bashrc, and replaced on every run: by the image part
 # to /etc/linux-toolbox/bashrc, for every user. Keep your own settings in ~/.bashrc, after the line that reads
 # this file, so they win over these.
 
@@ -70,7 +70,7 @@ case "${PROMPT_COMMAND-} ${STARSHIP_PROMPT_COMMAND-}" in
 *) PROMPT_COMMAND="history -a${PROMPT_COMMAND:+; $PROMPT_COMMAND}" ;;
 esac
 
-# Prompt: Starship once the toolbox's prompt item has set it up, for you or, in an installer's image, for every
+# Prompt: Starship once the toolbox's prompt item has set it up, for you or, by the image part, for every
 # user, with your ~/.config/starship.toml when you have one.
 linux_toolbox_starship=$HOME/.config/linux-toolbox/starship.toml
 [ -r "$linux_toolbox_starship" ] || linux_toolbox_starship=/etc/linux-toolbox/starship.toml

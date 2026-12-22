@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# Linux Toolbox: the toolbox's tests. The test file at the top of the repository reads this file and runs its
-# tests; test_dir, pass and the tags are its own.
-: "${test_dir:?run these with: bash test}"
+# Linux Toolbox: the toolbox's tests. tests/run reads this file and runs its tests; test_dir, pass and the tags
+# are its own.
+: "${test_dir:?run these with: bash tests/run}"
 
 test_installer_orchestration() {
 	local root="$test_dir/orchestration" output script run
@@ -26,8 +26,8 @@ EOF
 
 	# A checkout with the real install.sh and lib.sh, which the installer reads itself, and a stub for every
 	# other file. Each stub logs its name and the prompt mode it got.
-	cp install.sh bundle "$root/checkout/"
-	cp common/lib.sh "$root/checkout/common/"
+	cp install.sh "$root/checkout/"
+	cp common/lib.sh common/bundle "$root/checkout/common/"
 	for script in common/*.sh desktop/*.sh server/*.sh; do
 		[[ $script != common/lib.sh ]] || continue
 		# shellcheck disable=SC2016
@@ -35,7 +35,7 @@ EOF
 			>"$root/checkout/$script"
 	done
 	# A release's install.sh, made from that checkout: the same stubs, inside it.
-	bash "$root/checkout/bundle" >"$root/install.sh"
+	bash "$root/checkout/common/bundle" >"$root/install.sh"
 	# The scripts in the order they run. The AI script runs first for the menu's state. Then the two scripts with
 	# an apt repository run for it alone, before the one update of apt's lists. Then each step, the AI script for
 	# the agents and for their setup. The shell setup runs last; shell-env.sh is the text it writes, not a script
@@ -209,8 +209,8 @@ EOF
 		LINUX_TOOLBOX_OS_RELEASE="$root/os-release-debian" LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh")
 	grep -Eq '\[x\] 19\) GNOME look' <<<"$output"
 	[[ $output != *'Updater cleanup'* && $output != *'Desktop cleanup'* && $output != *'Ubuntu cleanup'* ]]
-	# There the Yaru look is an item, unchecked in every scope: a full install with nobody to ask, as the Debian
-	# installer image runs, leaves it out.
+	# There the Yaru look is an item, unchecked in every scope: a full install with nobody to
+	# ask leaves it out.
 	grep -Eq '\[ \] 20\) Yaru look' <<<"$output"
 	output=$("${run[@]}" MOCK_LOG="$root/desktop-debian" LINUX_TOOLBOX_ENVIRONMENT=desktop LINUX_TOOLBOX_SCOPE=full \
 		LINUX_TOOLBOX_OS_RELEASE="$root/os-release-debian" LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh")
@@ -274,7 +274,7 @@ EOF
 test_bundle() {
 	local root="$test_dir/bundle" file output
 	mkdir -p "$root/empty" "$root/bad/common"
-	bash bundle >"$root/install.sh"
+	bash common/bundle >"$root/install.sh"
 	bash -n "$root/install.sh"
 	# The bundle holds every script, and every file install.sh asks for by name, byte for byte. Without its last
 	# line, which calls main, the bundle only defines its functions.
@@ -293,14 +293,15 @@ test_bundle() {
 	fi
 	grep -Fq 'Unsupported distribution: Arch Linux.' <<<"$output"
 	# A file that would end early inside the bundle, or run into the line that ends it, is refused.
-	cp bundle install.sh "$root/bad/"
+	cp install.sh "$root/bad/"
+	cp common/bundle "$root/bad/common/"
 	printf '%s\n' 'echo one' LINUX_TOOLBOX_END_OF_FILE 'echo two' >"$root/bad/common/lib.sh"
-	if output=$(bash "$root/bad/bundle" 2>&1 >/dev/null); then
+	if output=$(bash "$root/bad/common/bundle" 2>&1 >/dev/null); then
 		return 1
 	fi
 	[[ $output == 'bundle: common/lib.sh has the line LINUX_TOOLBOX_END_OF_FILE, which ends a file in the bundle.' ]]
 	printf 'echo one' >"$root/bad/common/lib.sh"
-	if output=$(bash "$root/bad/bundle" 2>&1 >/dev/null); then
+	if output=$(bash "$root/bad/common/bundle" 2>&1 >/dev/null); then
 		return 1
 	fi
 	[[ $output == 'bundle: common/lib.sh does not end with a newline.' ]]
@@ -928,7 +929,7 @@ EOF
 }
 
 test_desktop_status() {
-	local root="$test_dir/desktop" output extension state run script
+	local root="$test_dir/desktop" output extension state run script theme
 	mkdir -p "$root/bin" "$root/home"
 	# The states read apt's pins and settings (the Software Next pin, for one), which this machine has once the
 	# toolbox has run on it: the script runs from a copy that looks for them in the test folder.
@@ -1091,7 +1092,7 @@ EOF
 	chmod +x "$root/bin/plymouth-set-default-theme"
 	mkdir -p "$root/etc-default/grub.d"
 	run=(env LINUX_TOOLBOX_OS_RELEASE="$root/os-release" LINUX_TOOLBOX_DEFAULT_DIR="$root/etc-default"
-		PATH="$root/bin:$PATH" HOME="$root/home")
+		LINUX_TOOLBOX_PLYMOUTH_THEMES="$root/no-themes" PATH="$root/bin:$PATH" HOME="$root/home")
 	[[ $("${run[@]}" bash "$script" --status boot) == $'boot\tno logo, no GRUB' ]]
 	echo 'GRUB_TIMEOUT=5' >"$root/etc-default/grub"
 	[[ $("${run[@]}" bash "$script" --status boot) == $'boot\tno logo, menu shown' ]]
@@ -1119,16 +1120,27 @@ install -d -m 755 $root/etc-default/grub.d
 tee $root/etc-default/grub.d/linux-toolbox-boot.cfg
 update-grub
 EOF
-	# Installed from the Tare image, which made a theme of its own, that is the one set, and the one that counts.
-	mkdir -p "$root/plymouth-themes/tare"
-	touch "$root/plymouth-themes/tare/tare.plymouth"
+	# A theme of your own, which is in no package, stays set and counts as done. One from a package gives way to
+	# bgrt, and so does a link to one, as Debian's debian-theme is, and a theme whose files are gone.
+	mkdir -p "$root/plymouth-themes/mine" "$root/plymouth-themes/packaged"
+	touch "$root/plymouth-themes/mine/mine.plymouth" "$root/plymouth-themes/packaged/packaged.plymouth"
+	touch "$root/plymouth-themes/packaged/linked.plymouth"
+	ln -s packaged "$root/plymouth-themes/linked"
+	# shellcheck disable=SC2016 # the stub's own $1 and $2
+	printf '#!/usr/bin/env bash\n[[ $1 != -S || $2 == */packaged/* ]]\n' >"$root/bin/dpkg"
+	run+=(LINUX_TOOLBOX_PLYMOUTH_THEMES="$root/plymouth-themes" MOCK_INSTALLED='curl plymouth plymouth-themes')
 	: >"$root/sudo-log"
-	[[ $("${run[@]}" LINUX_TOOLBOX_PLYMOUTH_THEMES="$root/plymouth-themes" MOCK_THEME=bgrt bash "$script" --status boot) == $'boot\tno logo, '* ]]
-	[[ $("${run[@]}" LINUX_TOOLBOX_PLYMOUTH_THEMES="$root/plymouth-themes" MOCK_THEME=tare bash "$script" --status boot) == $'boot\tlogo, '* ]]
-	output=$("${run[@]}" LINUX_TOOLBOX_PLYMOUTH_THEMES="$root/plymouth-themes" MOCK_INSTALLED='curl plymouth plymouth-themes' \
-		MOCK_THEME=bgrt bash "$script" boot)
-	grep -Fq "Boot screen set to Tare's mark" <<<"$output"
-	[[ $(head -n 1 "$root/sudo-log") == 'plymouth-set-default-theme -R tare' ]]
+	[[ $("${run[@]}" MOCK_THEME=mine bash "$script" --status boot) == $'boot\tlogo, '* ]]
+	output=$("${run[@]}" MOCK_THEME=mine bash "$script" boot)
+	if grep -q '^plymouth-set-default-theme' "$root/sudo-log"; then return 1; fi
+	for theme in packaged linked gone; do
+		: >"$root/sudo-log"
+		[[ $("${run[@]}" MOCK_THEME="$theme" bash "$script" --status boot) == $'boot\tno logo, '* ]]
+		output=$("${run[@]}" MOCK_THEME="$theme" bash "$script" boot)
+		grep -Fq "Boot screen set to the maker's logo" <<<"$output"
+		[[ $(head -n 1 "$root/sudo-log") == 'plymouth-set-default-theme -R bgrt' ]]
+	done
+	printf '#!/usr/bin/env bash\n' >"$root/bin/dpkg"
 	# Without GRUB only the logo is set.
 	rm "$root/etc-default/grub"
 	: >"$root/sudo-log"

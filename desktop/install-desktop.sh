@@ -37,8 +37,7 @@
 #                   the one that no install takes by itself: it runs when you ask for it
 #   boot            Debian only. The maker's logo from the firmware while the system starts (Plymouth's bgrt
 #                   theme, as on Ubuntu and Fedora) in place of the kernel's messages, and the GRUB menu hidden
-#                   (Esc during its one second brings it up). Installed from the Tare image, the theme is
-#                   Tare's, with its mark
+#                   (Esc during its one second brings it up). A theme of your own that is set stays
 #   updaters        Ubuntu only. Remove Ubuntu's Software Updater, its notices and its release-upgrade
 #                   window, where GNOME Software shows the updates
 #   debloat         Ubuntu only. Remove telemetry, crash reporters, server and VM packages, the Help app,
@@ -1400,12 +1399,17 @@ plymouth_theme() {
 	PATH=$PATH:/usr/sbin:/sbin plymouth-set-default-theme 2>/dev/null
 }
 
-# The boot screen's theme: Tare's, where its installer image made one (debian-late.sh), and else Plymouth's bgrt.
+# The boot screen's theme: one of your own that is set, and else Plymouth's bgrt. Your own is a folder that no
+# package put there; a link is another theme's folder, as Debian's debian-theme is.
 # LINUX_TOOLBOX_PLYMOUTH_THEMES stands in for Plymouth's themes folder, for the tests.
 plymouth_themes=${LINUX_TOOLBOX_PLYMOUTH_THEMES:-/usr/share/plymouth/themes}
 boot_theme() {
-	if [[ -e $plymouth_themes/tare/tare.plymouth ]]; then
-		echo tare
+	local theme folder
+	theme=$(plymouth_theme) || theme=''
+	folder=$plymouth_themes/${theme:-none}
+	if [[ $theme != bgrt && ! -L $folder && -f $folder/$theme.plymouth ]] &&
+		! dpkg -S "$folder/$theme.plymouth" >/dev/null 2>&1; then
+		echo "$theme"
 	else
 		echo bgrt
 	fi
@@ -1659,7 +1663,7 @@ step_libreoffice() {
 }
 
 # Add a system-wide Flatpak remote, by its name, its title and the file that describes it, where it is missing.
-# The file comes through fetch_url, so an install from the installer image takes it from there, with no network.
+# The file comes through fetch_url, so an install with its downloads made beforehand needs no network for it.
 add_remote() {
 	local file=$tmp_dir/$1.flatpakrepo
 	have_remote "$1" && return 0
@@ -1700,7 +1704,7 @@ png_catalog_icons() {
 # GNOME Software from the distribution: on Ubuntu it takes the place of the App Center, a Snap that the Ubuntu
 # cleanup removes. Its Recommends bring the plugin that lists and updates apt packages; the Flatpak plugin adds
 # Flatpak apps, from Flathub and FlatPark, set up for every user. Flathub for one account alone, beside the
-# system-wide one, is left to that account: an OS installer's image part cannot add it, and nothing here needs it.
+# system-wide one, is left to that account: the image part cannot add it, and nothing here needs it.
 # unattended-upgrades goes back to the distribution's settings.
 step_software() {
 	local file
@@ -2128,20 +2132,17 @@ step_yaru() {
 }
 
 step_boot() {
-	local changed=0 theme logo="the maker's logo"
+	local changed=0 theme
 	on_debian || {
 		notice "The boot screen is for Debian; $distro_name has its own"
 		return 0
 	}
 	apt_install plymouth plymouth-themes
 	theme=$(boot_theme)
-	if [[ $theme == tare ]]; then
-		logo="Tare's mark"
-	fi
 	if [[ $(plymouth_theme) != "$theme" ]]; then
-		info "Setting $logo as the boot screen and rebuilding the initramfs..."
+		info "Setting the maker's logo as the boot screen and rebuilding the initramfs..."
 		sudo plymouth-set-default-theme -R "$theme"
-		ok "Boot screen set to $logo"
+		ok "Boot screen set to the maker's logo"
 	fi
 	if ! uses_grub; then
 		notice "GRUB does not start this system: add splash to the kernel options for the logo to show"

@@ -31,6 +31,9 @@ The installer takes no options. These environment variables answer its questions
                                             sudo, as at the first login. Git setup waits for a later run.
                                             image, as root, is the system part with the desktop's settings
                                             as the defaults of every user, so no login has anything to do
+  LINUX_TOOLBOX_DOWNLOADS=/a/folder         downloads made beforehand: a file named by the SHA-256 of its
+                                            address is taken from there, with no network; any other
+                                            address is downloaded as ever
   LINUX_TOOLBOX_ITEMS='packages firefox'    the items to take, by key and with no menu, in place of the
                                             suggested ones: packages go node shell prompt release claude
                                             codex aisetup git cleanup, and on a desktop upgrade firefox vscode
@@ -330,8 +333,8 @@ choose_components() {
 	fi
 	# One row an item, for the menu and for the printed list. Items that remove parts of the system start
 	# unchecked, except in a full desktop install, which is every item but the Yaru look: a matter of taste, it
-	# starts unchecked in every scope, so only a tick in the Partial list takes it. The Debian installer image,
-	# which runs a full install with nobody to ask, never does.
+	# starts unchecked in every scope, so only a tick in the Partial list takes it. A full install with
+	# nobody to ask never does.
 	local menu_rows=() menu_picked=() menu_cursor=0 removals=0
 	[[ $environment != desktop || $scope != full ]] || removals=1
 	for i in "${!keys[@]}"; do

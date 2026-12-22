@@ -155,7 +155,7 @@ menu() {
 # system files, as root and with no desktop session: what an OS installer can run), user (your settings and
 # home folder, as you and without sudo: what a first login can run) or image (the system part, and in place of
 # the user part the same settings as the defaults of every user, so that nothing is left for a login to do:
-# what an OS installer's image runs).
+# for a system that nobody has logged in to yet).
 part=${LINUX_TOOLBOX_PART:-all}
 case $part in
 all | system | user | image) ;;
@@ -226,8 +226,8 @@ wanted() {
 # without data. A download saved to a file (-o) is tried again when the transfer fails. One that is printed is
 # not: curl would print the part it already had a second time.
 # LINUX_TOOLBOX_DOWNLOADS names a folder of downloads made beforehand, each in a file named by the SHA-256 of
-# its address: the installer image has one (build-debian-iso.sh). An address that is there is taken from it,
-# with no network; any other is downloaded as ever. The checks a script makes on a download stay the same.
+# its address. An address that is there is taken from it, with no network; any other is downloaded as ever. The
+# checks a script makes on a download stay the same.
 fetch_url() {
 	local retries=0 argument previous='' url='' output='' saved
 	for argument; do
@@ -259,8 +259,7 @@ apt_update() {
 	local apt_dir=${LINUX_TOOLBOX_APT_DIR:-/etc/apt}
 	# The installation disc left as a source fails every update when it is not inserted. The installer switches it
 	# off, but a repository editor (GNOME Software's Software Repositories) can switch it back on. An image's part
-	# leaves it: inside the installer, the toolbox's own image installs from the disc, and the installer switches
-	# the disc off when it is done.
+	# leaves it: an OS installer may still be installing from the disc, and switches it off when it is done.
 	mapfile -t cdrom_files < <(image_part || grep -lsE "$cdrom" "$apt_dir/sources.list" "$apt_dir"/sources.list.d/*.list || true)
 	if ((${#cdrom_files[@]})); then
 		"$@" sed -i -E "s/$cdrom/# \\1/" -- "${cdrom_files[@]}"
