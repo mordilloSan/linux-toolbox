@@ -333,7 +333,7 @@ choose_components() {
 	fi
 	# One row an item, for the menu and for the printed list. Items that remove parts of the system start
 	# unchecked, except in a full desktop install, which is every item but the Yaru look: a matter of taste, it
-	# starts unchecked in every scope, so only a tick in the Partial list takes it. The Debian installer image,
+	# starts unchecked in every scope, so only a tick in the Partial list takes it. Tare's installer image,
 	# which runs a full install with nobody to ask, never does.
 	local menu_rows=() menu_picked=() menu_cursor=0 removals=0
 	[[ $environment != desktop || $scope != full ]] || removals=1
