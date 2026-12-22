@@ -74,9 +74,9 @@
 - Produces: `tare-OS` and an empty public repo `tare-OS/tare` with linux-toolbox's merge settings and security features. Rulesets wait for Task 8, because they would block the first push.
 
 - [x] **Step 1 [you]: Create the organization.** Create it at https://github.com/account/organizations/new on the Free plan, owned by `mordilloSan`. Its login is `tare-OS`.
-- [ ] **Step 2: Create the repo.** Run `gh repo create tare-OS/tare --public --description "Tare: a GNOME desktop distribution built on Debian testing"`.
-- [ ] **Step 3: Match linux-toolbox's merge settings.** Run `gh repo edit tare-OS/tare --enable-merge-commit --enable-squash-merge=false --enable-rebase-merge=false --enable-wiki=false --enable-projects=false`.
-- [ ] **Step 4: Turn on the security features linux-toolbox has.**
+- [x] **Step 2: Create the repo.** Run `gh repo create tare-OS/tare --public --description "Tare: a GNOME desktop distribution built on Debian testing"`.
+- [x] **Step 3: Match linux-toolbox's merge settings.** Run `gh repo edit tare-OS/tare --enable-merge-commit --enable-squash-merge=false --enable-rebase-merge=false --enable-wiki=false --enable-projects=false`.
+- [x] **Step 4: Turn on the security features linux-toolbox has.**
   ```bash
   gh api -X PUT repos/tare-OS/tare/private-vulnerability-reporting
   gh api -X PUT repos/tare-OS/tare/vulnerability-alerts
@@ -84,7 +84,7 @@
   printf '%s' '{"security_and_analysis":{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"}}}' |
     gh api -X PATCH repos/tare-OS/tare --input -
   ```
-- [ ] **Step 5: Verify the settings.** Run `gh api repos/tare-OS/tare --jq '{allow_squash_merge, allow_rebase_merge, s: (.security_and_analysis | with_entries(.value |= .status))}'`. Expected: both merge flags are `false`, and `secret_scanning` and `secret_scanning_push_protection` are `enabled`.
+- [x] **Step 5: Verify the settings.** Run `gh api repos/tare-OS/tare --jq '{allow_squash_merge, allow_rebase_merge, s: (.security_and_analysis | with_entries(.value |= .status))}'`. Expected: both merge flags are `false`, and `secret_scanning` and `secret_scanning_push_protection` are `enabled`.
 
 ---
 
@@ -260,10 +260,10 @@
 **Interfaces:**
 - Consumes: the repo from Task 2 and the commits from Tasks 3-7.
 
-- [ ] **Step 1 [you]: Push.** Run `git -C ~/Projects/tare push -u origin main`.
-- [ ] **Step 2: Wait for the first checks.** Run `gh run watch --repo tare-OS/tare $(gh run list --repo tare-OS/tare --workflow Check --limit 1 --json databaseId --jq '.[0].databaseId')`. Expected: the run passes. Codacy runs too.
-- [ ] **Step 3: Turn on CodeQL's default setup.** The main ruleset's code-scanning rule needs it. Run `gh api -X PATCH repos/tare-OS/tare/code-scanning/default-setup -f state=configured -f query_suite=default`.
-- [ ] **Step 4: Copy linux-toolbox's two rulesets.** The `null` parameters are dropped, because the API takes no parameters on those rules.
+- [x] **Step 1 [you]: Push.** Run `git -C ~/Projects/tare push -u origin main`.
+- [x] **Step 2: Wait for the first checks.** Run `gh run watch --repo tare-OS/tare $(gh run list --repo tare-OS/tare --workflow Check --limit 1 --json databaseId --jq '.[0].databaseId')`. Expected: the run passes. Codacy runs too.
+- [x] **Step 3: Turn on CodeQL's default setup.** The main ruleset's code-scanning rule needs it. Run `gh api -X PATCH repos/tare-OS/tare/code-scanning/default-setup -f state=configured -f query_suite=default`.
+- [x] **Step 4: Copy linux-toolbox's two rulesets.** The `null` parameters are dropped, because the API takes no parameters on those rules.
   ```bash
   for id in 21858193 27806381; do
     gh api repos/mordilloSan/linux-toolbox/rulesets/$id \
@@ -271,7 +271,7 @@
       gh api -X POST repos/tare-OS/tare/rulesets --input -
   done
   ```
-- [ ] **Step 5: Verify the protection.** Run `gh api repos/tare-OS/tare/rulesets --jq '.[].name'`. Expected: `main branch` and `release tags`.
+- [x] **Step 5: Verify the protection.** Run `gh api repos/tare-OS/tare/rulesets --jq '.[].name'`. Expected: `main` and `release tags`.
 
 ### Task 9: Release Tare v0.1.0
 
