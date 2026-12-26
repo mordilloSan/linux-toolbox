@@ -333,9 +333,11 @@ add_claude_repository() {
 			return 1
 		fi
 		if [[ $pkg_manager == apt ]]; then
-			printf '%s\n' "deb [signed-by=/etc/apt/keyrings/claude-code.asc] https://downloads.claude.ai/claude-code/apt/$channel $channel main" >"$tmp/source"
+			# In apt's current format (deb822), which apt asks for: it offers to modernize a .list file.
+			printf '%s\n' 'Types: deb' "URIs: https://downloads.claude.ai/claude-code/apt/$channel" "Suites: $channel" \
+				'Components: main' 'Signed-By: /etc/apt/keyrings/claude-code.asc' >"$tmp/source"
 			run_quiet sudo install -D -m 644 "$tmp/claude-code.asc" /etc/apt/keyrings/claude-code.asc
-			run_quiet sudo install -D -m 644 "$tmp/source" /etc/apt/sources.list.d/claude-code.list
+			run_quiet sudo install -D -m 644 "$tmp/source" /etc/apt/sources.list.d/claude-code.sources
 		else
 			printf '%s\n' '[claude-code]' 'name=Claude Code' "baseurl=https://downloads.claude.ai/claude-code/rpm/$channel" \
 				'enabled=1' 'gpgcheck=1' 'gpgkey=https://downloads.claude.ai/keys/claude-code.asc' >"$tmp/source"

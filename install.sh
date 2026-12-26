@@ -37,8 +37,8 @@ The installer takes no options. These environment variables answer its questions
   LINUX_TOOLBOX_ITEMS='packages firefox'    the items to take, by key and with no menu, in place of the
                                             suggested ones: packages go node shell prompt release claude
                                             codex aisetup git cleanup, and on a desktop upgrade firefox vscode
-                                            claude-desktop libreoffice software-next software budslink gnome
-                                            extensions look yaru boot updaters debloat
+                                            claude-desktop chatgpt libreoffice software-next software budslink
+                                            gnome extensions look yaru boot updaters debloat
   LINUX_TOOLBOX_SKIP_AGENT_GUIDANCE=1       leave the AI agents' guidance, permission rules and hooks alone
 EOF
 }
@@ -72,10 +72,11 @@ step() {
 selected() { [[ " $components " == *" $1 "* ]]; }
 
 # The desktop items, in the order they run: apps before the dock pins them.
-desktop_keys=(upgrade firefox vscode claude-desktop libreoffice software-next software budslink gnome extensions look yaru
-	boot updaters debloat)
+desktop_keys=(upgrade firefox vscode claude-desktop chatgpt libreoffice software-next software budslink gnome extensions
+	look yaru boot updaters debloat)
 desktop_labels=('System upgrade: apt upgrade and autoremove' 'Firefox .deb from the Mozilla repository'
 	'VS Code .deb from the Microsoft repository' 'Claude Desktop .deb from the Anthropic repository'
+	'ChatGPT repository from OpenAI, no install'
 	'LibreOffice .debs: Writer, Calc, Impress, scanner' 'Software Next: GNOME Software from FlatPark'
 	'GNOME Software: apt, Flathub and FlatPark apps'
 	'BudsLink Flatpak: earbud battery and controls' 'GNOME upstream: session, dock, AppIndicator'
@@ -100,8 +101,8 @@ in_part() {
 	*) return 0 ;;
 	esac
 }
-desktop_titles=('System upgrade' Firefox 'VS Code' 'Claude Desktop' LibreOffice 'Software Next' 'GNOME Software' BudsLink
-	'Upstream GNOME Shell' 'GNOME extensions' 'GNOME look' 'Yaru look' 'Boot screen' 'Updater cleanup' 'Desktop cleanup')
+desktop_titles=('System upgrade' Firefox 'VS Code' 'Claude Desktop' 'ChatGPT repository' LibreOffice 'Software Next'
+	'GNOME Software' BudsLink 'Upstream GNOME Shell' 'GNOME extensions' 'GNOME look' 'Yaru look' 'Boot screen' 'Updater cleanup' 'Desktop cleanup')
 desktop_script=
 # 1 where the Yaru look is the one desktop item on the list: with dnf, which runs no other.
 yaru_alone=0
@@ -499,7 +500,7 @@ main() {
 	# system upgrade starts with. LINUX_TOOLBOX_APT_FRESH=1 tells each step that the lists have its repository.
 	if [[ $pkg_manager == apt ]] && system_part; then
 		desktop_sources=()
-		for component in firefox vscode claude-desktop; do
+		for component in firefox vscode claude-desktop chatgpt; do
 			! selected "$component" || desktop_sources+=("$component")
 		done
 		if selected packages || selected claude || ((${#desktop_sources[@]})); then
