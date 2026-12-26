@@ -8,6 +8,7 @@
 #                   the Snap profile and removes Debian's Firefox ESR
 #   vscode          VS Code .deb from Microsoft's apt repository, with the Claude Code extension
 #   claude-desktop  Claude Desktop from Anthropic's apt repository
+#   chatgpt         OpenAI's apt repository for ChatGPT, and its key; installs nothing
 #   libreoffice     LibreOffice Writer, Calc and Impress .debs from the distribution, with the language pack for
 #                   your locale and, on GNOME, its GNOME integration and GNOME's Document Scanner; the dock gets
 #                   the Start Center with the toolbox's icon in place of Writer
@@ -63,8 +64,8 @@ declare -F require_user >/dev/null || . "$(dirname -- "${BASH_SOURCE[0]:-/}")/li
 	{ echo "lib.sh is missing. Run install.sh, or put lib.sh next to this script." >&2 && exit 1; }
 require_user
 
-all_steps=(upgrade firefox vscode claude-desktop libreoffice software-next software budslink gnome extensions look yaru boot
-	updaters debloat)
+all_steps=(upgrade firefox vscode claude-desktop chatgpt libreoffice software-next software budslink gnome extensions look yaru
+	boot updaters debloat)
 status=0
 mode=steps
 case ${1:-} in
@@ -510,10 +511,33 @@ write_root_file() {
 # Succeeds, and says so, when an apt source file other than $1 already holds the repository $3, whose URL the
 # extended regex $2 matches. Mozilla's own instructions write mozilla.list, and older VS Code packages vscode.list.
 # The same repository in a second file makes apt warn at every update, and with another Signed-By it refuses
-# to read its sources at all.
+# to read its sources at all. Only a source that apt reads counts: not a line that is a comment, nor an entry of
+# the current format (a .sources file, its entries parted by empty lines) that "Enabled: no" switches off.
 kept_source() {
-	grep -qsE --exclude="$1" "^[^#]*$2" /etc/apt/sources.list /etc/apt/sources.list.d/*.list \
-		/etc/apt/sources.list.d/*.sources || return 1
+	local file found=''
+	for file in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+		[[ -f $file && ${file##*/} != "$1" ]] || continue
+		if [[ $file == *.sources ]]; then
+			# The URL comes by the environment: awk would read the backslashes of -v as its own.
+			url=$2 awk 'BEGIN { RS = ""; FS = "\n" }
+				{
+					on = 1
+					named = 0
+					for (i = 1; i <= NF; i++) {
+						if ($i ~ /^#/) continue
+						if (tolower($i) ~ /^enabled:[ \t]*(no|false|off|disable|without|0)[ \t]*$/) on = 0
+						if ($i ~ ENVIRON["url"]) named = 1
+					}
+					if (on && named) kept = 1
+				}
+				END { exit !kept }' "$file" || continue
+		else
+			grep -qsE "^[^#]*$2" "$file" || continue
+		fi
+		found=1
+		break
+	done
+	[[ -n $found ]] || return 1
 	notice "Kept the $3 repository that is already configured"
 }
 
@@ -1188,6 +1212,24 @@ state_claude_desktop() {
 	deb_version claude-desktop
 }
 
+# OpenAI's signing key ("Codex Linux Repository", fingerprint 3BFA0E4AE8B8CC16A2D9BA684A3B4A566C4660E4), in
+# base64. OpenAI serves it at no address and publishes no fingerprint: this is the key its package
+# (https://persistent.oaistatic.com/codex-app-prod/linux/deb/latest/chatgpt_amd64.deb) carries in its own
+# install script, and installs to the same file. When OpenAI changes its key, this one has to follow.
+chatgpt_key='mQINBGpypFUBEACi1Vvzq9pIpA6lj7chbqELuxJtVuzUzxrasa6ZU0yF4yhq7jf83YkJRHwbezBKeQyzJ5lkX0EhXS8aXxUhMAm3PFpAlwcInfKzmV7atJwvaxIw6RmdGYe9fBWKjTN/SmPIjtyxrTznZY97+TfD1AeGZpLaJ8fsnhrC+HkiN2TACiTocgpehFiP0OWK7mWZeTWnY2scpIYXP1Ro7nQv4KacmY4JacTQ7m/HM0Qej/3olhuEv2CwlMVWw57/oHhmTllfLDQOogFQyIVqaaR98y/Eu6cAabSfcsqAAZ2A8vfHYD27z28JvLO2PZEJd5ThlnX4Zqv0eIpZdBj//8Sl/MSqTshFZ1NDsRoqwdqw284X5MpnOJ4k4Sc2Se8tJxt/nCeibH3dJ504Fb1X/mnOqhCAQ6pVJz4RB5HRlFPSkxVPyag1v1m/7T4vie+OR4eqFQNz6mudrOoMmeVIfyL5fbe4cOr4fk/FyvEE2xMgkFatPqXn7vM9og+zremPCfwRAFpBPyX74VowFY7llcdaj/w8K5T8PzM14Hb3E4ZKizMluKmTvTq9WE1/eSQJLLQqXD5VmtmdUaC/VyE/1ZlIxcA1LWqvEQ327UXREvX/nHsrkKrl956WjzkiHFUTsD1NJ0dMfs+csOt8Furb5jZj+HsMmCm9jLdfz5b/4WKLPbvxIwARAQABtBZDb2RleCBMaW51eCBSZXBvc2l0b3J5iQJOBBMBCgA4FiEEO/oOSui4zBai2bpoSjtKVmxGYOQFAmpypFUCGwMFCwkIBwIGFQoJCAsCBBYCAwECHgECF4AACgkQSjtKVmxGYOSuXA/+Pmz3sIDoUUZtwIeUmWzuIU7mW3cCcyG4VAHGHG+CLHtzqzKHK6dEaAt7QP3ivz1Zg1KJ+V6Il4UZATUWQKmYVyqGpDuD9RWpTepDzO5ZLbfaAgks86mVq2L+nwf6GbF12G2NY1ad5aAr57yLZ5hDAo6F3mhbFL2ilgnRBlF1S2vYn6Dei1txB7Il33HZAN/3cljwDhu+g2Cg9xuuexX8ZBMNIcjj10hJzgQ7YvO2SqhuzF0dF4B2rMm93Ga+WoSAaMtcsUTC3t/zjE4rAf2b0OCWtnyq/JXcazvI3PorgUuq4hOChLrrOrzaBay+RPIapAPw3mn6auegqQ8J4edJ2yVyeChKC6lofbxg7nLtVRFA/inHxs9u8vndyTF4cwfsl9lN8mMBpAYv0/1NQjY1T34WR2uFnYfiIRMuOUv8isGwjrutbBwg8kbuJFTq1MuPReGzpejpBdwqwEhVunnPColdkhscFyq0zGUt8Nf203c8R/HHD89N5fLCKuUrZsJ0u91G+wO72yPilxhsiCNnOyKJpKmiayS4KKoKXdjiQhk/TWVvAWVtzIbf+k5uKIdBAqv21wTrmxPm17GXPIiATrft9ZofRqPgBKBWHlZqfZ6cJ1qiE3iFSrg6CUkPF3ugeHbwrcbrFJ1o6OJPFCn5+H5zzlTRIZ/isRKAaOxe5po='
+chatgpt_repository='persistent\.oaistatic\.com/codex-app-prod/linux/deb'
+
+# ChatGPT's version where you installed it; otherwise whether apt has OpenAI's repository.
+state_chatgpt() {
+	if pkg_installed chatgpt; then
+		deb_version chatgpt
+	elif kept_source '' "$chatgpt_repository" ChatGPT >/dev/null; then
+		echo 'repository added'
+	else
+		echo 'no repository'
+	fi
+}
+
 # The version, with the apps that are missing: "26.8.2.2, no impress".
 state_libreoffice() {
 	local app missing=()
@@ -1617,13 +1659,20 @@ step_vscode() {
 
 sources_claude_desktop() {
 	local key=/usr/share/keyrings/claude-desktop-archive-keyring.asc
-	if ! kept_source claude-desktop.list 'downloads\.claude\.ai/claude-desktop/apt' 'Claude Desktop'; then
-		# No fingerprint to pin: the key is trusted as served over HTTPS from downloads.claude.ai. Only this
-		# machine's architecture: with arm64 listed as well, apt reads that index too, and Software, given two
-		# packages of the one name, shows Claude Desktop as installed and to be updated.
-		install_key https://downloads.claude.ai/claude-desktop/key.asc "$key"
-		write_root_file /etc/apt/sources.list.d/claude-desktop.list \
-			"deb [arch=$(dpkg --print-architecture) signed-by=$key] https://downloads.claude.ai/claude-desktop/apt/stable stable main"
+	if ! kept_source claude-desktop.sources 'downloads\.claude\.ai/claude-desktop/apt' 'Claude Desktop'; then
+		# The key is checked against the fingerprint Anthropic publishes
+		# (https://code.claude.com/docs/en/desktop-linux); Claude Code's repository is signed with the same key.
+		# Only this machine's architecture: with arm64 listed as well, apt reads that index too, and Software,
+		# given two packages of the one name, shows Claude Desktop as installed and to be updated. In apt's current
+		# format, as the other repositories here: the package would write claude-desktop.list, the older one, and
+		# writes none where it finds the repository in another file.
+		install_key https://downloads.claude.ai/claude-desktop/key.asc "$key" 31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
+		write_root_file /etc/apt/sources.list.d/claude-desktop.sources "Types: deb
+URIs: https://downloads.claude.ai/claude-desktop/apt/stable
+Suites: stable
+Components: main
+Architectures: $(dpkg --print-architecture)
+Signed-By: $key"
 	fi
 }
 
@@ -1635,6 +1684,41 @@ step_claude_desktop() {
 	fi
 	apt_install claude-desktop
 	ok "Claude Desktop $(deb_version claude-desktop)"
+}
+
+sources_chatgpt() {
+	local key=/usr/share/keyrings/chatgpt-archive-keyring.gpg
+	if ! kept_source chatgpt.sources "$chatgpt_repository" ChatGPT; then
+		if [[ ! -s $key ]]; then
+			base64 -d <<<"$chatgpt_key" >"$tmp_dir/chatgpt.gpg"
+			sudo install -D -m 644 "$tmp_dir/chatgpt.gpg" "$key"
+			ok "OpenAI's signing key installed"
+			changed=1
+		fi
+		write_root_file /etc/apt/sources.list.d/chatgpt.sources "Types: deb
+URIs: https://persistent.oaistatic.com/codex-app-prod/linux/deb
+Suites: stable
+Components: main
+Architectures: $(dpkg --print-architecture)
+Signed-By: $key"
+	fi
+}
+
+# Only the repository: ChatGPT is yours to install, and apt then updates it with the rest of the system.
+# OpenAI's package finds the source and the key in the files it would write itself, and keeps them.
+step_chatgpt() {
+	local changed=0
+	sources_chatgpt
+	if ((changed)) || ! pkg_available chatgpt; then
+		refresh_lists
+	fi
+	if pkg_installed chatgpt; then
+		ok "ChatGPT $(deb_version chatgpt), updated from OpenAI's repository"
+	elif pkg_available chatgpt; then
+		ok "OpenAI's repository added: \"sudo apt install chatgpt\" installs ChatGPT"
+	else
+		notice "apt finds no ChatGPT in OpenAI's repository for this machine ($(dpkg --print-architecture))"
+	fi
 }
 
 # LibreOffice's word processor, spreadsheet and slides from the distribution, which updates them with the rest

@@ -155,30 +155,38 @@ EOF
 	grep -Eq '\[ \]  8\) Git identity and GitHub sign-in' <<<"$output"
 	grep -Eq '\[x\]  9\) System upgrade: apt upgrade and autoremove .*unknown' <<<"$output"
 	grep -Eq '\[x\] 10\) Firefox' <<<"$output"
+	grep -Eq '\[x\] 13\) ChatGPT repository from OpenAI, no install' <<<"$output"
 	# The items that remove parts of the system start unchecked.
-	grep -Eq '\[x\] 13\) LibreOffice' <<<"$output"
-	grep -Eq '\[ \] 14\) Software Next' <<<"$output"
-	grep -Eq '\[x\] 16\) BudsLink' <<<"$output"
-	grep -Eq '\[ \] 17\) GNOME upstream' <<<"$output"
-	grep -Eq '\[x\] 18\) GNOME extensions' <<<"$output"
-	grep -Eq '\[ \] 20\) Updater cleanup' <<<"$output"
-	grep -Eq '\[ \] 21\) Desktop cleanup' <<<"$output"
+	grep -Eq '\[x\] 14\) LibreOffice' <<<"$output"
+	grep -Eq '\[ \] 15\) Software Next' <<<"$output"
+	grep -Eq '\[x\] 17\) BudsLink' <<<"$output"
+	grep -Eq '\[ \] 18\) GNOME upstream' <<<"$output"
+	grep -Eq '\[x\] 19\) GNOME extensions' <<<"$output"
+	grep -Eq '\[ \] 21\) Updater cleanup' <<<"$output"
+	grep -Eq '\[ \] 22\) Desktop cleanup' <<<"$output"
 	[[ $output != *'AI tools installed'* ]]
 	# The Yaru look is Ubuntu's own already: no item for it here.
 	[[ $output != *'Yaru look'* ]]
 	# The upgrade is the first step; the GNOME look runs after the apps it pins to the dock.
-	grep -Fq '1/16 System upgrade' <<<"$output"
+	grep -Fq '1/17 System upgrade' <<<"$output"
 	grep -Fq 'VS Code done' <<<"$output"
-	[[ $(grep -o 'Claude Desktop done\|GNOME look done' <<<"$output" | tr '\n' ' ') == 'Claude Desktop done GNOME look done ' ]]
+	[[ $(grep -o 'Claude Desktop done\|ChatGPT repository done\|GNOME look done' <<<"$output" | tr '\n' ' ') == 'Claude Desktop done ChatGPT repository done GNOME look done ' ]]
 	[[ $output != *'Upstream GNOME Shell done'* ]]
 	# The menu asks the AI script and the desktop script for their states at once, so those two come in either
 	# order. Then the repositories of the system packages and of the desktop apps, the upgrade, the server steps,
-	# the eight other desktop steps, and the AI setup alone.
+	# the nine other desktop steps, and the AI setup alone.
 	diff -u <(printf '%s 1\n' common/install-ai-tools.sh desktop/install-desktop.sh) <(head -n 2 "$root/desktop" | sort)
 	diff -u <(printf '%s 1\n' common/install-dependencies.sh desktop/install-desktop.sh desktop/install-desktop.sh &&
 		sed -n 4,9p "$root/expected" &&
-		printf 'desktop/install-desktop.sh 1\n%.0s' {1..8} &&
+		printf 'desktop/install-desktop.sh 1\n%.0s' {1..9} &&
 		printf 'common/%s 1\n' install-ai-tools.sh install-shell-env.sh) <(tail -n +3 "$root/desktop")
+
+	# ChatGPT's item is a repository, as the three apps have: taken alone, it is still added before the one update
+	# of apt's lists.
+	output=$("${run[@]}" MOCK_LOG="$root/desktop-chatgpt" LINUX_TOOLBOX_ENVIRONMENT=desktop LINUX_TOOLBOX_ITEMS=chatgpt \
+		LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh" 2>&1)
+	grep -Fq 'Package repositories added' <<<"$output"
+	grep -Fq 'ChatGPT repository done' <<<"$output"
 
 	# On a terminal the desktop question starts on Partial. A full desktop install (1, then Enter) is every item:
 	# the ones that remove parts of the system run too, the Ubuntu cleanup before everything else.
@@ -186,11 +194,11 @@ EOF
 		timeout 20 script -qfec "bash <'$root/install.sh'" /dev/null)
 	grep -Fq 'Desktop install' <<<"$output"
 	[[ $output != *'Space or number toggles'* ]]
-	grep -Eq '\[x\] 14\) Software Next' <<<"$output"
-	grep -Eq '\[x\] 17\) GNOME upstream' <<<"$output"
-	grep -Eq '\[x\] 20\) Updater cleanup' <<<"$output"
-	grep -Eq '\[x\] 21\) Desktop cleanup' <<<"$output"
-	grep -Eq '\[x\] 22\) Ubuntu cleanup' <<<"$output"
+	grep -Eq '\[x\] 15\) Software Next' <<<"$output"
+	grep -Eq '\[x\] 18\) GNOME upstream' <<<"$output"
+	grep -Eq '\[x\] 21\) Updater cleanup' <<<"$output"
+	grep -Eq '\[x\] 22\) Desktop cleanup' <<<"$output"
+	grep -Eq '\[x\] 23\) Ubuntu cleanup' <<<"$output"
 	grep -Fq 'Software Next done' <<<"$output"
 	grep -Fq 'Upstream GNOME Shell done' <<<"$output"
 	grep -Fq 'Desktop cleanup done' <<<"$output"
@@ -207,17 +215,17 @@ EOF
 	printf '%s\n' 'ID=debian' 'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"' >"$root/os-release-debian"
 	output=$("${run[@]}" MOCK_LOG="$root/desktop-debian" LINUX_TOOLBOX_ENVIRONMENT=desktop \
 		LINUX_TOOLBOX_OS_RELEASE="$root/os-release-debian" LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh")
-	grep -Eq '\[x\] 19\) GNOME look' <<<"$output"
+	grep -Eq '\[x\] 20\) GNOME look' <<<"$output"
 	[[ $output != *'Updater cleanup'* && $output != *'Desktop cleanup'* && $output != *'Ubuntu cleanup'* ]]
 	# There the Yaru look is an item, unchecked in every scope: a full install with nobody to
 	# ask leaves it out.
-	grep -Eq '\[ \] 20\) Yaru look' <<<"$output"
+	grep -Eq '\[ \] 21\) Yaru look' <<<"$output"
 	output=$("${run[@]}" MOCK_LOG="$root/desktop-debian" LINUX_TOOLBOX_ENVIRONMENT=desktop LINUX_TOOLBOX_SCOPE=full \
 		LINUX_TOOLBOX_OS_RELEASE="$root/os-release-debian" LINUX_TOOLBOX_NONINTERACTIVE=1 bash <"$root/install.sh")
-	grep -Eq '\[x\] 17\) GNOME upstream' <<<"$output"
-	grep -Eq '\[ \] 20\) Yaru look' <<<"$output"
+	grep -Eq '\[x\] 18\) GNOME upstream' <<<"$output"
+	grep -Eq '\[ \] 21\) Yaru look' <<<"$output"
 	[[ $output != *'Yaru look done'* ]]
-	# A tick in the Partial list takes it: Enter for Partial, up twice from the top to item 20, Space, Enter.
+	# A tick in the Partial list takes it: Enter for Partial, up twice from the top to item 21, Space, Enter.
 	output=$(printf '\nkk \n' | "${run[@]}" MOCK_LOG="$root/desktop-debian" LINUX_TOOLBOX_ENVIRONMENT=desktop \
 		LINUX_TOOLBOX_OS_RELEASE="$root/os-release-debian" timeout 20 script -qfec "bash <'$root/install.sh'" /dev/null)
 	grep -Fq 'Yaru look done' <<<"$output"
@@ -419,8 +427,21 @@ printf '%s %s\n' "${0##*/}" "$*" >>"$MOCK_LOG"
 last=${!#}
 case ${0##*/} in
 sudo) exec "$@" ;;
-curl) echo key >"$last" ;;
-gpg) echo 'fpr:::::::::35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3:' ;;
+curl)
+	for argument; do
+		[[ $argument != https://* ]] || url=$argument
+	done
+	echo "key from ${url:-}" >"$last"
+	;;
+# The fingerprint of the key the fake curl downloaded: Anthropic's from downloads.claude.ai, unless
+# MOCK_CLAUDE_KEY names another, and Mozilla's from anywhere else.
+gpg)
+	case $(<"$last") in
+	*downloads.claude.ai*) echo "fpr:::::::::${MOCK_CLAUDE_KEY:-31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE}:" ;;
+	*) echo 'fpr:::::::::35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3:' ;;
+	esac
+	;;
+dpkg) [[ $* != --print-architecture ]] || echo amd64 ;;
 dpkg-query)
 	version=$(awk -v package="$last" '$1 == package {print $2; exit}' "$MOCK_STATE" 2>/dev/null)
 	[[ -n $version ]] || exit 1
@@ -530,7 +551,7 @@ EOF
 	done
 	# Run with the system's settings folder moved into the test folder; the fake sudo runs each command as it is.
 	sed -e "s#/etc/#$fs/etc/#g" -e "s#/proc/#$fs/proc/#g" -e "s#^system_apps=#&$fs#" -e "s#^local_extensions=#&$fs#" \
-		-e "s#^system_usr=#&$fs#" \
+		-e "s#^system_usr=#&$fs#" -e "s#/usr/share/keyrings/#$fs/usr/share/keyrings/#g" \
 		-e "s#/var/lib/swcatalog/#$fs/var/lib/swcatalog/#g" -e "s#/usr/local/libexec/#$fs/usr/local/libexec/#g" \
 		desktop/install-desktop.sh >"$root/install-desktop.sh"
 	cp common/lib.sh "$root/"
@@ -621,6 +642,92 @@ EOF
 	grep -Fq 'Kept the Mozilla repository that is already configured' <<<"$output"
 	grep -Fq 'Firefox 150.0 from Mozilla' <<<"$output"
 	[[ ! -e $fs/etc/apt/sources.list.d/mozilla.sources && ! -e $fs/etc/apt/keyrings ]]
+	# A source that is switched off is not one apt reads, so the repository is added all the same: an entry of
+	# apt's current format with "Enabled: no", whatever the case, and one whose lines are comments.
+	rm -rf "${fs:?}/etc" "$root/state"
+	mkdir -p "$fs/etc/apt/sources.list.d"
+	printf '%s\n' 'Types: deb' 'URIs: https://packages.mozilla.org/apt' 'Suites: mozilla' 'Components: main' 'enabled: No' '' \
+		'# Types: deb' '# URIs: https://packages.mozilla.org/apt' >"$fs/etc/apt/sources.list.d/theirs.sources"
+	output=$("${run[@]}" MOCK_MOZILLA=1 LANG=en_US.UTF-8 bash "$root/install-desktop.sh" firefox)
+	[[ $output != *'Kept the Mozilla repository'* ]]
+	grep -Fqx 'URIs: https://packages.mozilla.org/apt' "$fs/etc/apt/sources.list.d/mozilla.sources"
+	# One that is on is kept, in a file that also has entries that are off or another repository's.
+	rm -rf "${fs:?}/etc" "$root/state"
+	mkdir -p "$fs/etc/apt/sources.list.d"
+	printf '%s\n' 'Types: deb' 'URIs: https://example.org/apt' 'Suites: stable' 'Enabled: no' '' \
+		'Types: deb' 'URIs: https://packages.mozilla.org/apt' 'Suites: mozilla' 'Components: main' 'Enabled: yes' \
+		>"$fs/etc/apt/sources.list.d/theirs.sources"
+	output=$("${run[@]}" MOCK_MOZILLA=1 LANG=en_US.UTF-8 bash "$root/install-desktop.sh" firefox)
+	grep -Fq 'Kept the Mozilla repository that is already configured' <<<"$output"
+	[[ ! -e $fs/etc/apt/sources.list.d/mozilla.sources ]]
+	# Claude Desktop's repository is written in apt's current format, as Mozilla's and Microsoft's are, for this
+	# machine's architecture alone. The package then adds no claude-desktop.list of its own: it finds the
+	# repository in this file.
+	rm -rf "${fs:?}/etc" "${fs:?}/usr/share/keyrings" "$root/state"
+	output=$("${run[@]}" bash "$root/install-desktop.sh" --sources claude-desktop)
+	diff -u <(printf '%s\n' 'Types: deb' 'URIs: https://downloads.claude.ai/claude-desktop/apt/stable' 'Suites: stable' \
+		'Components: main' 'Architectures: amd64' "Signed-By: $fs/usr/share/keyrings/claude-desktop-archive-keyring.asc") \
+		"$fs/etc/apt/sources.list.d/claude-desktop.sources"
+	[[ -s $fs/usr/share/keyrings/claude-desktop-archive-keyring.asc && $(ls "$fs/etc/apt/sources.list.d") == claude-desktop.sources ]]
+	# The key is checked against the fingerprint Anthropic publishes, the one the Claude Code step checks too.
+	grep -Fq 'Signing key installed, fingerprint 31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE' <<<"$output"
+	# Another key served in its place stops the run before apt is given the key or the source.
+	rm -rf "${fs:?}/etc" "${fs:?}/usr/share/keyrings"
+	if output=$("${run[@]}" MOCK_CLAUDE_KEY=0000000000000000000000000000000000000000 bash "$root/install-desktop.sh" \
+		--sources claude-desktop 2>&1); then
+		return 1
+	fi
+	grep -Fq 'does not have the expected fingerprint 31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE' <<<"$output"
+	[[ ! -e $fs/usr/share/keyrings && ! -e $fs/etc/apt/sources.list.d/claude-desktop.sources ]]
+	# A machine that has the older claude-desktop.list, from Anthropic's own instructions or an earlier run, keeps it.
+	rm -rf "${fs:?}/etc" "${fs:?}/usr/share/keyrings"
+	mkdir -p "$fs/etc/apt/sources.list.d"
+	echo 'deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/claude-desktop-archive-keyring.asc] https://downloads.claude.ai/claude-desktop/apt/stable stable main' \
+		>"$fs/etc/apt/sources.list.d/claude-desktop.list"
+	output=$("${run[@]}" bash "$root/install-desktop.sh" --sources claude-desktop)
+	grep -Fq 'Kept the Claude Desktop repository that is already configured' <<<"$output"
+	[[ $(ls "$fs/etc/apt/sources.list.d") == claude-desktop.list && ! -e $fs/usr/share/keyrings ]]
+	# ChatGPT: OpenAI's repository and its key, and no package. OpenAI serves the key at no address, so the
+	# script carries the one OpenAI's package does, and downloads nothing.
+	rm -rf "${fs:?}/etc" "${fs:?}/usr/share/keyrings" "$root/state"
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status chatgpt) == $'chatgpt\tno repository' ]]
+	# apt knows no ChatGPT until its lists are updated. Here it knows none after that either, as on a machine
+	# OpenAI builds no package for: the step says so, and does not fail.
+	: >"$root/log"
+	output=$("${run[@]}" bash "$root/install-desktop.sh" chatgpt)
+	diff -u <(printf '%s\n' 'Types: deb' 'URIs: https://persistent.oaistatic.com/codex-app-prod/linux/deb' 'Suites: stable' \
+		'Components: main' 'Architectures: amd64' "Signed-By: $fs/usr/share/keyrings/chatgpt-archive-keyring.gpg") \
+		"$fs/etc/apt/sources.list.d/chatgpt.sources"
+	[[ $(sha256sum <"$fs/usr/share/keyrings/chatgpt-archive-keyring.gpg") == 'e8851412e552bdda220e0c88bbb3e6e2af46d4240b40ed0230cf167e7a60499c  -' ]]
+	grep -q '^apt-get update' "$root/log"
+	if grep -Eq '^curl |^apt-get .* install ' "$root/log"; then
+		return 1
+	fi
+	grep -Fq "apt finds no ChatGPT in OpenAI's repository for this machine" <<<"$output"
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status chatgpt) == $'chatgpt\trepository added' ]]
+	# With the package in apt's lists, the step names the command that installs it. A second run changes nothing,
+	# so it does not update the lists again.
+	: >"$root/log"
+	output=$("${run[@]}" MOCK_PACKS=chatgpt bash "$root/install-desktop.sh" chatgpt)
+	grep -Fq "OpenAI's repository added: \"sudo apt install chatgpt\" installs ChatGPT" <<<"$output"
+	if grep -q '^apt-get ' "$root/log"; then
+		return 1
+	fi
+	# Installed, by you: the state reads its version, and the step leaves it to apt's updates.
+	echo 'chatgpt 26.1218.51550' >"$root/state"
+	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status chatgpt) == $'chatgpt\t26.1218.51550' ]]
+	output=$("${run[@]}" MOCK_PACKS=chatgpt bash "$root/install-desktop.sh" chatgpt)
+	grep -Fq "ChatGPT 26.1218.51550, updated from OpenAI's repository" <<<"$output"
+	rm -f "$root/state"
+	# The repository in another file, as OpenAI's package leaves it when it was installed first, is kept.
+	rm -rf "${fs:?}/etc" "${fs:?}/usr/share/keyrings"
+	mkdir -p "$fs/etc/apt/sources.list.d"
+	printf '%s\n' 'Types: deb' 'URIs: https://persistent.oaistatic.com/codex-app-prod/linux/deb' 'Suites: stable' \
+		>"$fs/etc/apt/sources.list.d/openai.sources"
+	output=$("${run[@]}" bash "$root/install-desktop.sh" --sources chatgpt)
+	grep -Fq 'Kept the ChatGPT repository that is already configured' <<<"$output"
+	[[ $(ls "$fs/etc/apt/sources.list.d") == openai.sources && ! -e $fs/usr/share/keyrings ]]
+	rm -f "$fs/etc/apt/sources.list.d/openai.sources"
 	# Debian's dock pins Firefox ESR, which the step removes: Mozilla's Firefox takes its place there, and moves
 	# there when it is pinned too. Its system part leaves the dock alone.
 	mkdir -p "$fs/usr/share/applications"
@@ -977,7 +1084,7 @@ EOF
 	output=$(MOCK_INSTALLED='code libreoffice-core libreoffice-writer libreoffice-calc gnome-software ubuntu-session apport yelp update-manager' PATH="$root/bin:$PATH" HOME="$root/home" \
 		bash "$script" --status)
 	diff -u - <(printf '%s\t%s\n' upgrade '2 to upgrade' firefox 'not installed' vscode '1.2.3, no Claude extension' \
-		claude-desktop 'not installed' libreoffice '1.2.3, no impress' software-next 'not installed' software '1.2.3, no Flatpak plugin' budslink 'not installed' gnome 'Ubuntu session' extensions '4 to install' look 'not applied' \
+		claude-desktop 'not installed' chatgpt 'no repository' libreoffice '1.2.3, no impress' software-next 'not installed' software '1.2.3, no Flatpak plugin' budslink 'not installed' gnome 'Ubuntu session' extensions '4 to install' look 'not applied' \
 		yaru 'Ubuntu has it' boot 'Debian only' updaters '1 packages to remove' debloat '2 packages to remove') \
 		<<<"$output"
 	# What an image's part installed for every user counts as much as your own: its extensions in
@@ -1184,7 +1291,7 @@ EOF
 	if output=$(PATH="$root/bin:$PATH" HOME="$root/home" bash "$script" firefx 2>&1); then
 		return 1
 	fi
-	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop libreoffice software-next software budslink gnome extensions look yaru boot updaters debloat)' <<<"$output"
+	grep -Fq 'Unknown step: firefx (steps: upgrade firefox vscode claude-desktop chatgpt libreoffice software-next software budslink gnome extensions look yaru boot updaters debloat)' <<<"$output"
 	pass 'desktop: step states, unknown step refused'
 }
 
@@ -1771,14 +1878,17 @@ test_dependency_output() (
 
 	# The GitHub CLI repository, with the system's settings folder moved into the test folder. The downloaded
 	# keyring holds the keys in gpg_keys; the fake gpg exports the one it is asked for when it is among them.
-	local fs="$test_dir/packages-fs" list keyring github_key gpg_keys rpm_status=0
-	list=$fs/etc/apt/sources.list.d/github-cli.list
+	local fs="$test_dir/packages-fs" list keyring github_key gpg_keys rpm_status=0 gh_source
+	list=$fs/etc/apt/sources.list.d/github-cli.sources
 	keyring=$fs/etc/apt/keyrings/githubcli-archive-keyring.gpg
+	# The source as the toolbox writes it: apt's current format.
+	gh_source=$(printf '%s\n' 'Types: deb' 'URIs: https://cli.github.com/packages' 'Suites: stable' 'Components: main' \
+		'Architectures: amd64' "Signed-By: $keyring")
 	github_key=7F38BBB59D064DBCB3D84D725612B36462313325
 	# As GitHub serves it: the expired key, then the one that signs. A third key stands for one that is not GitHub's.
 	gpg_keys="2C6106201985B60E6C7AC87323F3D4EA75716059 $github_key 790BC7277767219C42C86F933B4FE6ACC0B21F32"
 	mkdir -p "${list%/*}"
-	echo 'deb https://cli.github.com/packages old main' >"$list"
+	printf '%s\n' 'Types: deb' 'URIs: https://cli.github.com/packages' 'Suites: old' 'Components: main' >"$list"
 	# shellcheck source=common/install-dependencies.sh
 	source <(sed "s#/etc/#$fs/etc/#g" common/install-dependencies.sh)
 	# shellcheck disable=SC2317,SC2329
@@ -1806,7 +1916,7 @@ test_dependency_output() (
 	# A source file with other content is kept when nobody can confirm.
 	output=$(LINUX_TOOLBOX_NONINTERACTIVE=1 install_packages)
 	grep -Fq 'Kept the existing GitHub CLI repository' <<<"$output"
-	[[ $(<"$list") == *' old main' && ! -e $keyring ]]
+	[[ $(<"$list") == *'Suites: old'* && ! -e $keyring ]]
 	# After a yes, a keyring without GitHub's signing key stops the step before anything is written.
 	# shellcheck disable=SC2317,SC2329
 	confirm() { :; }
@@ -1815,13 +1925,13 @@ test_dependency_output() (
 		return 1
 	fi
 	grep -Fq 'does not hold the GitHub CLI signing key the toolbox knows' "$log.refused"
-	[[ $(<"$list") == *' old main' && ! -e $keyring && ! -e $list.bak ]]
+	[[ $(<"$list") == *'Suites: old'* && ! -e $keyring && ! -e $list.bak ]]
 	# With it, that key alone is installed, not the expired one or any other the keyring holds. The source is
 	# replaced, and the one it replaces is kept beside it.
 	output=$(install_packages)
 	grep -Fq "Kept the previous $list as $list.bak" <<<"$output"
-	[[ $(<"$list.bak") == *' old main' && $(<"$keyring") == "key $github_key" ]]
-	[[ $(<"$list") == "deb [arch=amd64 signed-by=$keyring] https://cli.github.com/packages stable main" ]]
+	[[ $(<"$list.bak") == *'Suites: old'* && $(<"$keyring") == "key $github_key" ]]
+	[[ $(<"$list") == "$gh_source" ]]
 	# The certificates are updated on every run, with the other packages.
 	grep -q '^update ' "$log.repo"
 	grep -q ' install .* ca-certificates$' "$log.repo"
@@ -1831,10 +1941,20 @@ test_dependency_output() (
 	[[ ! -e $list.bak ]]
 	# The same source as PackageKit rewrites it (a slash after the URL, a space at the end, a blank line) is the
 	# toolbox's own too: nothing to confirm, no copy, and it is written back as the toolbox writes it.
-	printf '%s\n' "deb [arch=amd64 signed-by=$keyring] https://cli.github.com/packages/ stable main " '' >"$list"
+	printf '%s\n' 'Types: deb' 'URIs: https://cli.github.com/packages/' 'Suites: stable ' 'Components: main' \
+		'Architectures: amd64' "Signed-By: $keyring" '' >"$list"
 	output=$(LINUX_TOOLBOX_NONINTERACTIVE=1 install_packages)
 	[[ $output != *'Kept the existing GitHub CLI repository'* && ! -e $list.bak ]]
-	[[ $(<"$list") == "deb [arch=amd64 signed-by=$keyring] https://cli.github.com/packages stable main" ]]
+	[[ $(<"$list") == "$gh_source" ]]
+	# A machine that has github-cli.list, the older format that GitHub's own instructions and earlier versions
+	# of this script wrote, keeps it: the same repository in a second file makes apt warn at every update.
+	rm "$list"
+	echo "deb [arch=amd64 signed-by=$keyring] https://cli.github.com/packages stable main" >"${list%.sources}.list"
+	output=$(add_gh_repository)
+	grep -Fq 'Kept the GitHub CLI repository that is already configured' <<<"$output"
+	[[ ! -e $list ]]
+	rm "${list%.sources}.list"
+	(add_gh_repository) >/dev/null
 	# install.sh has the repository added alone first, with no packages. After its one update of apt's lists,
 	# the install leaves the repository as it is and does not update them again.
 	rm "$list" "$log.repo"
@@ -2219,6 +2339,8 @@ EOF
 #!/usr/bin/env bash
 printf 'sudo %s\n' "$*" >>"$AI_LOG"
 [[ $* != *' install -y -qq claude-code' ]] || ln -sf agent "${0%/*}/claude"
+# The apt source it would install, kept for the test to read.
+[[ $* != 'install -D -m 644 '*' /etc/apt/sources.list.d/claude-code.'* ]] || cp "$5" "$AI_LOG.source"
 EOF
 	cat >"$root/bin/gpg" <<'EOF'
 #!/usr/bin/env bash
@@ -2265,6 +2387,12 @@ EOF
 		return 1
 	fi
 	grep -Fq 'sudo env apt-get -o DPkg::Lock::Timeout=300 install -y -qq claude-code' "$root/agents.log"
+	# Its repository is added in apt's current format. A machine that already has the repository keeps its own.
+	if ! grep -qsE '^[^#]*downloads\.claude\.ai/claude-code/' /etc/apt/sources.list /etc/apt/sources.list.d/* /etc/yum.repos.d/*; then
+		grep -Eq '^sudo install -D -m 644 [^ ]+/source /etc/apt/sources\.list\.d/claude-code\.sources$' "$root/agents.log"
+		diff -u <(printf '%s\n' 'Types: deb' 'URIs: https://downloads.claude.ai/claude-code/apt/latest' 'Suites: latest' \
+			'Components: main' 'Signed-By: /etc/apt/keyrings/claude-code.asc') "$root/agents.log.source"
+	fi
 	grep -Fq 'claude plugin install gopls-lsp@claude-plugins-official --yes' "$root/agents.log"
 	grep -Fq 'claude plugin install typescript-lsp@claude-plugins-official --yes' "$root/agents.log"
 	grep -Fq 'claude plugin install superpowers@claude-plugins-official --yes' "$root/agents.log"

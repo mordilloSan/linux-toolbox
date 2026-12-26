@@ -56,7 +56,7 @@ fetch_gh_key() {
 # Print an apt source file without what does not change the source: PackageKit (GNOME Software's Software
 # Repositories) rewrites every file with a slash after each URL, a space at the end of each line and blank lines.
 apt_source_text() {
-	sed -E 's#(https?://[^[:space:]]*[^/[:space:]])/+([[:space:]])#\1\2#; s#[[:space:]]+$##; /^$/d' -- "$1"
+	sed -E 's#[[:space:]]+$##; s#(https?://[^[:space:]]*[^/[:space:]])/+([[:space:]]|$)#\1\2#; /^$/d' -- "$1"
 }
 
 # Add GitHub's repository for the GitHub CLI, after the few packages that doing so needs.
@@ -83,10 +83,17 @@ add_gh_repository() {
 	tmp_dir=$(mktemp -d)
 	trap 'rm -rf -- "$tmp_dir"' EXIT
 	if [[ "$pkg_manager" == apt ]]; then
-		local source_file=/etc/apt/sources.list.d/github-cli.list source_line
-		source_line="deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main"
-		# Another file may already hold this source, e.g. github-cli.sources written by apt modernize-sources.
-		if grep -qsE --exclude=github-cli.list '^[^#]*cli\.github\.com/packages' \
+		# In apt's current format (deb822), which apt asks for: it offers to modernize a .list file at every update.
+		local source_file=/etc/apt/sources.list.d/github-cli.sources source_line
+		source_line="Types: deb
+URIs: https://cli.github.com/packages
+Suites: stable
+Components: main
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/githubcli-archive-keyring.gpg"
+		# Another file may already hold this source, e.g. github-cli.list, the older format that GitHub's own
+		# instructions and earlier versions of this script wrote.
+		if grep -qsE --exclude=github-cli.sources '^[^#]*cli\.github\.com/packages' \
 			/etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; then
 			notice "Kept the GitHub CLI repository that is already configured"
 		elif [[ -e $source_file && $(apt_source_text "$source_file") != "$source_line" ]] &&
