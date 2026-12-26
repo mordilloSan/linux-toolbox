@@ -39,9 +39,9 @@ pass() {
 source tests/toolbox.sh
 
 all_tests=(test_installer_orchestration test_bundle test_menu test_download_helper test_lib_loading
-	test_desktop_status test_desktop_ubuntu_leftovers test_dhruva_fixes_check test_desktop_firefox test_node_installer
-	test_shell_env test_dependency_output test_go_installer test_shell_tools test_ubuntu_cleanup test_release_flow
-	test_prompt_setup test_ai_tools test_git_setup_modes)
+	test_desktop_status test_desktop_ubuntu_leftovers test_dhruva_fixes_check test_app_catalogs test_desktop_firefox
+	test_node_installer test_shell_env test_dependency_output test_go_installer test_shell_tools test_ubuntu_cleanup
+	test_release_flow test_prompt_setup test_ai_tools test_git_setup_modes)
 # With no argument every test runs; with the names of tests, those.
 (($#)) || set -- "${all_tests[@]}"
 tests=()

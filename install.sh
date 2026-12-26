@@ -517,6 +517,10 @@ main() {
 				[[ -n $desktop_script ]] || desktop_script=$(load_script desktop/install-desktop.sh)
 				bash -c "$desktop_script" -- --sources "${desktop_sources[@]}" ||
 					fail "Unable to add the desktop apps' repositories."
+				# The apps' catalogues, so that Software lists them. Piped, where the other scripts are an
+				# argument of bash: with the apps' icons inside, this one is longer than an argument may be.
+				load_script desktop/app-catalogs.sh | bash -s -- "${desktop_sources[@]}" ||
+					fail "Unable to write the desktop apps' catalogues."
 			fi
 			if ! selected upgrade; then
 				info "Updating package lists..."
