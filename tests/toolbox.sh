@@ -173,10 +173,12 @@ EOF
 	[[ $(grep -o 'Claude Desktop done\|ChatGPT repository done\|GNOME look done' <<<"$output" | tr '\n' ' ') == 'Claude Desktop done ChatGPT repository done GNOME look done ' ]]
 	[[ $output != *'Upstream GNOME Shell done'* ]]
 	# The menu asks the AI script and the desktop script for their states at once, so those two come in either
-	# order. Then the repositories of the system packages and of the desktop apps, the upgrade, the server steps,
+	# order. Then the repositories of the system packages and of the desktop apps, the apps' catalogues, the
+	# upgrade, the server steps,
 	# the nine other desktop steps, and the AI setup alone.
 	diff -u <(printf '%s 1\n' common/install-ai-tools.sh desktop/install-desktop.sh) <(head -n 2 "$root/desktop" | sort)
-	diff -u <(printf '%s 1\n' common/install-dependencies.sh desktop/install-desktop.sh desktop/install-desktop.sh &&
+	diff -u <(printf '%s 1\n' common/install-dependencies.sh desktop/install-desktop.sh desktop/app-catalogs.sh \
+		desktop/install-desktop.sh &&
 		sed -n 4,9p "$root/expected" &&
 		printf 'desktop/install-desktop.sh 1\n%.0s' {1..9} &&
 		printf 'common/%s 1\n' install-ai-tools.sh install-shell-env.sh) <(tail -n +3 "$root/desktop")
@@ -414,6 +416,86 @@ test_lib_loading() {
 	pass 'lib.sh: in front of a piped script, beside a script run alone, one line when missing'
 }
 
+# catalog_app FS ORIGIN ID PACKAGE LAUNCHER ICON: the app catalogue of the repository ORIGIN, under FS, lists that
+# one app, with a name and a summary, and its icon is a 128x128 PNG where Software looks for that origin's icons.
+catalog_app() {
+	local file=$1/usr/share/swcatalog/xml/$2.xml icon=$1/usr/share/swcatalog/icons/$2/128x128/$6 line
+	for line in "<components version=\"1.0\" origin=\"$2\">" "    <id>$3</id>" "    <pkgname>$4</pkgname>" \
+		"    <launchable type=\"desktop-id\">$5</launchable>" \
+		"    <icon type=\"cached\" width=\"128\" height=\"128\">$6</icon>"; do
+		grep -Fxq -- "$line" "$file" || return 1
+	done
+	[[ $(grep -c '<component ' "$file") == 1 ]] || return 1
+	grep -q '<name>..*</name>' "$file" || return 1
+	grep -q '<summary>..*</summary>' "$file" || return 1
+	if command -v xmllint >/dev/null; then
+		xmllint --noout "$file" || return 1
+	fi
+	# A PNG names itself in its bytes 2 to 4, and gives its width and height in bytes 17 to 24.
+	[[ $(head -c 4 "$icon" | tail -c 3) == PNG && $(od -An -tu1 -j16 -N8 "$icon" | tr -s ' ') == ' 0 0 0 128 0 0 0 128' ]]
+}
+
+test_app_catalogs() {
+	local root="$test_dir/catalogs" fs run catalogs
+	fs="$root/fs"
+	catalogs="$fs/usr/share/swcatalog"
+	mkdir -p "$root/bin"
+	# The fake sudo logs each command and runs it as it is; the catalogues go into the test folder.
+	# shellcheck disable=SC2016
+	printf '#!/usr/bin/env bash\necho "$*" >>"$MOCK_LOG"\nexec "$@"\n' >"$root/bin/sudo"
+	chmod +x "$root/bin/sudo"
+	sed "s#/usr/share/swcatalog#$fs&#g" desktop/app-catalogs.sh >"$root/app-catalogs.sh"
+	cp common/lib.sh "$root/"
+	run=(env MOCK_LOG="$root/log" PATH="$root/bin:$PATH")
+
+	# None of the four makers' repositories has an app catalogue, and Software lists no app of a repository without
+	# one. Each app gets one, by the ID its package gives it, with the repository's host as its origin, which
+	# Software shows as the app's source.
+	"${run[@]}" bash "$root/app-catalogs.sh" firefox vscode claude-desktop chatgpt
+	catalog_app "$fs" packages.mozilla.org firefox.desktop firefox firefox.desktop firefox.png
+	catalog_app "$fs" packages.microsoft.com com.microsoft.VSCode.desktop code com.microsoft.VSCode.desktop \
+		com.microsoft.VSCode.png
+	catalog_app "$fs" downloads.claude.ai com.anthropic.Claude.desktop claude-desktop com.anthropic.Claude.desktop \
+		com.anthropic.Claude.png
+	catalog_app "$fs" persistent.oaistatic.com com.openai.chatgpt chatgpt chatgpt.desktop com.openai.chatgpt.png
+	[[ $(find "$catalogs" -type f | wc -l) == 8 ]]
+	[[ $(stat -c %a "$catalogs/xml/packages.mozilla.org.xml" "$catalogs/icons/packages.mozilla.org/128x128/firefox.png" | tr '\n' ' ') == '644 644 ' ]]
+	# A second run finds them as it would write them, and writes nothing.
+	: >"$root/log"
+	"${run[@]}" bash "$root/app-catalogs.sh" firefox vscode claude-desktop chatgpt
+	[[ ! -s $root/log ]]
+	# Only the steps that are named, and a step with no app of a maker's repository is passed over.
+	rm -rf "$catalogs"
+	"${run[@]}" bash "$root/app-catalogs.sh" upgrade chatgpt libreoffice
+	[[ $(find "$catalogs" -type f | sort | tr '\n' ' ') == "$catalogs/icons/persistent.oaistatic.com/128x128/com.openai.chatgpt.png $catalogs/xml/persistent.oaistatic.com.xml " ]]
+	# install.sh pipes the script to bash, with lib.sh in front of it: with the apps' icons inside, it is longer
+	# than an argument of a command may be, which is how the other scripts are run.
+	rm -rf "$catalogs"
+	cat "$root/lib.sh" "$root/app-catalogs.sh" | "${run[@]}" bash -s -- firefox
+	catalog_app "$fs" packages.mozilla.org firefox.desktop firefox firefox.desktop firefox.png
+	# The user part of a setup runs without sudo, and writes none.
+	rm -rf "$catalogs"
+	"${run[@]}" LINUX_TOOLBOX_PART=user bash "$root/app-catalogs.sh" firefox
+	[[ ! -e $catalogs ]]
+	# A catalogue of that origin that another installer wrote stays as it is, without an icon of this one's
+	# beside it.
+	mkdir -p "$catalogs/xml"
+	echo '<components version="1.0" origin="packages.microsoft.com"/>' >"$catalogs/xml/packages.microsoft.com.xml"
+	"${run[@]}" bash "$root/app-catalogs.sh" vscode
+	[[ $(<"$catalogs/xml/packages.microsoft.com.xml") == '<components version="1.0" origin="packages.microsoft.com"/>' ]]
+	[[ ! -e $catalogs/icons ]]
+	# The installer's own, it brings up to date: the text and the icon.
+	rm "$catalogs/xml/packages.microsoft.com.xml"
+	"${run[@]}" bash "$root/app-catalogs.sh" vscode
+	sed -i 's#<name>.*</name>#<name>An older name</name>#' "$catalogs/xml/packages.microsoft.com.xml"
+	: >"$catalogs/icons/packages.microsoft.com/128x128/com.microsoft.VSCode.png"
+	"${run[@]}" bash "$root/app-catalogs.sh" vscode
+	grep -Fxq '    <name>Visual Studio Code</name>' "$catalogs/xml/packages.microsoft.com.xml"
+	catalog_app "$fs" packages.microsoft.com com.microsoft.VSCode.desktop code com.microsoft.VSCode.desktop \
+		com.microsoft.VSCode.png
+	pass "app catalogues: one for each maker's app, kept current, another installer's left alone"
+}
+
 test_desktop_firefox() {
 	local root="$test_dir/firefox" fs run output step image theme
 	fs="$root/fs"
@@ -554,6 +636,7 @@ EOF
 		-e "s#^system_usr=#&$fs#" -e "s#/usr/share/keyrings/#$fs/usr/share/keyrings/#g" \
 		-e "s#/var/lib/swcatalog/#$fs/var/lib/swcatalog/#g" -e "s#/usr/local/libexec/#$fs/usr/local/libexec/#g" \
 		desktop/install-desktop.sh >"$root/install-desktop.sh"
+	sed "s#/usr/share/swcatalog#$fs&#g" desktop/app-catalogs.sh >"$root/app-catalogs.sh"
 	cp common/lib.sh "$root/"
 	# No display: the GNOME Software step cannot check GTK, and converts the icons.
 	run=(env -u LC_ALL -u LC_MESSAGES -u WAYLAND_DISPLAY -u DISPLAY MOCK_LOG="$root/log" MOCK_STATE="$root/state" PATH="$root/bin:$PATH"
@@ -612,6 +695,10 @@ EOF
 	: >"$root/log"
 	"${run[@]}" MOCK_MOZILLA=1 bash "$root/install-desktop.sh" --sources firefox libreoffice >/dev/null
 	[[ -s $fs/etc/apt/keyrings/packages.mozilla.org.asc && -e $fs/etc/apt/sources.list.d/mozilla.sources ]]
+	# Run on its own, the script has app-catalogs.sh beside it, and runs it for its steps: Firefox is in Software
+	# by Mozilla's repository, and LibreOffice, the distribution's, needs no catalogue.
+	catalog_app "$fs" packages.mozilla.org firefox.desktop firefox firefox.desktop firefox.png
+	[[ $(ls "$fs/usr/share/swcatalog/xml") == packages.mozilla.org.xml ]]
 	[[ -e $fs/etc/apt/preferences.d/mozilla && ! -e $root/state ]]
 	if grep -q '^apt-get ' "$root/log"; then
 		return 1
@@ -705,6 +792,8 @@ EOF
 	fi
 	grep -Fq "apt finds no ChatGPT in OpenAI's repository for this machine" <<<"$output"
 	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status chatgpt) == $'chatgpt\trepository added' ]]
+	# OpenAI's repository has no app catalogue: with the installer's, Software lists ChatGPT before it is installed.
+	catalog_app "$fs" persistent.oaistatic.com com.openai.chatgpt chatgpt chatgpt.desktop com.openai.chatgpt.png
 	# With the package in apt's lists, the step names the command that installs it. A second run changes nothing,
 	# so it does not update the lists again.
 	: >"$root/log"
@@ -713,6 +802,19 @@ EOF
 	if grep -q '^apt-get ' "$root/log"; then
 		return 1
 	fi
+	# Nor does a catalogue that was missing, as after an earlier release of the installer: it is written, and
+	# apt's lists are as good as they were.
+	rm -rf "${fs:?}/usr/share/swcatalog"
+	"${run[@]}" MOCK_PACKS=chatgpt bash "$root/install-desktop.sh" chatgpt >/dev/null
+	catalog_app "$fs" persistent.oaistatic.com com.openai.chatgpt chatgpt chatgpt.desktop com.openai.chatgpt.png
+	if grep -q '^apt-get ' "$root/log"; then
+		return 1
+	fi
+	# Run by install.sh, the script is an argument of bash and has no file beside it: install.sh runs
+	# app-catalogs.sh itself, and this script writes no catalogue.
+	rm -rf "${fs:?}/usr/share/swcatalog"
+	"${run[@]}" MOCK_PACKS=chatgpt bash -c "$(<"$root/lib.sh")"$'\n'"$(<"$root/install-desktop.sh")" -- --sources chatgpt
+	[[ ! -e $fs/usr/share/swcatalog ]]
 	# Installed, by you: the state reads its version, and the step leaves it to apt's updates.
 	echo 'chatgpt 26.1218.51550' >"$root/state"
 	[[ $("${run[@]}" bash "$root/install-desktop.sh" --status chatgpt) == $'chatgpt\t26.1218.51550' ]]

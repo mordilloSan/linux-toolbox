@@ -2309,6 +2309,10 @@ changed=0
 for step; do
 	! system_part || ! declare -F "sources_${step//-/_}" >/dev/null || "sources_${step//-/_}"
 done
+# The catalogues that list those repositories' apps in Software are the work of app-catalogs.sh. install.sh runs
+# it after this script's --sources. Run on its own, this script runs the one beside it.
+app_catalogs=$(dirname -- "${BASH_SOURCE[0]:-/}")/app-catalogs.sh
+! system_part || [[ ! -f $app_catalogs ]] || bash "$app_catalogs" "$@"
 [[ $mode != sources ]] || exit 0
 # An image's part collects the settings of the steps, and publishes them once every step has run. The tools for
 # that come with GNOME; without them the steps set up the system alone.
