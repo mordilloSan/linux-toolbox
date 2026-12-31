@@ -48,7 +48,7 @@ selected() { [[ " ${agents[*]} " == *" $1 "* ]]; }
 
 # Include tools installed by the preceding user-level installer step.
 export PATH="$HOME/.local/bin:$PATH"
-# npx and 'claude plugin' read the project in the current folder, so start from the home folder instead.
+# 'claude plugin' reads the project in the current folder, so start from the home folder instead.
 cd "$HOME" 2>/dev/null || cd /
 claude_dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 codex_dir=${CODEX_HOME:-$HOME/.codex}
@@ -67,8 +67,7 @@ interface_skills=(
 	better-typography better-ui better-writing break explain-interface
 	interface-review variant
 )
-# The skills CLI version and skill sources (#sha) are pinned; bump both after reading the upstream changes.
-# The skills CLI reports installs to skills.sh unless this is set.
+# The skill sources (#sha) are pinned; bump one after reading the upstream changes.
 go_skills=(
 	golang-concurrency golang-context golang-error-handling golang-lint golang-modernize
 	golang-security golang-stretchr-testify golang-testing golang-troubleshooting
@@ -101,6 +100,11 @@ guidance_files=()
 ! selected codex || guidance_files+=("$codex_dir/AGENTS.md")
 ! selected claude || guidance_files+=("$claude_dir/CLAUDE.md")
 settings="$claude_dir/settings.json"
+# Where the skills CLI (npx skills) keeps global skills and its record of them. The setup writes the same
+# places itself, so a machine set up with either is read alike and the CLI can still list or remove them.
+skills_dir="$HOME/.agents/skills"
+skill_lock=${XDG_STATE_HOME:+$XDG_STATE_HOME/skills}
+skill_lock=${skill_lock:-$HOME/.agents}/.skill-lock.json
 lint_hook="$claude_dir/hooks/linux-toolbox-lint.sh"
 lint_hook_text=$(
 	cat <<'EOF'
@@ -190,11 +194,56 @@ skills_at() {
 		< <(cat -- "$skill_lock" 2>/dev/null) >/dev/null 2>&1
 }
 
+# Install the named skills from a GitHub repository at a pinned commit (repo#sha), for the selected agents
+# unless skill_agents names them. Each skill is the repository's skills/NAME folder. It is copied
+# to ~/.agents/skills, which Codex reads, and linked from Claude Code's skills folder; the lock file records its
+# commit. This is what "npx skills add --global" does, without Node.js.
+install_skills() {
+	local repo=${1%%#*} ref=${1#*#} for_agents=${skill_agents:-${agents[*]}} tmp skill link lock
+	shift
+	tmp=$(mktemp -d)
+	if ! fetch_url "https://codeload.github.com/$repo/tar.gz/$ref" -o "$tmp/source.tar.gz" ||
+		! mkdir "$tmp/source" || ! tar -xzf "$tmp/source.tar.gz" -C "$tmp/source" --strip-components=1; then
+		rm -rf "$tmp"
+		fail "Could not download the skills of $repo."
+	fi
+	for skill; do
+		# A link inside a skill could point anywhere on this machine, so such a skill is not installed.
+		if [[ ! -f $tmp/source/skills/$skill/SKILL.md || -n $(find "$tmp/source/skills/$skill" -type l -print -quit) ]]; then
+			rm -rf "$tmp"
+			fail "$repo has no usable skill named $skill at $ref."
+		fi
+	done
+	mkdir -p "$skills_dir" "${skill_lock%/*}"
+	for skill; do
+		rm -rf "${skills_dir:?}/$skill"
+		cp -R "$tmp/source/skills/$skill" "$skills_dir/$skill"
+		# The skills CLI leaves this file out too: it describes the skill to a registry, not to an agent.
+		rm -f "$skills_dir/$skill/metadata.json"
+		[[ " $for_agents " == *' claude '* ]] || continue
+		mkdir -p "$claude_dir/skills"
+		link=$claude_dir/skills/$skill
+		# A skills folder that is itself a link to ~/.agents/skills already holds the copy.
+		[[ $link -ef $skills_dir/$skill ]] || { rm -rf "$link" && ln -sr "$skills_dir/$skill" "$link"; }
+	done
+	rm -rf "$tmp"
+	# An unreadable or older-format lock file starts afresh, as the skills CLI does with it.
+	lock=$(jq -n --arg repo "$repo" --arg ref "$ref" --arg now "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" '
+		(try input catch null) as $old
+		| (if ($old | type) == "object" and ($old.version | type) == "number" and $old.version >= 3
+			and ($old.skills | type) == "object" then $old else {version: 3, skills: {}} end)
+		| reduce $ARGS.positional[] as $skill (.; .skills[$skill] = {
+			source: $repo, sourceType: "github", sourceUrl: "https://github.com/\($repo).git", ref: $ref,
+			skillPath: "skills/\($skill)/SKILL.md", skillFolderHash: "",
+			installedAt: (.skills[$skill].installedAt // $now), updatedAt: $now})
+	' --args "$@" < <(cat -- "$skill_lock" 2>/dev/null)) || fail "Could not record the skills of $repo."
+	printf '%s\n' "$lock" >"$skill_lock"
+}
+
 # Say in one line which parts of the setup differ from what this script installs. Changes nothing.
 # Plugins are not pinned, so they count as current once installed.
 print_status() {
-	local stale='' file want skill_lock=${XDG_STATE_HOME:+$XDG_STATE_HOME/skills}
-	skill_lock=${skill_lock:-$HOME/.agents}/.skill-lock.json
+	local stale='' file want
 	command -v jq >/dev/null || {
 		echo unknown
 		return
@@ -248,8 +297,8 @@ if [[ $mode == status ]]; then
 	exit 0
 fi
 
-# --sources runs before the steps that install jq and Node.js.
-if [[ $mode == sources ]]; then require_commands curl; else require_commands curl jq npx; fi
+# --sources runs before the step that installs jq.
+if [[ $mode == sources ]]; then require_commands curl; else require_commands curl jq tar; fi
 # pkg_manager is empty on a distribution without apt or dnf: Claude Code then comes from its own installer.
 detect_distro
 # sudo resets the environment, so pass any proxy settings on explicitly.
@@ -408,9 +457,6 @@ fi
 [[ $mode != cli ]] || exit 0
 
 # The setup: skills, plugins, guidance and Claude Code settings.
-skill_agents=()
-! selected codex || skill_agents+=(codex)
-! selected claude || skill_agents+=(claude-code)
 ! selected codex || command -v codex >/dev/null || fail "codex is not installed. Install it first, or run without --setup."
 if selected claude; then
 	find_claude
@@ -429,31 +475,24 @@ if selected claude; then
 	done
 fi
 
-# The skills CLI reports installs to skills.sh unless this is set.
-export DO_NOT_TRACK=1
 info "Installing interface skills..."
-run_quiet npx --yes skills@1.7.6 add "$interface_source" --global \
-	--agent "${skill_agents[@]}" --skill "${interface_skills[@]}" --yes
+install_skills "$interface_source" "${interface_skills[@]}"
 for skill in "${interface_skills[@]}"; do
 	ok "$skill installed"
 done
 
 info "Installing find-skills..."
-run_quiet npx --yes skills@1.7.6 add "$find_skills_source" --global \
-	--agent "${skill_agents[@]}" --skill find-skills --yes
+install_skills "$find_skills_source" find-skills
 ok "find-skills installed"
 
 if selected codex; then
 	info "Installing context-handoff..."
-	run_quiet npx --yes skills@1.7.6 add "$handoff_source" --global \
-		--agent codex --skill context-handoff --yes
+	skill_agents=codex install_skills "$handoff_source" context-handoff
 	ok "context-handoff installed"
 fi
 
 info "Installing Go skills..."
-run_quiet npx --yes skills@1.7.6 add "$go_source" --global \
-	--agent "${skill_agents[@]}" \
-	--skill "${go_skills[@]}" --yes
+install_skills "$go_source" "${go_skills[@]}"
 for skill in "${go_skills[@]}"; do
 	ok "$skill installed"
 done

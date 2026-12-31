@@ -1397,74 +1397,6 @@ EOF
 	pass 'desktop: step states, unknown step refused'
 }
 
-# The fixes to Dhruva that the desktop script carries, from their first "fix:" line to the last diff's end.
-dhruva_fixes() {
-	sed -n "/^done <<'DHRUVA_FIXES'\$/,/^DHRUVA_FIXES\$/p" desktop/install-desktop.sh | sed '1d;$d'
-}
-
-# Write, into a folder, Dhruva as extensions.gnome.org ships it: of each fix, the lines it finds there.
-dhruva_release() {
-	dhruva_fixes | awk -v dir="$1" '
-		/^\+\+\+ b\// { file = dir "/" substr($0, 7); system("mkdir -p \"$(dirname \"" file "\")\""); next }
-		/^@@/ { body = 1; next }
-		/^(fix: |diff |index |--- )/ { body = 0; next }
-		body && !/^\+/ { print substr($0, 2) >>file }'
-}
-
-test_dhruva_fixes_check() {
-	local root="$test_dir/dhruva-fixes" release output number run
-	release="$root/release"
-	mkdir -p "$root/bin" "$root/prs" "$release"
-	dhruva_release "$release"
-	echo '{"version": 40, "version-name": "5.2.2"}' >"$release/metadata.json"
-	# GitHub's answers are in MOCK_PRS: a pull request's state in <number>.state, its diff in <number>.diff.
-	cat >"$root/bin/gh" <<'EOF'
-#!/usr/bin/env bash
-[[ $1 == pr && $4 == -R && $5 == NarkAgni/dhruva ]] || exit 1
-case $2 in
-view) cat "$MOCK_PRS/$3.state" ;;
-diff) cat "$MOCK_PRS/$3.diff" ;;
-*) exit 1 ;;
-esac
-EOF
-	chmod +x "$root/bin/gh"
-	# Each pull request as GitHub has it: open, and with the diff the script carries. GitHub's diff has a space
-	# on a line of context that is empty; the script's copy has none, so no editor can take it away.
-	for number in 171 173 174; do
-		echo OPEN >"$root/prs/$number.state"
-		dhruva_fixes | awk -v number="$number" '/^fix: / { body = index($0, "(pull request " number ")") > 0; next } body' |
-			sed 's/^$/ /' >"$root/prs/$number.diff"
-		[[ -s $root/prs/$number.diff ]]
-	done
-	run=(env MOCK_PRS="$root/prs" PATH="$root/bin:$PATH" bash desktop/dhruva-fixes "$release")
-	output=$("${run[@]}")
-	[[ $(grep -c '^keep ' <<<"$output") == 3 && $(wc -l <<<"$output") == 3 ]]
-	grep -Fqx "keep    Empty Trash in the Recycle Bin's right-click menu (pull request 171): open, and not in Dhruva 5.2.2" <<<"$output"
-	# A merged pull request stays until a release of Dhruva has its fix: that release is what the installer gets.
-	echo MERGED >"$root/prs/173.state"
-	output=$("${run[@]}")
-	grep -Fqx 'keep    sharp icons while hover zoom is on (pull request 173): merged, and not in Dhruva 5.2.2 yet' <<<"$output"
-	# What ends the check with an error: a fix that the release has, a pull request whose diff is no longer the
-	# script's, and one that was closed without a merge.
-	patch -d "$release" -p1 -s --no-backup-if-mismatch <"$root/prs/171.diff"
-	echo '+// one more line' >>"$root/prs/173.diff"
-	echo CLOSED >"$root/prs/174.state"
-	if output=$("${run[@]}" 2>&1); then
-		return 1
-	fi
-	grep -Fqx "remove  Empty Trash in the Recycle Bin's right-click menu (pull request 171): Dhruva 5.2.2 has it" <<<"$output"
-	grep -Fqx 'update  sharp icons while hover zoom is on (pull request 173): its diff changed since it was copied' <<<"$output"
-	grep -Fqx 'look    scroll volume on the Music Pill (pull request 174): closed without a merge' <<<"$output"
-	grep -Fqx 'dhruva-fixes: 3 of the 3 fixes in desktop/install-desktop.sh need a change' <<<"$output"
-	# A release that changed the lines of a fix: the installer would leave that fix out.
-	echo 'if (isTrash(this.app)) attachTrashActions(this);' >"$release/src/ui/context-menu/AppContextMenu.js"
-	if output=$("${run[@]}" 2>&1); then
-		return 1
-	fi
-	grep -Fqx "look    Empty Trash in the Recycle Bin's right-click menu (pull request 171): does not fit Dhruva 5.2.2" <<<"$output"
-	pass 'Dhruva fixes: release check keeps, removes and flags'
-}
-
 test_desktop_ubuntu_leftovers() {
 	local root="$test_dir/leftovers" fs extensions override run command output pin debian
 	fs="$root/fs" extensions="$root/home/.local/share/gnome-shell/extensions"
@@ -1706,40 +1638,6 @@ EOF
 	rm "$root/bin/dnf" "$root/bin/rpm"
 	pass 'desktop: Yaru look on Debian and Fedora, left alone on Ubuntu'
 
-	# Dhruva as extensions.gnome.org ships it: of each fix the script carries, the lines it finds there.
-	local dhruva="$extensions/dhruva@narkagni" trash=src/ui/context-menu/AppContextMenu.js
-	dhruva_release "$dhruva"
-	[[ -s $dhruva/$trash ]]
-	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" --status gnome)
-	[[ $output == $'gnome\tupstream, 3 Dhruva fixes to apply' ]]
-	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" gnome)
-	[[ $(grep -c 'Dhruva fix applied: ' <<<"$output") == 3 ]]
-	grep -Fq "appId === 'dhruva-sys-trash'" "$dhruva/$trash"
-	grep -Fq 'Math.ceil(iconSize * actualMaxZoom * 2.0)' "$dhruva/src/ui/dock/DockItemBuilder.js"
-	grep -Fq 'Math.ceil(gridIconSize * actualMaxZoom * 2.0)' "$dhruva/src/ui/modules/AppGridModule.js"
-	grep -Fq 'Math.ceil(modIconSize * actualMaxZoom * 2.0)' "$dhruva/src/ui/modules/DockModules.js"
-	grep -Fq "this._pendingVolumeStep = (this._pendingVolumeStep || 0) + step;" \
-		"$dhruva/src/ui/modules/music/MusicPlayerService.js"
-	# patch leaves nothing of its own beside the files.
-	[[ -z $(find "$dhruva" -name '*.orig' -o -name '*.rej') ]]
-	# A fix that is in, from this step or from a release of Dhruva that has it, is passed over without a word.
-	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" --status gnome)
-	[[ $output == $'gnome\tupstream' ]]
-	cp "$dhruva/$trash" "$root/trash.js"
-	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" gnome)
-	if grep -qi ' fix ' <<<"$output"; then
-		return 1
-	fi
-	cmp -s "$dhruva/$trash" "$root/trash.js"
-	# A release of Dhruva that rewrote the lines of a fix keeps its own, and the step says which fix it left out.
-	echo 'if (isTrash(this.app)) attachTrashActions(this);' >"$dhruva/$trash"
-	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" gnome)
-	grep -Fq 'does not fit this release of Dhruva: Empty Trash' <<<"$output"
-	[[ $(grep -ci ' fix ' <<<"$output") == 1 ]]
-	[[ $(<"$dhruva/$trash") == 'if (isTrash(this.app)) attachTrashActions(this);' ]]
-	output=$("${run[@]}" MOCK_INSTALLED='gnome-session dconf-cli' bash "$root/install-desktop.sh" --status gnome)
-	[[ $output == $'gnome\tupstream' ]]
-	pass 'desktop: Dhruva fixes from open pull requests applied'
 }
 
 test_node_installer() {
@@ -2402,7 +2300,7 @@ EOF
 }
 
 test_ai_tools() {
-	local root="$test_dir/ai" output path dir shadow begin end claude_md settings hook status=0
+	local root="$test_dir/ai" output path dir shadow begin end claude_md settings hook status=0 skill skills
 	mkdir -p "$root/bin" "$root/home"
 	# Hide real agents: drop the developer's home directories, and replace any other
 	# directory that holds one (the apt package puts claude in /usr/bin) with a copy without it.
@@ -2428,6 +2326,10 @@ case $* in
 *claude-code-releases/latest*) exec echo 1.2.3 ;;
 *codex/channels/latest*) exec printf '{\n  "tag_name": "rust-v1.2.3"\n}\n' ;;
 *keys/claude-code.asc*) exec touch "${@: -1}" ;;
+*codeload.github.com/*)
+	printf '%s\n' "$*" >>"$SKILLS_LOG"
+	exec cp "$SKILLS_ARCHIVE" "${@: -1}"
+	;;
 *chatgpt.com/codex/install.sh*) command=codex ;;
 *) exit 1 ;;
 esac
@@ -2448,27 +2350,34 @@ EOF
 #!/usr/bin/env bash
 echo "fpr:::::::::${GPG_FINGERPRINT:-31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE}:"
 EOF
-	cat >"$root/bin/npx" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >>"$NPX_LOG"
-echo 'hidden skills banner'
-EOF
 	printf '#!/usr/bin/env bash\nexit 0\n' >"$root/bin/noop"
-	chmod +x "$root/bin/agent" "$root/bin/curl" "$root/bin/gpg" "$root/bin/npx" "$root/bin/noop" "$root/bin/sudo"
+	chmod +x "$root/bin/agent" "$root/bin/curl" "$root/bin/gpg" "$root/bin/noop" "$root/bin/sudo"
 	for command in actionlint apt-get bwrap dpkg rg shellcheck shfmt socat; do
 		ln -s noop "$root/bin/$command"
 	done
 	# The installer edits Claude settings with jq, so the test needs the real one.
 	ln -s "$(command -v jq)" "$root/bin/jq"
+	# Every skill source downloads as this one archive, laid out as GitHub's: a top folder, then skills/NAME.
+	# It holds one skill more than the setup installs, and the registry file the setup leaves out.
+	skills=(better-accessibility better-colors better-interface better-layout better-typography better-ui
+		better-writing break explain-interface interface-review variant find-skills context-handoff
+		golang-concurrency golang-context golang-error-handling golang-lint golang-modernize golang-security
+		golang-stretchr-testify golang-testing golang-troubleshooting)
+	for skill in "${skills[@]}" unused; do
+		mkdir -p "$root/archive/repo-main/skills/$skill"
+		touch "$root/archive/repo-main/skills/$skill/SKILL.md" "$root/archive/repo-main/skills/$skill/metadata.json"
+	done
+	tar -czf "$root/skills.tar.gz" -C "$root/archive" repo-main
+	export SKILLS_ARCHIVE="$root/skills.tar.gz"
 
 	# --sources, which install.sh runs before its one update of apt's lists: no package manager and no skills.
-	AI_LOG="$root/sources.log" NPX_LOG="$root/sources-npx.log" PATH="$path" HOME="$root/home" \
+	AI_LOG="$root/sources.log" SKILLS_LOG="$root/sources-skills.log" PATH="$path" HOME="$root/home" \
 		bash common/install-ai-tools.sh --sources claude
-	if grep -Fqs apt-get "$root/sources.log" || [[ -e $root/sources-npx.log ]]; then
+	if grep -Fqs apt-get "$root/sources.log" || [[ -e $root/sources-skills.log ]]; then
 		return 1
 	fi
 
-	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	output=$(AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh)
 	for tool in 'bubblewrap and socat' 'Claude Code 1.2.3' 'Codex 1.2.3'; do
 		grep -Fq "$tool installed" <<<"$output"
@@ -2476,18 +2385,21 @@ EOF
 	if grep -Eq 'hidden|Marketplace|████|Tip:' <<<"$output"; then
 		return 1
 	fi
-	[[ -s $root/npx.log ]]
-	if grep -Fqv -- '--global' "$root/npx.log"; then
+	# Every skill source is an archive of a GitHub repository at a pinned commit, downloaded once.
+	[[ $(wc -l <"$root/skills.log") == 4 ]]
+	if grep -Eqv -- ' https://codeload\.github\.com/[^/ ]+/[^/ ]+/tar\.gz/[0-9a-f]{40} -o ' "$root/skills.log"; then
 		return 1
 	fi
-	if grep -Fqv -- '--agent codex claude-code' < <(grep -Fv context-handoff "$root/npx.log"); then
-		return 1
-	fi
-	grep -Eq -- 'context-handoff#[0-9a-f]{40} --global --agent codex --skill' "$root/npx.log"
-	# Every skill source is pinned to a commit.
-	if grep -Eqv -- '^--yes skills@[0-9]+\.[0-9]+\.[0-9]+ add [^ ]+#[0-9a-f]{40} .* --yes$' "$root/npx.log"; then
-		return 1
-	fi
+	# Each skill is copied where Codex reads it and linked from Claude Code's folder; context-handoff is
+	# for Codex alone. The lock file records each at its commit.
+	for skill in "${skills[@]}"; do
+		[[ -f $root/home/.agents/skills/$skill/SKILL.md && ! -e $root/home/.agents/skills/$skill/metadata.json ]]
+		[[ $skill == context-handoff || -L $root/home/.claude/skills/$skill ]]
+		[[ $skill == context-handoff || $root/home/.claude/skills/$skill/SKILL.md -ef $root/home/.agents/skills/$skill/SKILL.md ]]
+		jq -e --arg skill "$skill" '.version == 3 and (.skills[$skill].ref | test("^[0-9a-f]{40}$"))' \
+			"$root/home/.agents/.skill-lock.json" >/dev/null
+	done
+	[[ ! -e $root/home/.agents/skills/unused && ! -e $root/home/.claude/skills/context-handoff ]]
 	grep -Fq 'sudo env apt-get -o DPkg::Lock::Timeout=300 install -y -qq claude-code' "$root/agents.log"
 	# Its repository is added in apt's current format. A machine that already has the repository keeps its own.
 	if ! grep -qsE '^[^#]*downloads\.claude\.ai/claude-code/' /etc/apt/sources.list /etc/apt/sources.list.d/* /etc/yum.repos.d/*; then
@@ -2507,13 +2419,10 @@ EOF
 	# Claude Code's own setting keeps Co-Authored-By out of commits and its footer out of pull requests.
 	[[ $(jq -c '.attribution' "$settings") == '{"commit":"","pr":""}' ]]
 	[[ $(jq -r '.env.CLAUDE_CODE_TMPDIR' "$settings") == "$root/home/.cache/claude-tmp" ]]
-	# --status reads skills and plugins from the files their own tools keep, which the fakes do not write.
+	# --status reads plugins from the file Claude Code keeps, which the fake does not write.
 	status_of() { PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh --status "$@"; }
-	[[ $(status_of) == 'to update: skills, plugins' ]]
-	mkdir -p "$root/home/.agents" "$root/home/.claude/plugins"
-	sed -E 's/.*#([0-9a-f]{40}) .* --skill (.*) --yes$/\1 \2/' "$root/npx.log" |
-		jq -Rn '{skills: [inputs | split(" ") | .[0] as $ref | .[1:][] | {key: ., value: {ref: $ref}}] | from_entries}' \
-			>"$root/home/.agents/.skill-lock.json"
+	[[ $(status_of) == 'to update: plugins' ]]
+	mkdir -p "$root/home/.claude/plugins"
 	jq -n '{plugins: ($ARGS.positional | map({key: "\(.)@claude-plugins-official", value: [{scope: "user"}]}) | from_entries)}' \
 		--args gopls-lsp typescript-lsp superpowers frontend-design claude-code-setup >"$root/home/.claude/plugins/installed_plugins.json"
 	[[ $(status_of) == current ]]
@@ -2556,13 +2465,13 @@ EOF
 		ACTIONLINT_STATUS=3 PATH="$root/lint-bin:$PATH" bash "$hook"
 	# Settings that are not valid JSON are left alone.
 	printf 'not json\n' >"$settings"
-	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	output=$(AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh claude 2>&1)
 	grep -Fq 'settings.json is not valid JSON; Claude Code settings left unchanged' <<<"$output"
 	[[ $(<"$settings") == 'not json' ]]
 	pass 'AI tools: theme, global install, guidance, settings'
 
-	rm -rf "${root:?}/home" "$root/agents.log" "$root/npx.log" "$root/bin/claude"
+	rm -rf "${root:?}/home" "$root/agents.log" "$root/skills.log" "$root/bin/claude"
 	mkdir -p "$root/home/.claude"
 	begin='<!-- linux-toolbox guidance: managed by install-ai-tools.sh, edits inside are replaced -->'
 	end='<!-- end linux-toolbox guidance -->'
@@ -2574,15 +2483,13 @@ EOF
 	printf '%s\n' '# My notes' \
 		'- When spawning a subagent, name the exact files or line ranges and one deliverable; do quick lookups inline instead of delegating them.' \
 		"$begin" '- stale rule' "$end" '# More notes' >"$claude_md"
-	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	output=$(AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh claude)
 	grep -Fq 'Claude Code 1.2.3 installed' <<<"$output"
-	if grep -Eiq 'codex|context-handoff' - "$root/agents.log" "$root/npx.log" <<<"$output"; then
+	if grep -Eiq 'codex|context-handoff' - "$root/agents.log" "$root/skills.log" <<<"$output"; then
 		return 1
 	fi
-	if grep -Fqv -- '--agent claude-code' "$root/npx.log"; then
-		return 1
-	fi
+	[[ -L $root/home/.claude/skills/find-skills && ! -e $root/home/.agents/skills/context-handoff ]]
 	[[ ! -e $root/home/.codex ]]
 	[[ $(head -n 1 "$claude_md") == '# My notes' && $(tail -n 1 "$claude_md") == '# More notes' ]]
 	[[ $(grep -Fcx -- "$begin" "$claude_md") == 1 && $(grep -Fc 'When spawning a subagent' "$claude_md") == 1 ]]
@@ -2593,21 +2500,21 @@ EOF
 	# A start marker without its end marker leaves the file untouched.
 	mkdir -p "$root/home/.codex"
 	printf '%s\n' "$begin" '- keep me' >"$root/home/.codex/AGENTS.md"
-	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh codex >/dev/null 2>&1
 	rm -f "$root/installers.log"
-	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	output=$(AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh claude codex 2>&1)
 	grep -Fq 'AGENTS.md has a linux-toolbox start marker but no end marker' <<<"$output"
 	[[ $(<"$root/home/.codex/AGENTS.md") == "$begin"$'\n- keep me' ]]
 	# A start marker after the last end marker is unclosed too.
 	printf '%s\n' "$begin" "$end" "$begin" '- keep me too' >"$root/home/.codex/AGENTS.md"
-	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh codex >/dev/null 2>&1
 	grep -Fqx -- '- keep me too' "$root/home/.codex/AGENTS.md"
 	# A file with Windows line endings keeps a single block and the user's notes, and is saved with LF.
 	printf '%s\r\n' '# my notes' "$begin" '- old rule' "$end" >"$root/home/.codex/AGENTS.md"
-	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh codex >/dev/null 2>&1
 	[[ $(grep -Fcx -- "$begin" "$root/home/.codex/AGENTS.md") == 1 && $(head -n 1 "$root/home/.codex/AGENTS.md") == '# my notes' ]]
 	if grep -q $'\r' "$root/home/.codex/AGENTS.md"; then
@@ -2630,7 +2537,7 @@ EOF
 		| .hooks.PreToolUse += [{matcher: "Bash", hooks: [{type: "command", command: "echo linux-toolbox: commits carry no trailer; exit 2"}]}]' \
 		"$settings" >"$root/settings.json"
 	mv "$root/settings.json" "$settings"
-	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh claude >/dev/null
 	[[ $(jq -c '[.hooks[][].hooks[].command | select(test("mine"))] | length' "$settings") == 2 ]]
 	[[ $(jq -c '[.hooks[][].hooks[].command | select(test("lint\\.sh|linux-toolbox: commits"))] | length' "$settings") == 1 ]]
@@ -2639,7 +2546,7 @@ EOF
 	mkdir -p "$root/home/.local/bin" "$root/home/.local/share/claude/versions"
 	ln -s "$root/bin/agent" "$root/home/.local/share/claude/versions/1.2.3"
 	ln -sf "$root/home/.local/share/claude/versions/1.2.3" "$root/home/.local/bin/claude"
-	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	output=$(AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh claude)
 	grep -Fq 'Removed the Claude Code copy from the native installer' <<<"$output"
 	[[ ! -e $root/home/.local/bin/claude && ! -e $root/home/.local/share/claude && -x $root/bin/claude ]]
@@ -2648,7 +2555,7 @@ EOF
 	if ! grep -qsE '^[^#]*downloads\.claude\.ai/claude-code/' /etc/apt/sources.list /etc/apt/sources.list.d/* /etc/yum.repos.d/*; then
 		rm -f "$root/bin/claude" "$root/agents.log"
 		status=0
-		output=$(GPG_FINGERPRINT=0000 AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+		output=$(GPG_FINGERPRINT=0000 AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 			PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh claude 2>&1) || status=$?
 		[[ $status != 0 && ! -e $root/bin/claude ]]
 		grep -Fq 'does not match its published fingerprint' <<<"$output"
@@ -2656,31 +2563,31 @@ EOF
 			return 1
 		fi
 	fi
-	# The documented opt-out leaves every agent file alone.
+	# The documented opt-out writes no guidance, settings or hook: the skills are all it puts in the agents' folders.
 	rm -rf "${root:?}/home" "$root/bin/claude"
-	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" LINUX_TOOLBOX_SKIP_AGENT_GUIDANCE=1 \
+	AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" LINUX_TOOLBOX_SKIP_AGENT_GUIDANCE=1 \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh >/dev/null
-	[[ ! -e $root/home/.claude && ! -e $root/home/.codex ]]
+	[[ $(ls -A "$root/home/.claude") == skills && ! -e $root/home/.codex ]]
 	# --cli installs only the agents.
-	rm -rf "${root:?}/home" "$root/bin/claude" "$root/agents.log" "$root/npx.log"
-	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	rm -rf "${root:?}/home" "$root/bin/claude" "$root/agents.log" "$root/skills.log"
+	AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh --cli >/dev/null
-	[[ -x $root/bin/claude && -x $root/home/.local/bin/codex && ! -e $root/npx.log ]]
+	[[ -x $root/bin/claude && -x $root/home/.local/bin/codex && ! -e $root/skills.log ]]
 	[[ ! -e $root/home/.claude && ! -e $root/home/.codex ]]
 	if grep -Fq 'claude plugin' "$root/agents.log"; then
 		return 1
 	fi
 	# --setup configures an installed agent without installing anything, and refuses a missing one.
 	: >"$root/agents.log"
-	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh --setup claude >/dev/null
-	[[ -s $root/npx.log && -s $root/home/.claude/CLAUDE.md && ! -e $root/home/.codex ]]
+	[[ -s $root/skills.log && -s $root/home/.claude/CLAUDE.md && ! -e $root/home/.codex ]]
 	grep -Fq 'claude plugin install superpowers@claude-plugins-official --yes' "$root/agents.log"
 	if grep -Fq 'sudo' "$root/agents.log"; then
 		return 1
 	fi
 	rm -f "$root/bin/claude"
-	if output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	if output=$(AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh --setup claude 2>&1); then
 		return 1
 	fi
@@ -2696,7 +2603,7 @@ EOF
 		chmod +x "$copy"
 	done
 	: >"$root/agents.log"
-	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	output=$(AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh --setup claude)
 	grep -Fq "No Claude Code CLI; using the copy at $desktop_copy" <<<"$output"
 	grep -Fqx "$desktop_copy plugin install superpowers@claude-plugins-official --yes" "$root/agents.log"
@@ -2704,7 +2611,7 @@ EOF
 		return 1
 	fi
 	output=$(PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh --status claude)
-	# The mocks record no plugins or skills, so only the apps it names are checked.
+	# The mocks record no plugins, so only the apps it names are checked.
 	[[ $output == *' (VS Code, Claude Desktop)' ]]
 	pass 'AI tools: selected agent only, skipped when current, agents and setup apart, bundled Claude Code'
 }

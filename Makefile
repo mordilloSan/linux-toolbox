@@ -1,9 +1,9 @@
-.PHONY: help check test bundle dhruva dhruva-fixes
+.PHONY: help check test bundle dhruva
 .DEFAULT_GOAL := help
 
 # Read here, before any include, so it names this file even when MAKEFILES loads others.
 THIS_MAKEFILE := $(lastword $(MAKEFILE_LIST))
-SHELL_FILES := $(wildcard *.sh common/*.sh desktop/*.sh server/*.sh tests/*.sh) common/bundle desktop/dhruva-fixes desktop/dhruva-settings tests/run
+SHELL_FILES := $(wildcard *.sh common/*.sh desktop/*.sh server/*.sh tests/*.sh) common/bundle desktop/dhruva-settings tests/run
 
 # The installer's status tag, coloured only on a terminal and never with NO_COLOR set.
 ifeq ($(NO_COLOR)$(if $(MAKE_TERMOUT),,plain),)
@@ -35,7 +35,3 @@ bundle: ## Build a release's single-file installer, dist/install.sh
 dhruva: ## Write Dhruva's exported settings, desktop/dhruva_config.json, into the desktop script
 	@bash desktop/dhruva-settings
 	@echo ' $(ok) desktop/install-desktop.sh: Dhruva settings as in desktop/dhruva_config.json'
-
-dhruva-fixes: ## Check the desktop script's fixes to Dhruva against its release and pull requests
-	@bash desktop/dhruva-fixes
-	@echo ' $(ok) desktop/install-desktop.sh: every fix to Dhruva is still to keep'
