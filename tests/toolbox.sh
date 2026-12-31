@@ -2402,7 +2402,7 @@ EOF
 }
 
 test_ai_tools() {
-	local root="$test_dir/ai" output path dir shadow begin end claude_md settings hook status=0
+	local root="$test_dir/ai" output path dir shadow begin end claude_md settings hook status=0 skill skills
 	mkdir -p "$root/bin" "$root/home"
 	# Hide real agents: drop the developer's home directories, and replace any other
 	# directory that holds one (the apt package puts claude in /usr/bin) with a copy without it.
@@ -2428,6 +2428,10 @@ case $* in
 *claude-code-releases/latest*) exec echo 1.2.3 ;;
 *codex/channels/latest*) exec printf '{\n  "tag_name": "rust-v1.2.3"\n}\n' ;;
 *keys/claude-code.asc*) exec touch "${@: -1}" ;;
+*codeload.github.com/*)
+	printf '%s\n' "$*" >>"$SKILLS_LOG"
+	exec cp "$SKILLS_ARCHIVE" "${@: -1}"
+	;;
 *chatgpt.com/codex/install.sh*) command=codex ;;
 *) exit 1 ;;
 esac
@@ -2448,27 +2452,34 @@ EOF
 #!/usr/bin/env bash
 echo "fpr:::::::::${GPG_FINGERPRINT:-31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE}:"
 EOF
-	cat >"$root/bin/npx" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >>"$NPX_LOG"
-echo 'hidden skills banner'
-EOF
 	printf '#!/usr/bin/env bash\nexit 0\n' >"$root/bin/noop"
-	chmod +x "$root/bin/agent" "$root/bin/curl" "$root/bin/gpg" "$root/bin/npx" "$root/bin/noop" "$root/bin/sudo"
+	chmod +x "$root/bin/agent" "$root/bin/curl" "$root/bin/gpg" "$root/bin/noop" "$root/bin/sudo"
 	for command in actionlint apt-get bwrap dpkg rg shellcheck shfmt socat; do
 		ln -s noop "$root/bin/$command"
 	done
 	# The installer edits Claude settings with jq, so the test needs the real one.
 	ln -s "$(command -v jq)" "$root/bin/jq"
+	# Every skill source downloads as this one archive, laid out as GitHub's: a top folder, then skills/NAME.
+	# It holds one skill more than the setup installs, and the registry file the setup leaves out.
+	skills=(better-accessibility better-colors better-interface better-layout better-typography better-ui
+		better-writing break explain-interface interface-review variant find-skills context-handoff
+		golang-concurrency golang-context golang-error-handling golang-lint golang-modernize golang-security
+		golang-stretchr-testify golang-testing golang-troubleshooting)
+	for skill in "${skills[@]}" unused; do
+		mkdir -p "$root/archive/repo-main/skills/$skill"
+		touch "$root/archive/repo-main/skills/$skill/SKILL.md" "$root/archive/repo-main/skills/$skill/metadata.json"
+	done
+	tar -czf "$root/skills.tar.gz" -C "$root/archive" repo-main
+	export SKILLS_ARCHIVE="$root/skills.tar.gz"
 
 	# --sources, which install.sh runs before its one update of apt's lists: no package manager and no skills.
-	AI_LOG="$root/sources.log" NPX_LOG="$root/sources-npx.log" PATH="$path" HOME="$root/home" \
+	AI_LOG="$root/sources.log" SKILLS_LOG="$root/sources-skills.log" PATH="$path" HOME="$root/home" \
 		bash common/install-ai-tools.sh --sources claude
-	if grep -Fqs apt-get "$root/sources.log" || [[ -e $root/sources-npx.log ]]; then
+	if grep -Fqs apt-get "$root/sources.log" || [[ -e $root/sources-skills.log ]]; then
 		return 1
 	fi
 
-	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	output=$(AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh)
 	for tool in 'bubblewrap and socat' 'Claude Code 1.2.3' 'Codex 1.2.3'; do
 		grep -Fq "$tool installed" <<<"$output"
@@ -2476,18 +2487,21 @@ EOF
 	if grep -Eq 'hidden|Marketplace|████|Tip:' <<<"$output"; then
 		return 1
 	fi
-	[[ -s $root/npx.log ]]
-	if grep -Fqv -- '--global' "$root/npx.log"; then
+	# Every skill source is an archive of a GitHub repository at a pinned commit, downloaded once.
+	[[ $(wc -l <"$root/skills.log") == 4 ]]
+	if grep -Eqv -- ' https://codeload\.github\.com/[^/ ]+/[^/ ]+/tar\.gz/[0-9a-f]{40} -o ' "$root/skills.log"; then
 		return 1
 	fi
-	if grep -Fqv -- '--agent codex claude-code' < <(grep -Fv context-handoff "$root/npx.log"); then
-		return 1
-	fi
-	grep -Eq -- 'context-handoff#[0-9a-f]{40} --global --agent codex --skill' "$root/npx.log"
-	# Every skill source is pinned to a commit.
-	if grep -Eqv -- '^--yes skills@[0-9]+\.[0-9]+\.[0-9]+ add [^ ]+#[0-9a-f]{40} .* --yes$' "$root/npx.log"; then
-		return 1
-	fi
+	# Each skill is copied where Codex reads it and linked from Claude Code's folder; context-handoff is
+	# for Codex alone. The lock file records each at its commit.
+	for skill in "${skills[@]}"; do
+		[[ -f $root/home/.agents/skills/$skill/SKILL.md && ! -e $root/home/.agents/skills/$skill/metadata.json ]]
+		[[ $skill == context-handoff || -L $root/home/.claude/skills/$skill ]]
+		[[ $skill == context-handoff || $root/home/.claude/skills/$skill/SKILL.md -ef $root/home/.agents/skills/$skill/SKILL.md ]]
+		jq -e --arg skill "$skill" '.version == 3 and (.skills[$skill].ref | test("^[0-9a-f]{40}$"))' \
+			"$root/home/.agents/.skill-lock.json" >/dev/null
+	done
+	[[ ! -e $root/home/.agents/skills/unused && ! -e $root/home/.claude/skills/context-handoff ]]
 	grep -Fq 'sudo env apt-get -o DPkg::Lock::Timeout=300 install -y -qq claude-code' "$root/agents.log"
 	# Its repository is added in apt's current format. A machine that already has the repository keeps its own.
 	if ! grep -qsE '^[^#]*downloads\.claude\.ai/claude-code/' /etc/apt/sources.list /etc/apt/sources.list.d/* /etc/yum.repos.d/*; then
@@ -2507,13 +2521,10 @@ EOF
 	# Claude Code's own setting keeps Co-Authored-By out of commits and its footer out of pull requests.
 	[[ $(jq -c '.attribution' "$settings") == '{"commit":"","pr":""}' ]]
 	[[ $(jq -r '.env.CLAUDE_CODE_TMPDIR' "$settings") == "$root/home/.cache/claude-tmp" ]]
-	# --status reads skills and plugins from the files their own tools keep, which the fakes do not write.
+	# --status reads plugins from the file Claude Code keeps, which the fake does not write.
 	status_of() { PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh --status "$@"; }
-	[[ $(status_of) == 'to update: skills, plugins' ]]
-	mkdir -p "$root/home/.agents" "$root/home/.claude/plugins"
-	sed -E 's/.*#([0-9a-f]{40}) .* --skill (.*) --yes$/\1 \2/' "$root/npx.log" |
-		jq -Rn '{skills: [inputs | split(" ") | .[0] as $ref | .[1:][] | {key: ., value: {ref: $ref}}] | from_entries}' \
-			>"$root/home/.agents/.skill-lock.json"
+	[[ $(status_of) == 'to update: plugins' ]]
+	mkdir -p "$root/home/.claude/plugins"
 	jq -n '{plugins: ($ARGS.positional | map({key: "\(.)@claude-plugins-official", value: [{scope: "user"}]}) | from_entries)}' \
 		--args gopls-lsp typescript-lsp superpowers frontend-design claude-code-setup >"$root/home/.claude/plugins/installed_plugins.json"
 	[[ $(status_of) == current ]]
@@ -2556,13 +2567,13 @@ EOF
 		ACTIONLINT_STATUS=3 PATH="$root/lint-bin:$PATH" bash "$hook"
 	# Settings that are not valid JSON are left alone.
 	printf 'not json\n' >"$settings"
-	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	output=$(AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh claude 2>&1)
 	grep -Fq 'settings.json is not valid JSON; Claude Code settings left unchanged' <<<"$output"
 	[[ $(<"$settings") == 'not json' ]]
 	pass 'AI tools: theme, global install, guidance, settings'
 
-	rm -rf "${root:?}/home" "$root/agents.log" "$root/npx.log" "$root/bin/claude"
+	rm -rf "${root:?}/home" "$root/agents.log" "$root/skills.log" "$root/bin/claude"
 	mkdir -p "$root/home/.claude"
 	begin='<!-- linux-toolbox guidance: managed by install-ai-tools.sh, edits inside are replaced -->'
 	end='<!-- end linux-toolbox guidance -->'
@@ -2574,15 +2585,13 @@ EOF
 	printf '%s\n' '# My notes' \
 		'- When spawning a subagent, name the exact files or line ranges and one deliverable; do quick lookups inline instead of delegating them.' \
 		"$begin" '- stale rule' "$end" '# More notes' >"$claude_md"
-	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	output=$(AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh claude)
 	grep -Fq 'Claude Code 1.2.3 installed' <<<"$output"
-	if grep -Eiq 'codex|context-handoff' - "$root/agents.log" "$root/npx.log" <<<"$output"; then
+	if grep -Eiq 'codex|context-handoff' - "$root/agents.log" "$root/skills.log" <<<"$output"; then
 		return 1
 	fi
-	if grep -Fqv -- '--agent claude-code' "$root/npx.log"; then
-		return 1
-	fi
+	[[ -L $root/home/.claude/skills/find-skills && ! -e $root/home/.agents/skills/context-handoff ]]
 	[[ ! -e $root/home/.codex ]]
 	[[ $(head -n 1 "$claude_md") == '# My notes' && $(tail -n 1 "$claude_md") == '# More notes' ]]
 	[[ $(grep -Fcx -- "$begin" "$claude_md") == 1 && $(grep -Fc 'When spawning a subagent' "$claude_md") == 1 ]]
@@ -2593,21 +2602,21 @@ EOF
 	# A start marker without its end marker leaves the file untouched.
 	mkdir -p "$root/home/.codex"
 	printf '%s\n' "$begin" '- keep me' >"$root/home/.codex/AGENTS.md"
-	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh codex >/dev/null 2>&1
 	rm -f "$root/installers.log"
-	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	output=$(AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh claude codex 2>&1)
 	grep -Fq 'AGENTS.md has a linux-toolbox start marker but no end marker' <<<"$output"
 	[[ $(<"$root/home/.codex/AGENTS.md") == "$begin"$'\n- keep me' ]]
 	# A start marker after the last end marker is unclosed too.
 	printf '%s\n' "$begin" "$end" "$begin" '- keep me too' >"$root/home/.codex/AGENTS.md"
-	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh codex >/dev/null 2>&1
 	grep -Fqx -- '- keep me too' "$root/home/.codex/AGENTS.md"
 	# A file with Windows line endings keeps a single block and the user's notes, and is saved with LF.
 	printf '%s\r\n' '# my notes' "$begin" '- old rule' "$end" >"$root/home/.codex/AGENTS.md"
-	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh codex >/dev/null 2>&1
 	[[ $(grep -Fcx -- "$begin" "$root/home/.codex/AGENTS.md") == 1 && $(head -n 1 "$root/home/.codex/AGENTS.md") == '# my notes' ]]
 	if grep -q $'\r' "$root/home/.codex/AGENTS.md"; then
@@ -2630,7 +2639,7 @@ EOF
 		| .hooks.PreToolUse += [{matcher: "Bash", hooks: [{type: "command", command: "echo linux-toolbox: commits carry no trailer; exit 2"}]}]' \
 		"$settings" >"$root/settings.json"
 	mv "$root/settings.json" "$settings"
-	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh claude >/dev/null
 	[[ $(jq -c '[.hooks[][].hooks[].command | select(test("mine"))] | length' "$settings") == 2 ]]
 	[[ $(jq -c '[.hooks[][].hooks[].command | select(test("lint\\.sh|linux-toolbox: commits"))] | length' "$settings") == 1 ]]
@@ -2639,7 +2648,7 @@ EOF
 	mkdir -p "$root/home/.local/bin" "$root/home/.local/share/claude/versions"
 	ln -s "$root/bin/agent" "$root/home/.local/share/claude/versions/1.2.3"
 	ln -sf "$root/home/.local/share/claude/versions/1.2.3" "$root/home/.local/bin/claude"
-	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	output=$(AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh claude)
 	grep -Fq 'Removed the Claude Code copy from the native installer' <<<"$output"
 	[[ ! -e $root/home/.local/bin/claude && ! -e $root/home/.local/share/claude && -x $root/bin/claude ]]
@@ -2648,7 +2657,7 @@ EOF
 	if ! grep -qsE '^[^#]*downloads\.claude\.ai/claude-code/' /etc/apt/sources.list /etc/apt/sources.list.d/* /etc/yum.repos.d/*; then
 		rm -f "$root/bin/claude" "$root/agents.log"
 		status=0
-		output=$(GPG_FINGERPRINT=0000 AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+		output=$(GPG_FINGERPRINT=0000 AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 			PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh claude 2>&1) || status=$?
 		[[ $status != 0 && ! -e $root/bin/claude ]]
 		grep -Fq 'does not match its published fingerprint' <<<"$output"
@@ -2656,31 +2665,31 @@ EOF
 			return 1
 		fi
 	fi
-	# The documented opt-out leaves every agent file alone.
+	# The documented opt-out writes no guidance, settings or hook: the skills are all it puts in the agents' folders.
 	rm -rf "${root:?}/home" "$root/bin/claude"
-	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" LINUX_TOOLBOX_SKIP_AGENT_GUIDANCE=1 \
+	AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" LINUX_TOOLBOX_SKIP_AGENT_GUIDANCE=1 \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh >/dev/null
-	[[ ! -e $root/home/.claude && ! -e $root/home/.codex ]]
+	[[ $(ls -A "$root/home/.claude") == skills && ! -e $root/home/.codex ]]
 	# --cli installs only the agents.
-	rm -rf "${root:?}/home" "$root/bin/claude" "$root/agents.log" "$root/npx.log"
-	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	rm -rf "${root:?}/home" "$root/bin/claude" "$root/agents.log" "$root/skills.log"
+	AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh --cli >/dev/null
-	[[ -x $root/bin/claude && -x $root/home/.local/bin/codex && ! -e $root/npx.log ]]
+	[[ -x $root/bin/claude && -x $root/home/.local/bin/codex && ! -e $root/skills.log ]]
 	[[ ! -e $root/home/.claude && ! -e $root/home/.codex ]]
 	if grep -Fq 'claude plugin' "$root/agents.log"; then
 		return 1
 	fi
 	# --setup configures an installed agent without installing anything, and refuses a missing one.
 	: >"$root/agents.log"
-	AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh --setup claude >/dev/null
-	[[ -s $root/npx.log && -s $root/home/.claude/CLAUDE.md && ! -e $root/home/.codex ]]
+	[[ -s $root/skills.log && -s $root/home/.claude/CLAUDE.md && ! -e $root/home/.codex ]]
 	grep -Fq 'claude plugin install superpowers@claude-plugins-official --yes' "$root/agents.log"
 	if grep -Fq 'sudo' "$root/agents.log"; then
 		return 1
 	fi
 	rm -f "$root/bin/claude"
-	if output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	if output=$(AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh --setup claude 2>&1); then
 		return 1
 	fi
@@ -2696,7 +2705,7 @@ EOF
 		chmod +x "$copy"
 	done
 	: >"$root/agents.log"
-	output=$(AI_LOG="$root/agents.log" NPX_LOG="$root/npx.log" INSTALLER_LOG="$root/installers.log" \
+	output=$(AI_LOG="$root/agents.log" SKILLS_LOG="$root/skills.log" INSTALLER_LOG="$root/installers.log" \
 		PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh --setup claude)
 	grep -Fq "No Claude Code CLI; using the copy at $desktop_copy" <<<"$output"
 	grep -Fqx "$desktop_copy plugin install superpowers@claude-plugins-official --yes" "$root/agents.log"
@@ -2704,7 +2713,7 @@ EOF
 		return 1
 	fi
 	output=$(PATH="$path" HOME="$root/home" bash common/install-ai-tools.sh --status claude)
-	# The mocks record no plugins or skills, so only the apps it names are checked.
+	# The mocks record no plugins, so only the apps it names are checked.
 	[[ $output == *' (VS Code, Claude Desktop)' ]]
 	pass 'AI tools: selected agent only, skipped when current, agents and setup apart, bundled Claude Code'
 }
